@@ -7,6 +7,10 @@ import type { AutoPrintRoutingRule } from "./configValidation";
 import type { CategoryAssignment } from "./decorationEvidence";
 
 export const RETRY_BLOCKING_STATES = ["pending", "retry_pending", "held", "exhausted", "cancelled", "submission_unknown"];
+/** An operator cancellation stops automatic requeueing, but must not block an
+ * explicit manual print. Cancel is refused once PrintNode accepted a job, so a
+ * cancelled job never has an accepted submission. */
+export const MANUAL_BLOCKING_STATES = RETRY_BLOCKING_STATES.filter((s) => s !== "cancelled");
 export const LEASE_MS = 10 * 60_000;
 export type RetrySnapshot = {
   orderKind: "invoice" | "quote";
@@ -37,7 +41,8 @@ export async function enqueuePrint(values: InsertPqPrintJob, snapshot: RetrySnap
       or(eq(jobs.printavoOrderId, values.printavoOrderId), eq(jobs.visualId, values.visualId!)),
       inArray(jobs.status, [...RETRY_BLOCKING_STATES, "printed"])))
       .orderBy(desc(sql`coalesce(${jobs.printedAt}, ${jobs.createdAt})`), desc(jobs.id));
-    if (history.some(j => RETRY_BLOCKING_STATES.includes(j.status)) ||
+    const blocking = snapshot.manualSelection ? MANUAL_BLOCKING_STATES : RETRY_BLOCKING_STATES;
+    if (history.some(j => blocking.includes(j.status)) ||
       (history.find(j => j.status === "printed")?.id ?? null) !== (values.priorJobId ?? null)) return null;
     const initialFailure = !!values.errorMessage;
     const delay = snapshot.delaysMinutes[0];

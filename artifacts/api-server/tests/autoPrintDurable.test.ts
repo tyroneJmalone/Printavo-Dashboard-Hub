@@ -161,6 +161,10 @@ test("durable queue: isolated DB claims, leases, dedup and injected delivery fai
     await changeRetryState(cancelled.id, "cancel", "fixture");
     assert.equal(await executePrintAttempt(cancelled.id, "fixture", dependencies(cancelled)), null);
     assert.equal(await enqueuePrint({ ...cancelled, id: undefined }, snapshot), null);
+    const manualAfterCancel = await enqueuePrint({ ...cancelled, id: undefined, attemptKey: `manual-after-cancel-${cancelled.id}`,
+      eligibilityCycle: "manual:after-cancel" }, { ...snapshot, manualSelection: { requestedBy: "fixture" } });
+    assert.ok(manualAfterCancel, "operator cancellation does not block an explicit manual print");
+    await changeRetryState(manualAfterCancel.id, "cancel", "fixture");
     await db.insert(appSettingsTable).values({ key: "pq_autoprint_config", value: {
       categoryMappings: [
         { category: "Screen Printing", statusId: "print-destination", statusName: "Print" },

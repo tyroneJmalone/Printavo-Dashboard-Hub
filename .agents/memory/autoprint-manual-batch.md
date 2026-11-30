@@ -8,3 +8,5 @@ description: How admin-selected manual print batches interact with AutoPrint sta
 - Selection bypasses the reprint gate, but pending/held/uncertain prior submissions still block. Accepted manual prints count as printed (AutoPrint won't reprint them) — user agreed.
 - Refused under dryRun. Dev config is live (dryRun=false), so triggering a batch in dev really prints and changes Printavo — never test without approval; only #22251.
 - User wants a later navigation review of AutoPrint history/retries/notifications/email alerts (not approved for build yet).
+
+- Operator-cancelled jobs block automatic requeue but NOT manual batches (cancel is refused once PrintNode accepted, so cancelled = never accepted). Exhausted/held/pending/unknown still block manual. **Why:** user cancelled a failed retry expecting to reprint manually and was stuck (2026-11-30).

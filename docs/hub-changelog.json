@@ -20,6 +20,10 @@
       {
         "category": "Fixes",
         "text": "Workorder rendering no longer identifies itself as an automated headless browser. Printavo’s website security had been returning 403 errors to it for some workorders, which made those prints fail on every retry."
+      },
+      {
+        "category": "Fixes",
+        "text": "Cancelling a failed AutoPrint retry now frees that invoice for a manual batch print. Cancelled jobs still stop automatic AutoPrint from re-queuing the order."
       }
     ]
   },
