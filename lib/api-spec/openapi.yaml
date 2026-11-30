@@ -5121,6 +5121,64 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /print-queue/autoprint/manual-batch/lookup:
+    get:
+      operationId: lookupManualPrintBatch
+      tags: [printQueue]
+      summary: Find invoices to add to a manual print batch (Hub mirror only; no Printavo calls)
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema: { type: string, maxLength: 80 }
+        - name: invoices
+          in: query
+          required: false
+          description: Comma-separated exact invoice numbers (max 30)
+          schema: { type: string, maxLength: 400 }
+      responses:
+        "200":
+          description: Matching invoices with print eligibility notes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManualPrintBatchLookupResponse"
+        "400":
+          description: Invalid query
+        "403":
+          description: Administrator access required
+  /print-queue/autoprint/manual-batch:
+    post:
+      operationId: startManualPrintBatch
+      tags: [printQueue]
+      summary: Print selected invoices now through the AutoPrint pipeline (same format, copies, PO copies and status routing)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartManualPrintBatchRequest"
+      responses:
+        "202":
+          description: Batch started — poll GET /print-queue/autoprint/runs/{id}
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutoPrintRun"
+        "400":
+          description: Invalid selection or printing not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Administrator access required
+        "409":
+          description: Another AutoPrint run is in progress
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /print-queue/autoprint/runs:
     get:
       operationId: listAutoPrintRuns
@@ -13928,6 +13986,38 @@ components:
           type: array
           items: { type: string }
       required: [categories]
+    StartManualPrintBatchRequest:
+      type: object
+      properties:
+        invoices:
+          type: array
+          minItems: 1
+          maxItems: 30
+          items: { type: integer, minimum: 1 }
+      required: [invoices]
+    ManualPrintBatchCandidate:
+      type: object
+      properties:
+        visualId: { type: integer }
+        found: { type: boolean }
+        orderId: { type: ["string", "null"] }
+        kind: { type: ["string", "null"], enum: [invoice, quote, null] }
+        nickname: { type: ["string", "null"] }
+        customer: { type: ["string", "null"] }
+        statusName: { type: ["string", "null"] }
+        inSourceStatus:
+          type: boolean
+          description: True when the synced status is an AutoPrint source status, so status routing will apply.
+        lastPrintedAt: { type: ["string", "null"] }
+        blockedReason: { type: ["string", "null"] }
+      required: [visualId, found, orderId, kind, nickname, customer, statusName, inSourceStatus, lastPrintedAt, blockedReason]
+    ManualPrintBatchLookupResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ManualPrintBatchCandidate" }
+      required: [items]
     StartAutoPrintRunRequest:
       type: object
       properties:
@@ -13964,7 +14054,14 @@ components:
           type: ["string", "null"]
           description: Live source-status discovery progress and completion timestamp; null for historical runs.
         id: { type: string }
-        trigger: { type: string, enum: [scheduled, manual] }
+        trigger: { type: string, enum: [scheduled, manual, manual_batch] }
+        requestedBy:
+          type: ["string", "null"]
+          description: Manual batch only — administrator who requested it.
+        requestedInvoices:
+          type: ["array", "null"]
+          items: { type: integer }
+          description: Manual batch only — selected invoice numbers.
         dryRun: { type: boolean }
         status: { type: string, enum: [running, success, failed, interrupted, pending] }
         startedAt: { type: string }

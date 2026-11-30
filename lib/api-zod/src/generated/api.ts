@@ -12231,7 +12231,83 @@ export const StartAutoPrintRunResponse = zod.object({
   "discoveryState": zod.union([zod.literal('checking'),zod.literal('complete'),zod.literal('failed'),zod.literal(null)]).nullish().describe('Null for historical runs; only complete proves the matching candidate count.'),
   "discoveryMessage": zod.string().nullish().describe('Live source-status discovery progress and completion timestamp; null for historical runs.'),
   "id": zod.string(),
-  "trigger": zod.enum(['scheduled', 'manual']),
+  "trigger": zod.enum(['scheduled', 'manual', 'manual_batch']),
+  "requestedBy": zod.string().nullish().describe('Manual batch only — administrator who requested it.'),
+  "requestedInvoices": zod.array(zod.number()).nullish().describe('Manual batch only — selected invoice numbers.'),
+  "dryRun": zod.boolean(),
+  "status": zod.enum(['running', 'success', 'failed', 'interrupted', 'pending']),
+  "startedAt": zod.string(),
+  "finishedAt": zod.string().nullable(),
+  "counts": zod.object({
+  "pending": zod.number().optional(),
+  "skipped": zod.number().optional(),
+  "reprinted": zod.number().optional(),
+  "poPrinted": zod.number().optional(),
+  "poFailed": zod.number().optional(),
+  "candidates": zod.number(),
+  "alreadyPrinted": zod.number(),
+  "detailPending": zod.number(),
+  "deferred": zod.number(),
+  "printed": zod.number(),
+  "failed": zod.number(),
+  "dryRun": zod.number()
+}),
+  "error": zod.string().nullable(),
+  "advanceJobId": zod.string().nullable().describe('Id of the status-change job started after printing (poll \/print-queue\/status-jobs\/{id}).'),
+  "advanceSkipped": zod.string().nullable(),
+  "createdAt": zod.string()
+}).describe('status: running | success | failed | interrupted (server restarted mid-run — printed orders are already persisted, the rest retry next run).')
+
+
+/**
+ * @summary Find invoices to add to a manual print batch (Hub mirror only; no Printavo calls)
+ */
+export const lookupManualPrintBatchQueryQMax = 80;
+
+export const lookupManualPrintBatchQueryInvoicesMax = 400;
+
+
+
+export const LookupManualPrintBatchQueryParams = zod.object({
+  "q": zod.coerce.string().max(lookupManualPrintBatchQueryQMax).optional(),
+  "invoices": zod.coerce.string().max(lookupManualPrintBatchQueryInvoicesMax).optional().describe('Comma-separated exact invoice numbers (max 30)')
+})
+
+export const LookupManualPrintBatchResponse = zod.object({
+  "items": zod.array(zod.object({
+  "visualId": zod.number(),
+  "found": zod.boolean(),
+  "orderId": zod.string().nullable(),
+  "kind": zod.union([zod.literal('invoice'),zod.literal('quote'),zod.literal(null)]).nullable(),
+  "nickname": zod.string().nullable(),
+  "customer": zod.string().nullable(),
+  "statusName": zod.string().nullable(),
+  "inSourceStatus": zod.boolean().describe('True when the synced status is an AutoPrint source status, so status routing will apply.'),
+  "lastPrintedAt": zod.string().nullable(),
+  "blockedReason": zod.string().nullable()
+}))
+})
+
+
+/**
+ * @summary Print selected invoices now through the AutoPrint pipeline (same format, copies, PO copies and status routing)
+ */
+
+export const startManualPrintBatchBodyInvoicesMax = 30;
+
+
+
+export const StartManualPrintBatchBody = zod.object({
+  "invoices": zod.array(zod.number().min(1)).min(1).max(startManualPrintBatchBodyInvoicesMax)
+})
+
+export const StartManualPrintBatchResponse = zod.object({
+  "discoveryState": zod.union([zod.literal('checking'),zod.literal('complete'),zod.literal('failed'),zod.literal(null)]).nullish().describe('Null for historical runs; only complete proves the matching candidate count.'),
+  "discoveryMessage": zod.string().nullish().describe('Live source-status discovery progress and completion timestamp; null for historical runs.'),
+  "id": zod.string(),
+  "trigger": zod.enum(['scheduled', 'manual', 'manual_batch']),
+  "requestedBy": zod.string().nullish().describe('Manual batch only — administrator who requested it.'),
+  "requestedInvoices": zod.array(zod.number()).nullish().describe('Manual batch only — selected invoice numbers.'),
   "dryRun": zod.boolean(),
   "status": zod.enum(['running', 'success', 'failed', 'interrupted', 'pending']),
   "startedAt": zod.string(),
@@ -12273,7 +12349,9 @@ export const ListAutoPrintRunsResponse = zod.object({
   "discoveryState": zod.union([zod.literal('checking'),zod.literal('complete'),zod.literal('failed'),zod.literal(null)]).nullish().describe('Null for historical runs; only complete proves the matching candidate count.'),
   "discoveryMessage": zod.string().nullish().describe('Live source-status discovery progress and completion timestamp; null for historical runs.'),
   "id": zod.string(),
-  "trigger": zod.enum(['scheduled', 'manual']),
+  "trigger": zod.enum(['scheduled', 'manual', 'manual_batch']),
+  "requestedBy": zod.string().nullish().describe('Manual batch only — administrator who requested it.'),
+  "requestedInvoices": zod.array(zod.number()).nullish().describe('Manual batch only — selected invoice numbers.'),
   "dryRun": zod.boolean(),
   "status": zod.enum(['running', 'success', 'failed', 'interrupted', 'pending']),
   "startedAt": zod.string(),
@@ -12311,7 +12389,9 @@ export const GetAutoPrintRunResponse = zod.object({
   "discoveryState": zod.union([zod.literal('checking'),zod.literal('complete'),zod.literal('failed'),zod.literal(null)]).nullish().describe('Null for historical runs; only complete proves the matching candidate count.'),
   "discoveryMessage": zod.string().nullish().describe('Live source-status discovery progress and completion timestamp; null for historical runs.'),
   "id": zod.string(),
-  "trigger": zod.enum(['scheduled', 'manual']),
+  "trigger": zod.enum(['scheduled', 'manual', 'manual_batch']),
+  "requestedBy": zod.string().nullish().describe('Manual batch only — administrator who requested it.'),
+  "requestedInvoices": zod.array(zod.number()).nullish().describe('Manual batch only — selected invoice numbers.'),
   "dryRun": zod.boolean(),
   "status": zod.enum(['running', 'success', 'failed', 'interrupted', 'pending']),
   "startedAt": zod.string(),

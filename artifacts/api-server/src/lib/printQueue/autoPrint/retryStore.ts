@@ -20,6 +20,10 @@ export type RetrySnapshot = {
   errorStatusId: string | null;
   forbiddenRetry?: ForbiddenRetryState;
   manualOneShot?: boolean;
+  /** Admin-selected manual batch: prints regardless of reprint eligibility. */
+  manualSelection?: { requestedBy: string };
+  /** False when the invoice was outside every AutoPrint source status at selection: print only, no status/category moves. */
+  statusChangesAllowed?: boolean;
 };
 export function retrySnapshot(job: PqPrintJob): RetrySnapshot {
   const value = (job.snapshotMetadata as { durableRetry?: RetrySnapshot } | null)?.durableRetry;

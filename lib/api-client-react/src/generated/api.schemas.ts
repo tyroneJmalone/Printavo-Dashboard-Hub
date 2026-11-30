@@ -6261,6 +6261,51 @@ export interface AutoPrintCategoriesResponse {
   categories: string[];
 }
 
+export interface StartManualPrintBatchRequest {
+  /**
+     * @minItems 1
+     * @maxItems 30
+     * @items.minimum 1
+     */
+  invoices: number[];
+}
+
+/**
+ * @nullable
+ */
+export type ManualPrintBatchCandidateKind = typeof ManualPrintBatchCandidateKind[keyof typeof ManualPrintBatchCandidateKind] | null;
+
+
+export const ManualPrintBatchCandidateKind = {
+  invoice: 'invoice',
+  quote: 'quote',
+} as const;
+
+export interface ManualPrintBatchCandidate {
+  visualId: number;
+  found: boolean;
+  /** @nullable */
+  orderId: string | null;
+  /** @nullable */
+  kind: ManualPrintBatchCandidateKind;
+  /** @nullable */
+  nickname: string | null;
+  /** @nullable */
+  customer: string | null;
+  /** @nullable */
+  statusName: string | null;
+  /** True when the synced status is an AutoPrint source status, so status routing will apply. */
+  inSourceStatus: boolean;
+  /** @nullable */
+  lastPrintedAt: string | null;
+  /** @nullable */
+  blockedReason: string | null;
+}
+
+export interface ManualPrintBatchLookupResponse {
+  items: ManualPrintBatchCandidate[];
+}
+
 export interface StartAutoPrintRunRequest {
   /**
      * Overrides the config dryRun flag for this run only; null/omitted uses the config value.
@@ -6303,6 +6348,7 @@ export type AutoPrintRunTrigger = typeof AutoPrintRunTrigger[keyof typeof AutoPr
 export const AutoPrintRunTrigger = {
   scheduled: 'scheduled',
   manual: 'manual',
+  manual_batch: 'manual_batch',
 } as const;
 
 export type AutoPrintRunStatus = typeof AutoPrintRunStatus[keyof typeof AutoPrintRunStatus];
@@ -6332,6 +6378,16 @@ export interface AutoPrintRun {
   discoveryMessage?: string | null;
   id: string;
   trigger: AutoPrintRunTrigger;
+  /**
+     * Manual batch only — administrator who requested it.
+     * @nullable
+     */
+  requestedBy?: string | null;
+  /**
+     * Manual batch only — selected invoice numbers.
+     * @nullable
+     */
+  requestedInvoices?: number[] | null;
   dryRun: boolean;
   status: AutoPrintRunStatus;
   startedAt: string;
@@ -12162,6 +12218,18 @@ export type ListPqStatusJobsParams = {
  * @maximum 20
  */
 limit?: number;
+};
+
+export type LookupManualPrintBatchParams = {
+/**
+ * @maxLength 80
+ */
+q?: string;
+/**
+ * Comma-separated exact invoice numbers (max 30)
+ * @maxLength 400
+ */
+invoices?: string;
 };
 
 export type ListAutoPrintRunsParams = {

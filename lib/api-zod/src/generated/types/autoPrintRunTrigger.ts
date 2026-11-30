@@ -12,4 +12,5 @@ export type AutoPrintRunTrigger = typeof AutoPrintRunTrigger[keyof typeof AutoPr
 export const AutoPrintRunTrigger = {
   scheduled: 'scheduled',
   manual: 'manual',
+  manual_batch: 'manual_batch',
 } as const;

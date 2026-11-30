@@ -276,6 +276,48 @@ test("durable queue: isolated DB claims, leases, dedup and injected delivery fai
     assert.equal(commits, 1, "uncertain category mutation is never replayed");
     assert.equal(sends, beforeCategory, "category failure cannot resend accepted workorder");
     assert.equal(await executePrintAttempt(ready.id, "fixture", dependencies(ready)), null);
+
+    // Manual batch: explicit selection bypasses the reprint gate, but a
+    // non-source status prints only (no status/error moves).
+    const fixtureLines = { pageInfo: { hasNextPage: false }, nodes: [{ lineItems: { pageInfo: { hasNextPage: false },
+      nodes: [{ id: "line", items: 5, category: { name: "Screen Printing" } }] } }] };
+    for (const [statusChangesAllowed, expectedTarget] of [[true, "print-destination"], [false, null]] as const) {
+      const visual = String(Math.floor(Math.random() * 100000000));
+      const [printedBefore] = await db.insert(jobs).values({ runId: randomUUID(), printavoOrderId: `fixture-${visual}`,
+        visualId: visual, status: "printed", printedAt: new Date(), contentFingerprint: "old" }).returning();
+      const manualJob = await enqueuePrint({ runId: randomUUID(), printavoOrderId: `fixture-${visual}`, visualId: visual,
+        status: "retry_pending", sourceStatusId: "source", printerId: "123", priorJobId: printedBefore.id,
+        priorPrintedAt: printedBefore.printedAt, eligibilityCycle: "manual:fixture" },
+        { ...snapshot, errorStatusId: statusChangesAllowed ? "error" : null,
+          manualSelection: { requestedBy: "fixture" }, statusChangesAllowed });
+      assert.ok(manualJob);
+      const deps = dependencies(manualJob);
+      deps.detail = async () => ({ invoice: { ...node(manualJob), lineItemGroups: fixtureLines } } as any);
+      deps.prepare = prepareRetry;
+      const before = sends;
+      const manualResult = await executePrintAttempt(manualJob.id, "fixture", deps);
+      assert.equal(manualResult?.status, "printed", "manual selection prints without source reentry");
+      assert.equal(manualResult?.isReprint, true);
+      assert.equal(manualResult?.targetStatusId, expectedTarget);
+      assert.equal(sends, before + 1);
+      const advances: any[] = [];
+      await finalizePrintAttempt(manualResult!, quiet, { status: deps.status,
+        po: async () => ({ printed: 0, failed: 0, unknown: 0, warnings: [] }),
+        advance: (async (_t: unknown, lines: unknown) => { advances.push(lines); return { status: "started", job: {} }; }) as any });
+      assert.equal(advances.length, statusChangesAllowed ? 1 : 0, "status moves only for AutoPrint-status invoices");
+    }
+    // Without the manual flag the same situation is still held by the reprint gate.
+    const gatedVisual = String(Math.floor(Math.random() * 100000000));
+    const [gatedPrior] = await db.insert(jobs).values({ runId: randomUUID(), printavoOrderId: `fixture-${gatedVisual}`,
+      visualId: gatedVisual, status: "printed", printedAt: new Date(), contentFingerprint: "old" }).returning();
+    const gated = await enqueuePrint({ runId: randomUUID(), printavoOrderId: `fixture-${gatedVisual}`, visualId: gatedVisual,
+      status: "retry_pending", sourceStatusId: "source", printerId: "123", priorJobId: gatedPrior.id }, snapshot);
+    const gatedDeps = dependencies(gated!);
+    gatedDeps.detail = async () => ({ invoice: { ...node(gated), lineItemGroups: fixtureLines } } as any);
+    gatedDeps.prepare = prepareRetry;
+    const beforeGated = sends;
+    assert.equal((await executePrintAttempt(gated!.id, "fixture", gatedDeps))?.status, "held");
+    assert.equal(sends, beforeGated);
   } finally {
     pool.off("connect", onConnect);
     await pool.query(`DROP SCHEMA "${schema}" CASCADE`);

@@ -26,6 +26,16 @@ export interface AutoPrintRun {
   discoveryMessage?: string | null;
   id: string;
   trigger: AutoPrintRunTrigger;
+  /**
+     * Manual batch only — administrator who requested it.
+     * @nullable
+     */
+  requestedBy?: string | null;
+  /**
+     * Manual batch only — selected invoice numbers.
+     * @nullable
+     */
+  requestedInvoices?: number[] | null;
   dryRun: boolean;
   status: AutoPrintRunStatus;
   startedAt: string;

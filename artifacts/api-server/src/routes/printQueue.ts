@@ -10,7 +10,9 @@ import {
   UpdateAutoPrintConfigBody,
   StartAutoPrintRunBody,
   ActOnAutoPrintRetryBody,
+  StartManualPrintBatchBody,
 } from "@workspace/api-zod";
+import { lookupManualBatch, startManualBatchRun, MAX_MANUAL_BATCH } from "../lib/printQueue/autoPrint/manualBatch";
 import { listPrintQueueOrders } from "../lib/printQueue/orders";
 import {
   buildCombinedWorkordersHtml,
@@ -561,6 +563,46 @@ router.post("/print-queue/autoprint/run", (req, res) => {
     .catch((err) => {
       req.log.error({ err }, "autoprint run start failed");
       res.status(500).json({ error: "Failed to start run" });
+    });
+});
+
+router.get("/print-queue/autoprint/manual-batch/lookup", requireAdmin, async (req, res) => {
+  const q = typeof req.query.q === "string" ? req.query.q.slice(0, 80) : "";
+  const raw = typeof req.query.invoices === "string" ? req.query.invoices : "";
+  const parts = raw.split(/[\s,]+/).filter(Boolean);
+  if (parts.some((p) => !/^\d{1,9}$/.test(p)) || parts.length > MAX_MANUAL_BATCH) {
+    res.status(400).json({ error: `Enter up to ${MAX_MANUAL_BATCH} invoice numbers` }); return;
+  }
+  try {
+    res.json({ items: await lookupManualBatch({ q, invoices: [...new Set(parts.map(Number))] }) });
+  } catch (err) {
+    req.log.error({ err }, "manual batch lookup failed");
+    res.status(500).json({ error: "Could not look up invoices" });
+  }
+});
+
+router.post("/print-queue/autoprint/manual-batch", requireAdmin, (req, res) => {
+  const parsed = StartManualPrintBatchBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: `Select 1-${MAX_MANUAL_BATCH} invoices` });
+    return;
+  }
+  const requestedBy = req.staff?.email ?? "admin";
+  startManualBatchRun(parsed.data.invoices, requestedBy, req.log)
+    .then((result) => {
+      if (result.status === "conflict") {
+        res.status(409).json({ error: "An AutoPrint run is already in progress — try again when it finishes" });
+        return;
+      }
+      if (result.status === "invalid") {
+        res.status(400).json({ error: result.message });
+        return;
+      }
+      res.status(202).json(result.run);
+    })
+    .catch((err) => {
+      req.log.error({ err }, "manual batch start failed");
+      res.status(500).json({ error: "Failed to start manual batch" });
     });
 });
 

@@ -6,6 +6,7 @@ import { AutoPrintSection } from "@/components/autoprint/AutoPrintSection";
 import { AutoPrintFollowupPanel } from "@/components/autoprint/AutoPrintFollowupPanel";
 import { AutoPrintInvoiceSearch } from "@/components/autoprint/AutoPrintInvoiceSearch";
 import { AutoPrintSummaryEmail } from "@/components/autoprint/AutoPrintSummaryEmail";
+import { ManualPrintBatch } from "@/components/autoprint/ManualPrintBatch";
 import { useStaff } from "@/components/auth/StaffGate";
 import { AutoPrintRetryQueue } from "./AutoPrintRetryQueue";
 import { PrintNodeObservation } from "@/components/autoprint/PrintNodeObservation";
@@ -1455,13 +1456,19 @@ function HistoryTables() {
                     </span>
                   )}
                   <span className="text-slate-500">
-                    {r.trigger === "scheduled" ? "scheduled" : "manual"}
+                    {r.trigger === "scheduled" ? "scheduled" : r.trigger === "manual_batch" ? "manual batch" : "manual"}
                   </span>
                   <span className="text-slate-400 ml-auto">
                     {fmtTime(r.startedAt)}
                   </span>
                 </div>
                 <div className="text-slate-400 mt-1">{countsLine(r)}</div>
+                {r.trigger === "manual_batch" && (
+                  <div className="text-slate-400 mt-1">
+                    Selected invoices: {(r.requestedInvoices ?? []).map((v) => `#${v}`).join(", ") || "—"}
+                    {r.requestedBy ? ` · requested by ${r.requestedBy}` : ""}
+                  </div>
+                )}
                 {runDiscoveryMessage(r) && <div className="text-slate-400 mt-1">{runDiscoveryMessage(r)}</div>}
                 {r.error && <div className="text-red-300 mt-0.5">{r.error}</div>}
                 {r.advanceSkipped && <div className="text-amber-300 mt-0.5">{r.advanceSkipped}</div>}
@@ -1513,6 +1520,7 @@ export default function AutoPrint() {
         </div>
 
         <div className="space-y-4" aria-label="Auto-Print settings">
+        {staff.role === "admin" && <ManualPrintBatch />}
         {staff.role === "admin" && <AutoPrintInvoiceSearch />}
         {staff.role === "admin" && <AutoPrintSummaryEmail />}
         <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Settings & controls</h2>

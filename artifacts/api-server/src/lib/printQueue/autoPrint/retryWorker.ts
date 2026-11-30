@@ -187,7 +187,9 @@ export async function finalizePrintAttempt(job: PqPrintJob, log: Logger, deps = 
     if (job.status === "printed") await assignAcceptedMerchCategories(job, log);
     // Preparatory failures have no destination snapshot. Resolve routing from
     // authoritative detail only after the workorder was accepted.
-    if (job.status === "printed" && !target && (!snapshot.fingerprint || snapshot.routingPrepared === false)) {
+    if (snapshot.statusChangesAllowed === false) target = null;
+    if (job.status === "printed" && !target && snapshot.statusChangesAllowed !== false &&
+      (!snapshot.fingerprint || snapshot.routingPrepared === false)) {
       const config = await getAutoPrintConfig();
       const data = await liveRetryDependencies.detail(snapshot.orderKind, job.printavoOrderId);
       const node = data.invoice ?? data.quote;

@@ -4,6 +4,22 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ---
 
+## November 2026
+
+### Nov 30 — Manual batch printing through AutoPrint
+
+**Built (prepared, not yet published).** Admins can now pick specific invoices (search or paste, up to 30) on the AutoPrint page and send them to PrintNode as one batch. Useful when a batch has to be printed by hand for any reason.
+
+**Decisions made:**
+- Manual batches go through the exact same print process as AutoPrint: same workorder format, copies, cover sheet, Hub PO copies, MERCH categories and status routing (including the error status if every retry fails).
+- Status/category changes only happen if the invoice is *currently* in one of AutoPrint's source statuses (e.g. Ordered). Anything else prints without being moved — this prevents a reprint of a finished job from pulling it back into production.
+- Selecting an invoice is treated as permission to reprint, so the usual "must return to Ordered with changed line items" reprint rule is skipped. But if an earlier print of that invoice is still pending, held or unconfirmed, the invoice is blocked until it is resolved in Retries.
+- Manual prints count as printed, so AutoPrint won't print the same invoice again on its own.
+- Manual batches are refused while AutoPrint is in dry-run mode, while another run is active, or without a configured printer/PrintNode key.
+- Every batch is logged in Recent run logs as "manual batch" with the selected invoices and who requested it.
+
+**Deferred:** the user wants a later review of how AutoPrint history, retries, notifications and email alerts are organized, because finding things across them is confusing.
+
 ## October 2026
 
 ### Oct 21 — PrintNode downstream failure alerts: use native notifications first

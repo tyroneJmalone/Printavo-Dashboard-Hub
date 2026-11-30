@@ -349,6 +349,8 @@ import type {
   ListTasksParams,
   ListUpdate,
   ListVendorOrdersParams,
+  LookupManualPrintBatchParams,
+  ManualPrintBatchLookupResponse,
   MarkVendorOrderFailedRequest,
   MbTestEmailRequest,
   MbUploadUrlRequest,
@@ -491,6 +493,7 @@ import type {
   StaffMember,
   StartAutoPrintRunRequest,
   StartDraftBacktestRequest,
+  StartManualPrintBatchRequest,
   StartPqStatusJobRequest,
   StatusActivityOrdersResponse,
   StatusActivityResponse,
@@ -18521,6 +18524,160 @@ export const useStartAutoPrintRun = <TError = ErrorType<ErrorResponse>,
         TContext
       > => {
       return useMutation(getStartAutoPrintRunMutationOptions(options));
+    }
+
+export const getLookupManualPrintBatchUrl = (params?: LookupManualPrintBatchParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/print-queue/autoprint/manual-batch/lookup?${stringifiedParams}` : `/api/print-queue/autoprint/manual-batch/lookup`
+}
+
+/**
+ * @summary Find invoices to add to a manual print batch (Hub mirror only; no Printavo calls)
+ */
+export const lookupManualPrintBatch = async (params?: LookupManualPrintBatchParams, options?: RequestInit): Promise<ManualPrintBatchLookupResponse> => {
+
+  return customFetch<ManualPrintBatchLookupResponse>(getLookupManualPrintBatchUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getLookupManualPrintBatchQueryKey = (params?: LookupManualPrintBatchParams,) => {
+    return [
+    `/api/print-queue/autoprint/manual-batch/lookup`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getLookupManualPrintBatchQueryOptions = <TData = Awaited<ReturnType<typeof lookupManualPrintBatch>>, TError = ErrorType<void>>(params?: LookupManualPrintBatchParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof lookupManualPrintBatch>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getLookupManualPrintBatchQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof lookupManualPrintBatch>>> = ({ signal }) => lookupManualPrintBatch(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof lookupManualPrintBatch>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type LookupManualPrintBatchQueryResult = NonNullable<Awaited<ReturnType<typeof lookupManualPrintBatch>>>
+export type LookupManualPrintBatchQueryError = ErrorType<void>
+
+
+/**
+ * @summary Find invoices to add to a manual print batch (Hub mirror only; no Printavo calls)
+ */
+
+export function useLookupManualPrintBatch<TData = Awaited<ReturnType<typeof lookupManualPrintBatch>>, TError = ErrorType<void>>(
+ params?: LookupManualPrintBatchParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof lookupManualPrintBatch>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getLookupManualPrintBatchQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getStartManualPrintBatchUrl = () => {
+
+
+
+
+  return `/api/print-queue/autoprint/manual-batch`
+}
+
+/**
+ * @summary Print selected invoices now through the AutoPrint pipeline (same format, copies, PO copies and status routing)
+ */
+export const startManualPrintBatch = async (startManualPrintBatchRequest: StartManualPrintBatchRequest, options?: RequestInit): Promise<AutoPrintRun> => {
+
+  return customFetch<AutoPrintRun>(getStartManualPrintBatchUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(startManualPrintBatchRequest)
+  }
+);}
+
+
+
+
+export const getStartManualPrintBatchMutationOptions = <TError = ErrorType<ErrorResponse | void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startManualPrintBatch>>, TError,{data: BodyType<StartManualPrintBatchRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof startManualPrintBatch>>, TError,{data: BodyType<StartManualPrintBatchRequest>}, TContext> => {
+
+const mutationKey = ['startManualPrintBatch'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof startManualPrintBatch>>, {data: BodyType<StartManualPrintBatchRequest>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  startManualPrintBatch(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StartManualPrintBatchMutationResult = NonNullable<Awaited<ReturnType<typeof startManualPrintBatch>>>
+    export type StartManualPrintBatchMutationBody = BodyType<StartManualPrintBatchRequest>
+    export type StartManualPrintBatchMutationError = ErrorType<ErrorResponse | void>
+
+    /**
+ * @summary Print selected invoices now through the AutoPrint pipeline (same format, copies, PO copies and status routing)
+ */
+export const useStartManualPrintBatch = <TError = ErrorType<ErrorResponse | void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startManualPrintBatch>>, TError,{data: BodyType<StartManualPrintBatchRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof startManualPrintBatch>>,
+        TError,
+        {data: BodyType<StartManualPrintBatchRequest>},
+        TContext
+      > => {
+      return useMutation(getStartManualPrintBatchMutationOptions(options));
     }
 
 export const getListAutoPrintRunsUrl = (params?: ListAutoPrintRunsParams,) => {

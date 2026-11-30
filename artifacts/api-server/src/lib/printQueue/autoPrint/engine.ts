@@ -86,6 +86,17 @@ export function anyRunActive(): boolean {
   return activeRunId !== null;
 }
 
+/** Shared single-run slot for manual batches; synchronous check-and-claim. */
+export function claimRunSlot(id: string): boolean {
+  if (activeRunId) return false;
+  activeRunId = id;
+  return true;
+}
+
+export function releaseRunSlot(id: string): void {
+  if (activeRunId === id) activeRunId = null;
+}
+
 /* ── Summary / DTO shapes ────────────────────────────────────────────── */
 
 export interface RunCounts {
@@ -103,7 +114,10 @@ export interface RunCounts {
   dryRun: number;
 }
 
-interface RunSummary {
+export interface RunSummary {
+  /** Manual batch only: who requested it and which invoice numbers. */
+  requestedBy?: string | null;
+  requestedInvoices?: number[] | null;
   discoveryState?: "checking" | "complete" | "failed" | null;
   discoveryMessage?: string | null;
   counts: RunCounts;
@@ -130,6 +144,8 @@ export interface PqPrintRunDto {
   error: string | null;
   advanceJobId: string | null;
   advanceSkipped: string | null;
+  requestedBy: string | null;
+  requestedInvoices: number[] | null;
   createdAt: string;
 }
 
@@ -162,7 +178,7 @@ export interface PqPrintJobDto {
   createdAt: string;
 }
 
-const EMPTY_COUNTS: RunCounts = {
+export const EMPTY_COUNTS: RunCounts = {
   pending: 0,
   skipped: 0,
   reprinted: 0,
@@ -190,10 +206,12 @@ function readSummary(row: PqPrintRun): RunSummary {
     advanceSkipped: s.advanceSkipped ?? null,
     printerId: s.printerId ?? null,
     printerName: s.printerName ?? null,
+    requestedBy: s.requestedBy ?? null,
+    requestedInvoices: s.requestedInvoices ?? null,
   };
 }
 
-function toRunDto(row: PqPrintRun): PqPrintRunDto {
+export function toRunDto(row: PqPrintRun): PqPrintRunDto {
   const summary = readSummary(row);
   const interrupted =
     summary.interrupted === true ||
@@ -211,6 +229,8 @@ function toRunDto(row: PqPrintRun): PqPrintRunDto {
     error: summary.error ?? null,
     advanceJobId: summary.advanceJobId ?? null,
     advanceSkipped: summary.advanceSkipped ?? null,
+    requestedBy: summary.requestedBy ?? null,
+    requestedInvoices: summary.requestedInvoices ?? null,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -246,7 +266,7 @@ function toJobDto(row: PqPrintJob): PqPrintJobDto {
   };
 }
 
-async function persistSummary(
+export async function persistSummary(
   id: string,
   patch: Partial<PqPrintRun> & { summary: RunSummary },
 ): Promise<void> {
@@ -261,7 +281,7 @@ async function persistSummary(
 }
 
 /** Mark DB-"running" runs not claimed in this process as interrupted. */
-async function sweepInterruptedRuns(): Promise<void> {
+export async function sweepInterruptedRuns(): Promise<void> {
   const rows = await db
     .select()
     .from(pqPrintRunsTable)
@@ -1175,6 +1195,7 @@ export async function lastRunStartedAt(): Promise<Date | null> {
   const [row] = await db
     .select({ startedAt: pqPrintRunsTable.startedAt })
     .from(pqPrintRunsTable)
+    .where(sql`${pqPrintRunsTable.trigger} <> 'manual_batch'`)
     .orderBy(desc(pqPrintRunsTable.startedAt))
     .limit(1);
   return row?.startedAt ?? null;

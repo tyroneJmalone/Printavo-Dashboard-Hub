@@ -68,6 +68,8 @@ export function jobStatusLabel(status: string): string {
 }
 
 const REASONS: Record<string, string> = {
+  invoice_not_found_in_hub: "Manual batch: this invoice number was not found in Hub’s synced orders.",
+  live_identity_unverified: "Manual batch: Printavo did not confirm this invoice’s identity and current status, so nothing was sent.",
   prior_print_baseline_missing: "An earlier print has no comparable line-item baseline. Skipped for manual review; changes cannot be verified safely.",
   no_source_reentry_after_print: "No observed return to an Ordered/source status after the prior print.",
   line_items_unchanged: "Line items are unchanged since the prior print.",

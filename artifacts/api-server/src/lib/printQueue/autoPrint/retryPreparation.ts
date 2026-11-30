@@ -20,7 +20,8 @@ export async function prepareRetry(job: PqPrintJob, fingerprint: string,
     .orderBy(desc(jobs.printedAt), desc(jobs.id)).limit(1))[0] ?? null;
   if ((prior?.id ?? null) !== job.priorJobId) throw new WorkorderSkip("Prior accepted print changed; automatic retry blocked");
   let eligibilityCycle = job.eligibilityCycle;
-  if (!snapshot.fingerprint && prior) {
+  // Manual batches are explicit admin selections: the reprint gate does not apply.
+  if (!snapshot.fingerprint && prior && !snapshot.manualSelection) {
     const events = await db.select().from(changeEventsTable).where(and(eq(changeEventsTable.entityType, "order"),
       or(eq(changeEventsTable.entityId, job.printavoOrderId), eq(changeEventsTable.visualId, Number(job.visualId)))))
       .orderBy(desc(changeEventsTable.occurredAt), desc(changeEventsTable.id));
@@ -41,7 +42,10 @@ export async function prepareRetry(job: PqPrintJob, fingerprint: string,
   }
   let targetStatusId = job.targetStatusId, targetStatusName = job.targetStatusName;
   let routingRule = snapshot.routingRule ?? null;
-  if (!snapshot.fingerprint || snapshot.routingPrepared === false) {
+  const statusMovesAllowed = snapshot.statusChangesAllowed !== false;
+  if (!statusMovesAllowed) {
+    targetStatusId = null; targetStatusName = null; routingRule = null;
+  } else if (!snapshot.fingerprint || snapshot.routingPrepared === false) {
     const classification = classifyAutoPrint(node);
     const target = config.routingMode === "conditional"
       ? conditionalAutoPrintDestination(config.routingRules, { classification, nickname: node.nickname ?? job.nickname,
@@ -54,7 +58,7 @@ export async function prepareRetry(job: PqPrintJob, fingerprint: string,
   }
   let categoryAssignments;
   try {
-    categoryAssignments = snapshot.orderKind === "invoice"
+    categoryAssignments = snapshot.orderKind === "invoice" && statusMovesAllowed
       ? planMerchCategories(node, routingRule, node.nickname ?? job.nickname, job.sourceStatusName) : [];
   } catch (error) {
     throw new WorkorderSkip(`Category review required: ${String(error)}`);
