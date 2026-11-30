@@ -23,7 +23,7 @@
       },
       {
         "category": "Fixes",
-        "text": "Cancelling a failed AutoPrint retry now frees that invoice for a manual batch print. Cancelled jobs still stop automatic AutoPrint from re-queuing the order."
+        "text": "Manual batch printing now overrides failed, held or cancelled AutoPrint retries for the selected invoices. The old retry is closed so it can never print later. Only a print that is still in progress, or may already have reached PrintNode, still blocks a manual print."
       }
     ]
   },

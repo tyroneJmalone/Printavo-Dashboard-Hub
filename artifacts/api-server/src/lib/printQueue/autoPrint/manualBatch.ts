@@ -5,7 +5,7 @@ import { getAutoPrintConfig } from "./config";
 import { printNodeConfigured } from "./printNode";
 import { fetchLiveOrderStatus } from "./liveDiscovery";
 import { printAttemptKey } from "./candidatePlanning";
-import { enqueuePrint, MANUAL_BLOCKING_STATES } from "./retryStore";
+import { enqueuePrint, MANUAL_BLOCKING_STATES, MANUAL_OVERRIDABLE_STATES } from "./retryStore";
 import { executePrintAttempt, finalizePrintAttempt, refreshRetryRun } from "./retryWorker";
 import { startRunHeartbeat } from "./runHeartbeat";
 import { isInternalReplacementInvoice } from "../../purchasing/internalInvoicePolicy";
@@ -66,9 +66,10 @@ async function describe(rows: MirrorRow[], requested: number[]): Promise<ManualB
   const ids = requested.map(String);
   const { rows: history } = ids.length ? await pool.query<{ visual_id: string; printed: Date | null; blocking: boolean }>(
     `SELECT visual_id, max(printed_at) FILTER (WHERE status = 'printed') AS printed,
-       bool_or(status = ANY($2::text[])) AS blocking
+       bool_or(status = ANY($2::text[]) OR (status = ANY($3::text[])
+         AND (lease_token IS NOT NULL OR printnode_job_id IS NOT NULL))) AS blocking
      FROM pq_print_jobs WHERE doc_type = 'workorder' AND visual_id = ANY($1::text[]) GROUP BY visual_id`,
-    [ids, MANUAL_BLOCKING_STATES]) : { rows: [] };
+    [ids, MANUAL_BLOCKING_STATES, MANUAL_OVERRIDABLE_STATES]) : { rows: [] };
   const hist = new Map(history.map((h) => [Number(h.visual_id), h]));
   return requested.map((visualId) => {
     const row = byId.get(visualId);
@@ -76,7 +77,7 @@ async function describe(rows: MirrorRow[], requested: number[]): Promise<ManualB
     const blockedReason = isInternalReplacementInvoice(visualId)
       ? "Internal replacements invoice needs no workorder"
       : !row ? "Not found in Hub’s synced orders"
-      : h?.blocking ? "An earlier print is still pending, held, failed or unconfirmed — cancel or resolve it in Retries first"
+      : h?.blocking ? "An earlier print is in progress or may already have reached PrintNode — resolve it in Retries first"
       : null;
     return {
       visualId, found: !!row, orderId: row?.printavo_id ?? null,

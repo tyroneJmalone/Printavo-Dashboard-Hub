@@ -165,6 +165,21 @@ test("durable queue: isolated DB claims, leases, dedup and injected delivery fai
       eligibilityCycle: "manual:after-cancel" }, { ...snapshot, manualSelection: { requestedBy: "fixture" } });
     assert.ok(manualAfterCancel, "operator cancellation does not block an explicit manual print");
     await changeRetryState(manualAfterCancel.id, "cancel", "fixture");
+    const failedRetry = await make();
+    await db.update(jobs).set({ status: "exhausted" }).where(eq(jobs.id, failedRetry.id));
+    assert.equal(await enqueuePrint({ ...failedRetry, id: undefined, attemptKey: `auto-${failedRetry.id}` }, snapshot), null,
+      "automatic discovery still respects a failed retry");
+    const override = await enqueuePrint({ ...failedRetry, id: undefined, attemptKey: `manual-override-${failedRetry.id}`,
+      eligibilityCycle: "manual:override" }, { ...snapshot, manualSelection: { requestedBy: "fixture" } });
+    assert.ok(override, "manual print overrides a failed/held retry");
+    const [supersededRow] = await db.select().from(jobs).where(eq(jobs.id, failedRetry.id));
+    assert.equal(supersededRow.status, "cancelled", "the overridden retry can never print later");
+    await changeRetryState(override.id, "cancel", "fixture");
+    const inFlight = await make();
+    await db.update(jobs).set({ status: "submission_unknown" }).where(eq(jobs.id, inFlight.id));
+    assert.equal(await enqueuePrint({ ...inFlight, id: undefined, attemptKey: `manual-unknown-${inFlight.id}`,
+      eligibilityCycle: "manual:unknown" }, { ...snapshot, manualSelection: { requestedBy: "fixture" } }), null,
+      "an uncertain send still blocks a manual print");
     await db.insert(appSettingsTable).values({ key: "pq_autoprint_config", value: {
       categoryMappings: [
         { category: "Screen Printing", statusId: "print-destination", statusName: "Print" },
