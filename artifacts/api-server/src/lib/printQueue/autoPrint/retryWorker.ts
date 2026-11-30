@@ -198,7 +198,7 @@ export async function finalizePrintAttempt(job: PqPrintJob, log: Logger, deps = 
           .map(l => ({ categoryName: l.category?.name ?? null, items: l.items })), { positiveQuantityOnly: true });
         target = config.routingMode === "conditional"
           ? conditionalAutoPrintDestination(config.routingRules, { classification, nickname: node.nickname ?? null,
-            sourceStatusId: job.sourceStatusId,
+            sourceStatusId: snapshot.routingSource?.statusId ?? job.sourceStatusId,
             businessDaysOut: node.customerDueAt ? businessDaysUntilDue(new Date(), new Date(node.customerDueAt)) : null })?.statusId ?? null
           : destinationMappingForClassification(classification, config.categoryMappings)?.statusId ?? null;
       }

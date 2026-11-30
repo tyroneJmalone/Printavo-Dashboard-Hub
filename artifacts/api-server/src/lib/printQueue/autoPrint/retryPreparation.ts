@@ -49,7 +49,7 @@ export async function prepareRetry(job: PqPrintJob, fingerprint: string,
     const classification = classifyAutoPrint(node);
     const target = config.routingMode === "conditional"
       ? conditionalAutoPrintDestination(config.routingRules, { classification, nickname: node.nickname ?? job.nickname,
-        sourceStatusId: job.sourceStatusId,
+        sourceStatusId: snapshot.routingSource?.statusId ?? job.sourceStatusId,
         businessDaysOut: node.customerDueAt ? businessDaysUntilDue(new Date(), new Date(node.customerDueAt)) : null })
       : destinationMappingForClassification(classification, config.categoryMappings);
     targetStatusId = target?.statusId ?? null;
@@ -59,7 +59,8 @@ export async function prepareRetry(job: PqPrintJob, fingerprint: string,
   let categoryAssignments;
   try {
     categoryAssignments = snapshot.orderKind === "invoice" && statusMovesAllowed
-      ? planMerchCategories(node, routingRule, node.nickname ?? job.nickname, job.sourceStatusName) : [];
+      ? planMerchCategories(node, routingRule, node.nickname ?? job.nickname,
+        snapshot.routingSource ? snapshot.routingSource.statusName : job.sourceStatusName) : [];
   } catch (error) {
     throw new WorkorderSkip(`Category review required: ${String(error)}`);
   }

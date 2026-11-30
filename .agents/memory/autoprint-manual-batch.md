@@ -11,3 +11,4 @@ description: How admin-selected manual print batches interact with AutoPrint sta
 
 - Operator-cancelled jobs block automatic requeue but NOT manual batches.
 - Manual override (user-approved 2026-11-30): a manual print supersedes retry_pending/held/exhausted/cancelled jobs (marks them cancelled) so they can't print later; only pending/leased/submission_unknown or PrintNode-accepted jobs still block — those may already be on the printer.
+- Error-status invoices (user-approved 2026-11-30): manual print moves invoices in the AutoPrint error status as AutoPrint would, routing by the source status of their latest AutoPrint job; with no such job, print only.

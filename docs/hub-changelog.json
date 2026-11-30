@@ -24,6 +24,10 @@
       {
         "category": "Fixes",
         "text": "Manual batch printing now overrides failed, held or cancelled AutoPrint retries for the selected invoices. The old retry is closed so it can never print later. Only a print that is still in progress, or may already have reached PrintNode, still blocks a manual print."
+      },
+      {
+        "category": "Improvements",
+        "text": "Manually printing an invoice that is in the AutoPrint error status now moves it on to the status AutoPrint would have used, based on the status it was in when AutoPrint originally picked it up."
       }
     ]
   },

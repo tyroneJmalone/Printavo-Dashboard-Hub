@@ -64,12 +64,13 @@ async function describe(rows: MirrorRow[], requested: number[]): Promise<ManualB
   const sources = new Set(config.sourceStatusIds);
   const byId = new Map(rows.map((r) => [Number(r.visual_id), r]));
   const ids = requested.map(String);
-  const { rows: history } = ids.length ? await pool.query<{ visual_id: string; printed: Date | null; blocking: boolean }>(
+  const { rows: history } = ids.length ? await pool.query<{ visual_id: string; printed: Date | null; blocking: boolean; had_source: boolean }>(
     `SELECT visual_id, max(printed_at) FILTER (WHERE status = 'printed') AS printed,
        bool_or(status = ANY($2::text[]) OR (status = ANY($3::text[])
-         AND (lease_token IS NOT NULL OR printnode_job_id IS NOT NULL))) AS blocking
+         AND (lease_token IS NOT NULL OR printnode_job_id IS NOT NULL))) AS blocking,
+       bool_or(source_status_id = ANY($4::text[])) AS had_source
      FROM pq_print_jobs WHERE doc_type = 'workorder' AND visual_id = ANY($1::text[]) GROUP BY visual_id`,
-    [ids, MANUAL_BLOCKING_STATES, MANUAL_OVERRIDABLE_STATES]) : { rows: [] };
+    [ids, MANUAL_BLOCKING_STATES, MANUAL_OVERRIDABLE_STATES, config.sourceStatusIds]) : { rows: [] };
   const hist = new Map(history.map((h) => [Number(h.visual_id), h]));
   return requested.map((visualId) => {
     const row = byId.get(visualId);
@@ -84,7 +85,9 @@ async function describe(rows: MirrorRow[], requested: number[]): Promise<ManualB
       kind: row ? (row.order_type === "invoice" ? "invoice" : "quote") : null,
       nickname: row?.nickname ?? null, customer: row?.customer ?? null,
       statusName: row?.status_name ?? null,
-      inSourceStatus: !!row?.status_id && sources.has(row.status_id),
+      // Error-status invoices route from their failed AutoPrint job's source status.
+      inSourceStatus: !!row?.status_id && (sources.has(row.status_id) ||
+        (row.status_id === config.errorStatusId && !!h?.had_source)),
       lastPrintedAt: h?.printed ? new Date(h.printed).toISOString() : null,
       blockedReason,
     };
@@ -181,7 +184,18 @@ async function runManualBatch(runId: string, visualIds: number[], summary: RunSu
           `SELECT id, printed_at FROM pq_print_jobs WHERE doc_type = 'workorder' AND status = 'printed'
              AND (printavo_order_id = $1 OR visual_id = $2)
            ORDER BY coalesce(printed_at, created_at) DESC, id DESC LIMIT 1`, [order.printavo_id, String(visualId)])).rows[0];
-        const statusChangesAllowed = config.sourceStatusIds.includes(live.statusId);
+        // An invoice that AutoPrint moved to its error status is routed as if it
+        // were still in the source status of the failed job (user-approved
+        // 2026-11-30). Without such a job we cannot know the route: print only.
+        const routingSource = live.statusId === config.errorStatusId && config.errorStatusId
+          ? (await pool.query<{ source_status_id: string; source_status_name: string | null }>(
+              `SELECT source_status_id, source_status_name FROM pq_print_jobs
+                WHERE doc_type = 'workorder' AND (printavo_order_id = $1 OR visual_id = $2)
+                  AND source_status_id = ANY($3::text[])
+                ORDER BY created_at DESC, id DESC LIMIT 1`,
+              [order.printavo_id, String(visualId), config.sourceStatusIds])).rows[0] ?? null
+          : null;
+        const statusChangesAllowed = config.sourceStatusIds.includes(live.statusId) || !!routingSource;
         const cycle = `manual:${runId}`;
         const queued = await enqueuePrint({
           ...base, printavoOrderId: order.printavo_id, visualId: String(visualId), nickname: order.nickname,
@@ -193,6 +207,7 @@ async function runManualBatch(runId: string, visualIds: number[], summary: RunSu
           orderKind: kind, delaysMinutes: config.retryDelaysMinutes,
           errorStatusId: statusChangesAllowed ? config.errorStatusId : null,
           manualSelection: { requestedBy: summary.requestedBy ?? "admin" }, statusChangesAllowed,
+          ...(routingSource ? { routingSource: { statusId: routingSource.source_status_id, statusName: routingSource.source_status_name } } : {}),
         });
         if (!queued) {
           await skip(visualId, "prior_submission_unresolved", { sourceStatusId: live.statusId, sourceStatusName: live.statusName });

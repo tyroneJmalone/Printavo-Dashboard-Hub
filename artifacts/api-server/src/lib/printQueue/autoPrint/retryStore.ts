@@ -31,6 +31,10 @@ export type RetrySnapshot = {
   manualSelection?: { requestedBy: string };
   /** False when the invoice was outside every AutoPrint source status at selection: print only, no status/category moves. */
   statusChangesAllowed?: boolean;
+  /** Manual print of an invoice sitting in the AutoPrint error status: routing
+   * uses the source status of the failed AutoPrint job it replaces, while the
+   * status move still expects the live (error) status. */
+  routingSource?: { statusId: string; statusName: string | null };
 };
 export function retrySnapshot(job: PqPrintJob): RetrySnapshot {
   const value = (job.snapshotMetadata as { durableRetry?: RetrySnapshot } | null)?.durableRetry;
