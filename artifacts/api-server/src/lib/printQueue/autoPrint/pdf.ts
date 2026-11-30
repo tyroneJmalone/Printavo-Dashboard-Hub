@@ -114,6 +114,10 @@ export async function openPdfRenderer(options?: { maxStartupAttempts?: number })
       const context = await browser.createBrowserContext();
       const page = await context.newPage();
       try {
+        // Printavo's Imperva/Incapsula bot protection 403s the default
+        // "HeadlessChrome" user agent (verified 2026-11-30); identify as
+        // regular Chrome of the same version.
+        await page.setUserAgent((await browser.userAgent()).replace("HeadlessChrome", "Chrome"));
         const resp = await page.goto(url, {
           waitUntil: "networkidle2",
           timeout: PAGE_TIMEOUT_MS,

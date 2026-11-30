@@ -24,7 +24,7 @@
 - [Deleted-upstream orders never backfill](sync-deleted-upstream-orders.md) — new query fields self-backfill via hash change, but rows deleted in Printavo stay stale forever; handle absent fields gracefully.
 - [Printavo sync freshness model](printavo-sync-freshness.md) — sweep-first poll order, daily work is scheduler-only, and sweep-proven drift must force-write past the detail-hash short-circuit.
 - [Orval schema naming](orval-schema-naming.md) — request-body component schemas must be ...Request, never ...Body (collides with orval's generated <OperationId>Body zod export).
-- [Printavo WAF rendering](printavo-waf-rendering.md) — headless Printavo page loads 403 after the first goto per browser session; fresh incognito context per render fixes it, delays don't.
+- [Printavo WAF rendering](printavo-waf-rendering.md) — Incapsula 403s HeadlessChrome UA and repeat loads per session; use fresh context + normal Chrome UA per render.
 - [Printavo test-order safety](printavo-test-order-safety.md) — real-write tests use order #22251 ("TEST DO NOT ORDER") ONLY; #19004 banned (status changes emailed the customer); status changes = customer-visible.
 - [Printavo status-name matching](printavo-status-name-matching.md) — status names carry stray double spaces/emoji; match whitespace-normalized names at runtime, never hardcode ids.
 - [Reference sync daily watermark](reference-sync-daily-watermark.md) — new fields on reference queries (statuses etc.) don't backfill until the daily refresh; delete the entity_watermarks row to force it.

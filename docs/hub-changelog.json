@@ -16,6 +16,10 @@
       {
         "category": "Improvements",
         "text": "Each batch is logged in Recent run logs as a manual batch with the selected invoices and requesting administrator. Accepted prints count as printed, so AutoPrint will not print them again. Earlier prints that are pending, held or unconfirmed still block a new send."
+      },
+      {
+        "category": "Fixes",
+        "text": "Workorder rendering no longer identifies itself as an automated headless browser. Printavo’s website security had been returning 403 errors to it for some workorders, which made those prints fail on every retry."
       }
     ]
   },
