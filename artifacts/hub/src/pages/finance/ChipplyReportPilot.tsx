@@ -23,6 +23,7 @@ type Outcome = { ok: true; at: string; draft: Draft } | { ok: false; at: string;
 type Inspection = {
   reachedReport: boolean; steps: Array<{ page: string; note: string }>; pageTitle: string | null; headings: string[]; topLines: string[];
   salesIdLines: string[]; fundraisingLines: string[]; notesLines: string[]; nameOnlyLinksIgnored: number; offSiteLinksIgnored: number;
+  search?: { label: string; typedSalesId: string; otherResultsIgnored: number } | null;
   parsed: { salesIds: string[]; storeName: string | null; status: string | null; finalizedAt: string | null; fundraisingTotal: string | null; notesFound: boolean } | null;
   stop: Stop | null;
 };
@@ -30,8 +31,9 @@ type PilotStatus = {
   mode: "synthetic" | "live"; liveAvailable: boolean; liveBlockedReason: string | null;
   history: Outcome[];
   inspection: { at: string; by: string; salesId: string; fetchSessionRef: string | null; result: Inspection } | null;
-  approval: { by: string; at: string; salesId: string; accountMarker: string; inspectionAt: string } | null;
+  approval: { by: string; at: string; salesId: string; accountMarker: string; inspectionAt: string; usedSearch?: boolean } | null;
   inspectionRequired: boolean;
+  searchStep?: { label: string; allowed: boolean; at: string | null; description: string } | null;
   pendingDeletes: Array<{ ref: string; since: string; lastTry: string }>;
   expiryNote: string;
   enabled: boolean; enabledBy: string | null; enabledAt: string | null;
@@ -88,6 +90,7 @@ export function ChipplyReportPilot() {
   const [mode, setMode] = useState<"synthetic" | "live">("synthetic");
   const [marker, setMarker] = useState("");
   const [approveAck, setApproveAck] = useState(false);
+  const [searchAck, setSearchAck] = useState(false);
   const refresh = () => cache.invalidateQueries({ queryKey: KEY });
   const onError = (e: unknown) => { toast({ title: "Not completed", description: errText(e), variant: "destructive" }); refresh(); };
   const m = <T,>(fn: () => Promise<T>, after?: (r: T) => void) => ({ mutationFn: fn, onSuccess: (r: T) => { after?.(r); refresh(); }, onError });
@@ -100,6 +103,7 @@ export function ChipplyReportPilot() {
   const finish = useMutation(m(() => post("/signin/finish"), () => setTakeover(null)));
   const fetchIt = useMutation(m(() => post<Outcome>("/fetch", { salesId: fetchSalesId, scenario })));
   const inspect = useMutation(m(() => post("/fetch", { salesId: fetchSalesId, mode: "inspect" })));
+  const allowSearch = useMutation(m(() => post("/search/allow", { acknowledged: searchAck }), () => setSearchAck(false)));
   const approve = useMutation(m(() => post("/inspection/approve", { accountMarker: marker, confirmed: approveAck }), () => setApproveAck(false)));
   const disconnect = useMutation(m(() => post("/disconnect"), () => { setTakeover(null); toast({ title: "Disconnected", description: "Any open session was closed and the saved profile deleted." }); }));
 
@@ -107,7 +111,7 @@ export function ChipplyReportPilot() {
   const signInLeft = useCountdown(s?.signIn?.expiresAt);
   const linkLeft = useCountdown(takeover?.expiresAt);
   const profileLeft = useCountdown(s?.profile?.expiresAt);
-  const busy = [enable, consent, profile, start, relink, finish, fetchIt, inspect, approve, disconnect].some(x => x.isPending);
+  const busy = [enable, consent, profile, start, relink, finish, fetchIt, inspect, approve, allowSearch, disconnect].some(x => x.isPending);
 
   if (q.isLoading) return <div className="px-4 py-6 text-sm text-slate-400 flex items-center"><Loader2 size={14} className="animate-spin mr-2" /> Loading saved-session test…</div>;
   if (q.isError || !s) return <p className="px-4 py-6 text-sm text-red-300">Could not load the saved-session test.</p>;
@@ -233,7 +237,25 @@ export function ChipplyReportPilot() {
 
           <Step n={4} title={`Session 2 · Headless read (${s.limits.fetchMinutes} min max)`} done={!!s.lastResult?.ok}>
             <p className="text-xs text-slate-400">A new session with no live view reads only the Fundraising Report and payee notes for the consented Sales ID.
-              {s.mode === "live" && " It starts at Chipply's front page and follows only links the site shows for this exact Sales ID (store → Reports → Fundraising). It never types, clicks buttons or changes settings."}</p>
+              {s.mode === "live" && " It starts at Chipply's front page and follows only links the site shows for this exact Sales ID (store → Reports → Fundraising). If that page has no such link, it uses the one search step you allow below. It never clicks buttons, submits forms or changes settings."}</p>
+            {s.mode === "live" && s.searchStep && (
+              <div className="rounded-md border border-slate-700 bg-slate-950/50 px-3 py-2 space-y-1.5" data-testid="pilot-search-step">
+                <p className="text-xs font-semibold text-white">One store-search step · “{s.searchStep.label}”</p>
+                <p className="text-[11px] text-slate-400">{s.searchStep.description}</p>
+                {s.searchStep.allowed ? (
+                  <p className="text-[11px] text-[#34d399] flex items-center gap-1" data-testid="text-pilot-search-allowed"><CheckCircle2 size={12} /> Allowed {when(s.searchStep.at!)} for Sales ID <span className="font-mono">{s.consent?.salesId}</span> only</p>
+                ) : mine ? (
+                  <>
+                    <label className="flex gap-2 text-xs text-slate-300">
+                      <input type="checkbox" checked={searchAck} onChange={e => setSearchAck(e.target.checked)} className="mt-0.5" data-testid="checkbox-pilot-search-step" />
+                      Allow the inspection and approved read to type only <span className="font-mono">{s.consent?.salesId}</span> into Chipply's “{s.searchStep.label}” field and open only a single result carrying that exact Sales ID.
+                    </label>
+                    <Button size="sm" disabled={busy || !searchAck} onClick={() => allowSearch.mutate()} className="bg-[#059669] hover:bg-[#047857] text-white" data-testid="button-pilot-allow-search">Allow this search step</Button>
+                    <p className="text-[11px] text-amber-300">Required before the next inspection.</p>
+                  </>
+                ) : <p className="text-[11px] text-amber-300">Only the consenting admin can allow it.</p>}
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
               <input value={fetchSalesId} onChange={e => setFetchSalesId(e.target.value)} placeholder="Type Sales ID again" inputMode="numeric"
                 className={`${input} w-40 font-mono`} data-testid="input-pilot-fetch-sales-id" />
@@ -243,7 +265,7 @@ export function ChipplyReportPilot() {
                 </select>
               )}
               {s.mode === "live" && (
-                <Button size="sm" variant="outline" disabled={busy || !mine || !s.profile?.signedInAt || !!s.signIn || !fetchSalesId} onClick={() => inspect.mutate()}
+                <Button size="sm" variant="outline" disabled={busy || !mine || !s.profile?.signedInAt || !!s.signIn || !fetchSalesId || !s.searchStep?.allowed} onClick={() => inspect.mutate()}
                   className="border-slate-700 text-slate-200 hover:bg-slate-800 hover:text-white" data-testid="button-pilot-inspect">
                   {inspect.isPending ? <Loader2 size={13} className="mr-1.5 animate-spin" /> : <Eye size={13} className="mr-1.5" />} Run read-only inspection
                 </Button>
@@ -334,6 +356,7 @@ function InspectionView(p: {
       <ol className="text-[11px] text-slate-400 list-decimal pl-4 space-y-0.5">
         {r.steps.map((s, i) => <li key={i}><span className="font-mono text-slate-300">{s.page}</span> — {s.note}</li>)}
       </ol>
+      {r.search && <p className="text-[11px] text-slate-400" data-testid="text-pilot-search-used">Used the search step: typed <span className="font-mono">{r.search.typedSalesId}</span> into “{r.search.label}”; {r.search.otherResultsIgnored} result(s) for other Sales IDs ignored. Approving lets later reads repeat this same step.</p>}
       <p className="text-[11px] text-slate-500">Ignored: {r.nameOnlyLinksIgnored} link(s) matching only the store name, {r.offSiteLinksIgnored} link(s) outside manage.chipply.com.</p>
       {r.stop && <p className="text-xs text-red-300 flex items-center gap-1"><XCircle size={12} /> Stopped · {r.stop.code.replace(/_/g, " ")} — {r.stop.message}</p>}
       {r.parsed && (
@@ -347,7 +370,7 @@ function InspectionView(p: {
       <Lines label="Fundraising / status lines" lines={r.fundraisingLines} />
       <Lines label="Notes lines" lines={r.notesLines} />
       {p.approval ? (
-        <p className="text-xs text-[#34d399] flex items-center gap-1"><CheckCircle2 size={12} /> Approved by {p.approval.by} {when(p.approval.at)} · dealer/account text required on every read: “{p.approval.accountMarker}”</p>
+        <p className="text-xs text-[#34d399] flex items-center gap-1"><CheckCircle2 size={12} /> Approved by {p.approval.by} {when(p.approval.at)} · dealer/account text required on every read: “{p.approval.accountMarker}”{p.approval.usedSearch ? " · via the same one search step" : ""}</p>
       ) : approvable && p.mine ? (
         <div className="space-y-1.5">
           <input value={p.marker} onChange={e => p.setMarker(e.target.value)} placeholder="Dealer/account name exactly as shown above"

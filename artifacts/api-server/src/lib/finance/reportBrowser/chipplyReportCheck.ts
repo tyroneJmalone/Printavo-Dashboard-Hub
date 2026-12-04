@@ -9,7 +9,8 @@ import { PILOT_ALLOWED_DOMAINS, type PageSnapshot } from "./chipplyReportProvide
 export interface Stop { code: StopCode; message: string }
 export type StopCode =
   | "login_challenge" | "unapproved_redirect" | "missing_report" | "changed_store" | "not_finalized"
-  | "ambiguous" | "provider_policy" | "provider_error" | "session_reuse" | "path_not_verified" | "wrong_account";
+  | "ambiguous" | "provider_policy" | "provider_error" | "session_reuse" | "path_not_verified" | "wrong_account"
+  | "search_not_verified";
 
 export interface ReportFacts {
   salesId: string;

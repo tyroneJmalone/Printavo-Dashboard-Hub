@@ -16,6 +16,12 @@ import { PILOT_ALLOWED_DOMAINS, type PageSnapshot } from "./chipplyReportProvide
  *  - links whose path looks like an action (edit, delete, save, finalize…) are
  *    never followed; the read session never types, clicks buttons or submits;
  *  - more than one plausible destination is ambiguous → stop.
+ *  - store search (Tyler verified the UI 2026-12-04): when the first signed-in
+ *    page has NO link carrying the Sales ID, and only with the admin's explicit
+ *    search-step permission, the read focuses the ONE visible, empty field
+ *    labeled exactly "Find a store or batch", types only the Sales ID digits
+ *    (no Enter, no submit, no other text or control), and then follows only a
+ *    single result link carrying that exact Sales ID. Anything else stops.
  *
  * Page text is data. Nothing read from a page is executed or obeyed.
  */
@@ -106,6 +112,70 @@ export function planHop(p: PageRead, salesId: string, visited: string[]): Hop & 
   return done({ kind: "stop", stop: { code: "path_not_verified", message: "No site link carrying this exact Sales ID was found on the page, so the normal path to its Fundraising page could not be followed. Stopped (no address was guessed)." } });
 }
 
+/** Chipply's first-party store search field label, verified by Tyler in the live UI. */
+export const SEARCH_FIELD_LABEL = "Find a store or batch";
+
+export type SearchResultPlan =
+  | { kind: "hop"; href: string; why: string; otherResults: number }
+  | { kind: "wait"; otherResults: number }
+  | { kind: "stop"; stop: Stop; otherResults: number };
+
+/**
+ * After the Sales ID digits were typed into the search field: only a single
+ * site result link carrying exactly this Sales ID may be opened. Results for
+ * other stores are counted, never followed or recorded.
+ */
+export function planSearchResult(p: PageRead, salesId: string): SearchResultPlan {
+  const exact = new Map<string, string>();
+  let otherResults = 0;
+  for (const l of p.links) {
+    if (!onAllowedHost(l.href)) continue;
+    const id = eventIdOf(l.href);
+    if (id === null) continue;
+    if (id !== salesId) { otherResults++; continue; }
+    const x = parse(l.href)!;
+    if (ACTION_PATH.test(x.pathname) || ACTION_TEXT.test(l.text.trim())) continue;
+    exact.set(l.href, l.text);
+  }
+  if (exact.size > 1) return { kind: "stop", otherResults, stop: { code: "ambiguous", message: `The search offered ${exact.size} different results carrying this Sales ID. Stopped without choosing.` } };
+  if (exact.size === 1) return { kind: "hop", otherResults, href: [...exact.keys()][0], why: "the single search result carrying this exact Sales ID" };
+  const idAsText = new RegExp(`(^|\\D)${salesId}(\\D|$)`);
+  if (p.lines.some(l => idAsText.test(l))) {
+    return { kind: "stop", otherResults, stop: { code: "search_not_verified", message: "The Sales ID appears in the search results, but not as a link carrying it. The Hub does not click other controls; stopped (unknown layout)." } };
+  }
+  return { kind: "wait", otherResults };
+}
+
+/**
+ * Finds the ONE visible, enabled, empty text field whose label (placeholder,
+ * aria-label, <label for>, aria-labelledby) is exactly "Find a store or batch",
+ * and focuses it. Never reads or writes a field value, never clicks or submits.
+ */
+export const FOCUS_SEARCH_SCRIPT = `(() => {
+  const want = ${JSON.stringify(SEARCH_FIELD_LABEL.toLowerCase())};
+  const n = (s) => String(s || "").replace(/\\s+/g, " ").trim().toLowerCase();
+  const labelOf = (e) => {
+    const out = [e.getAttribute("placeholder"), e.getAttribute("aria-label")];
+    if (e.id) for (const l of Array.from(document.querySelectorAll("label"))) if (l.htmlFor === e.id) out.push(l.textContent);
+    const by = e.getAttribute("aria-labelledby");
+    if (by) for (const id of by.split(/\\s+/)) { const x = document.getElementById(id); if (x) out.push(x.textContent); }
+    return out.map(n);
+  };
+  const fields = Array.from(document.querySelectorAll("input")).filter((e) => {
+    const type = n(e.getAttribute("type") || "text");
+    if (type !== "text" && type !== "search") return false;
+    const r = e.getBoundingClientRect();
+    if (e.disabled || e.readOnly || r.width === 0 || r.height === 0) return false;
+    return labelOf(e).includes(want);
+  });
+  if (fields.length !== 1) return { count: fields.length, empty: false, focused: false };
+  const f = fields[0];
+  const empty = f.getAttribute("placeholder") ? f.matches(":placeholder-shown") : true;
+  if (!empty) return { count: 1, empty: false, focused: false };
+  f.focus();
+  return { count: 1, empty: true, focused: document.activeElement === f };
+})()`;
+
 /** Links that mention the store name but do not carry the Sales ID — never followed. */
 export function countNameOnlyLinks(p: PageRead, storeName: string, salesId: string): number {
   const n = norm(storeName);
@@ -187,13 +257,15 @@ export interface Inspection {
   notesLines: string[];
   nameOnlyLinksIgnored: number;
   offSiteLinksIgnored: number;
+  /** The one search step, if used (never the typed text beyond the consented ID, never other results). */
+  search?: { label: string; typedSalesId: string; otherResultsIgnored: number } | null;
   parsed: { salesIds: string[]; storeName: string | null; status: string | null; finalizedAt: string | null; fundraisingTotal: string | null; notesFound: boolean } | null;
   stop: Stop | null;
 }
 
 export function buildInspection(input: {
   salesId: string; steps: Inspection["steps"]; last: PageRead | null; reached: boolean; parsed: ParsedReport | null;
-  stop: Stop | null; nameOnly: number; offSite: number;
+  stop: Stop | null; nameOnly: number; offSite: number; search?: Inspection["search"];
 }): Inspection {
   const p = input.last;
   const pick = (re: RegExp, n = 8) => (p?.lines ?? []).filter(l => re.test(l)).slice(0, n).map(l => clean(l));
@@ -208,6 +280,7 @@ export function buildInspection(input: {
     notesLines: pick(/profit\s*check|account summary|payable|note/i, 6),
     nameOnlyLinksIgnored: input.nameOnly,
     offSiteLinksIgnored: input.offSite,
+    search: input.search ?? null,
     parsed: input.parsed ? {
       salesIds: input.parsed.salesIds, storeName: input.parsed.storeName ? clean(input.parsed.storeName, 120) : null,
       status: input.parsed.status, finalizedAt: input.parsed.finalizedAt, fundraisingTotal: input.parsed.fundraisingTotal,

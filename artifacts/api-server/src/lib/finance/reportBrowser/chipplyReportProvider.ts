@@ -103,6 +103,12 @@ export interface FetchRequest {
   mode: "inspect" | "extract";
   /** Admin-approved dealer/account text that must be visible (live extract). */
   accountMarker: string | null;
+  /**
+   * The one admin-approved search step: type exactly the Sales ID digits into
+   * Chipply's verified "Find a store or batch" field and open only a result
+   * link carrying that exact Sales ID. False = never type anything.
+   */
+  allowSearch?: boolean;
   scenario: SyntheticScenario | null;
 }
 

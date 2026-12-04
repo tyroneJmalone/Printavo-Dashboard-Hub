@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { CdpSocket } from "../src/lib/finance/reportBrowser/browserbase";
 import { createLiveChipplyReportProvider } from "../src/lib/finance/reportBrowser/chipplyReportLive";
-import { describeUrl, planHop, READ_PAGE_SCRIPT, READY_SCRIPT, type PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
+import { describeUrl, FOCUS_SEARCH_SCRIPT, planHop, READ_PAGE_SCRIPT, READY_SCRIPT, type PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { createChipplyReportPilot, type PilotRecord } from "../src/lib/finance/reportBrowser/chipplyReportPilot";
 import { createSyntheticPilotProvider } from "../src/lib/finance/reportBrowser/chipplyReportProvider";
 
@@ -46,12 +46,15 @@ function site(over: { root?: Partial<PageRead>; report?: Partial<PageRead>; repo
   return pages;
 }
 
-function fakeBrowser(pages: Record<string, PageRead>) {
+type Field = { count: number; empty: boolean; focused: boolean };
+/** fields[url] = what the focus script finds; results[url] = page read after digits are typed there. */
+function fakeBrowser(pages: Record<string, PageRead>, fields: Record<string, Field> = {}, results: Record<string, PageRead | ((text: string) => PageRead)> = {}) {
   const sent: Array<{ method: string; params: any }> = [];
   const sockets: Array<{ fail: () => void; closed: boolean }> = [];
   const open = (_url: string): CdpSocket => {
     let onMsg: (d: string) => void = () => {}; let onErr: () => void = () => {};
     let current = "about:blank";
+    let typed: string | null = null;
     const s = { fail: () => onErr(), closed: false };
     sockets.push(s);
     return {
@@ -61,10 +64,12 @@ function fakeBrowser(pages: Record<string, PageRead>) {
         let result: any = {};
         if (m.method === "Target.getTargets") result = { targetInfos: [{ type: "page", targetId: "t1" }] };
         else if (m.method === "Target.attachToTarget") result = { sessionId: "tab1" };
-        else if (m.method === "Page.navigate") current = m.params.url;
+        else if (m.method === "Page.navigate") { current = m.params.url; typed = null; }
+        else if (m.method === "Input.insertText") typed = m.params.text;
         else if (m.method === "Runtime.evaluate") {
-          const p = pages[current] ?? page(current, { lines: ["Not found"] });
-          result = { result: { value: m.params.expression === READY_SCRIPT ? "complete|100" : p } };
+          const res = results[current];
+          const p = typed !== null && res ? (typeof res === "function" ? res(typed) : res) : (pages[current] ?? page(current, { lines: ["Not found"] }));
+          result = { result: { value: m.params.expression === READY_SCRIPT ? "complete|100" : m.params.expression === FOCUS_SEARCH_SCRIPT ? (fields[current] ?? { count: 0, empty: false, focused: false }) : p } };
         }
         queueMicrotask(() => onMsg(JSON.stringify({ id: m.id, result })));
       },
@@ -104,9 +109,9 @@ function fakeApi(opts: { contextStillThere?: boolean } = {}) {
   return { calls, fetchImpl, contexts };
 }
 
-function setup(o: { pages?: Record<string, PageRead>; api?: ReturnType<typeof fakeApi> } = {}) {
+function setup(o: { pages?: Record<string, PageRead>; api?: ReturnType<typeof fakeApi>; fields?: Record<string, Field>; results?: Record<string, PageRead | ((t: string) => PageRead)> } = {}) {
   const api = o.api ?? fakeApi();
-  const browser = fakeBrowser(o.pages ?? site());
+  const browser = fakeBrowser(o.pages ?? site(), o.fields, o.results);
   const live = createLiveChipplyReportProvider({ apiKey: KEY, fetch: api.fetchImpl, openSocket: browser.open, sleep: async () => {} });
   let saved: PilotRecord | null = null;
   const events: string[] = [];
@@ -121,9 +126,10 @@ function setup(o: { pages?: Record<string, PageRead>; api?: ReturnType<typeof fa
   return { api, browser, live, pilot, events, t, saved: () => saved };
 }
 
-async function signedIn(env: ReturnType<typeof setup>) {
+async function signedIn(env: ReturnType<typeof setup>, o: { allowSearch?: boolean } = {}) {
   await env.pilot.setEnabled(A, true, "live");
   await env.pilot.giveConsent(A, { storeId: "st1", salesId: SID, acknowledged: true });
+  if (o.allowSearch !== false) await env.pilot.allowSearchStep(A, { acknowledged: true });
   await env.pilot.createProfile(A);
   const s = await env.pilot.startSignIn(A);
   await env.pilot.finishSignIn(A);
@@ -228,11 +234,12 @@ test("wrong account, draft report and ambiguous links stop without staging", asy
   assert.equal(r.inspection.result.reachedReport, false);
 });
 
-test("no site link with the Sales ID: stops without guessing an address", async () => {
+test("no site link with the Sales ID and no search field: stops without guessing an address or typing", async () => {
   const env = setup({ pages: site({ root: { links: [{ href: `${M}/ng/store.html?eventid=999999`, text: STORE }] } }) });
   await signedIn(env);
   const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
-  assert.equal(r.inspection.result.stop.code, "path_not_verified");
+  assert.equal(r.inspection.result.stop.code, "search_not_verified");
+  assert.ok(!env.browser.sent.some(m => m.method.startsWith("Input.")), "nothing typed");
   assert.equal(r.inspection.result.nameOnlyLinksIgnored, 1);
   const navs = env.browser.sent.filter(m => m.method === "Page.navigate").map(n => n.params.url);
   assert.ok(!navs.some(u => /fundraising|999999/.test(u)));
@@ -305,13 +312,145 @@ test("status and events never contain the key, connect URL, takeover link, page 
   assert.ok(env.events.every(e => /^chipply_report_[a-z_]+$/.test(e)));
 });
 
-test("source: read script never touches cookies, storage or field values, and the live provider never types or clicks", () => {
-  assert.doesNotMatch(READ_PAGE_SCRIPT, /cookie|localStorage|sessionStorage|indexedDB|\.value\b|\.click|dispatchEvent|submit|fetch\(|XMLHttpRequest/i);
+test("source: scripts never touch cookies, storage or field values; the only input is one Input.insertText of the Sales ID", () => {
+  for (const sc of [READ_PAGE_SCRIPT, FOCUS_SEARCH_SCRIPT]) {
+    assert.doesNotMatch(sc, /cookie|localStorage|sessionStorage|indexedDB|\.value\b|\.click|dispatchEvent|submit|requestSubmit|keydown|keypress|fetch\(|XMLHttpRequest/i);
+  }
+  const liveSrc = readFileSync("src/lib/finance/reportBrowser/chipplyReportLive.ts", "utf8");
+  assert.equal(liveSrc.match(/"Input\./g)?.length, 1, "exactly one input command in the live provider");
+  assert.match(liveSrc, /cdp\.call\("Input\.insertText", \{ text: salesId \}, tab\)/);
+  assert.match(liveSrc, /if \(!\/\^\\d\{5,7\}\$\/\.test\(salesId\)\)/, "digits checked before typing");
   for (const f of ["src/lib/finance/reportBrowser/chipplyReportLive.ts", "src/lib/finance/reportBrowser/chipplyReportPage.ts"]) {
     const src = readFileSync(f, "utf8");
-    assert.doesNotMatch(src, /getCookies|setCookie|Network\.|Storage\.|Input\.|DOM\.setAttribute|password\s*[:=]/, f);
+    assert.doesNotMatch(src, /getCookies|setCookie|Network\.|Storage\.|Input\.(?!insertText)|dispatchKeyEvent|dispatchMouseEvent|DOM\.|password\s*[:=]/, f);
     assert.doesNotMatch(src, /from\s+"[^"]*(quickbooks|missive|printavo)[^"]*"/i, f);
     assert.doesNotMatch(src, /logger|console\./, `${f} logs nothing`);
     assert.doesNotMatch(src, /api\.browserbase\.com|fetch\(\s*["'`]https/i, `${f} uses the shared client only`);
   }
+});
+
+
+// ── The one approved search step ("Find a store or batch", verified by Tyler) ──
+// Addresses below are fixtures only; production code never names a route.
+const DASH = `${M}/ng/account-dashboard.html?tok=QVALUE1`;
+const ROOT = `${M}/`; // fake browser keys typing by the navigated address
+const STORE_URL = `${M}/ng/store.html?eventid=${SID}`;
+const OK_FIELD = { count: 1, empty: true, focused: true };
+function dash(links: PageRead["links"] = [{ href: `${M}/ng/store.html?eventid=999999`, text: STORE }]) {
+  const pages = site();
+  pages[`${M}/`] = page(DASH, { lines: ["Mint Printworks", "Dashboard"], headings: ["Mint Printworks"], links });
+  pages[DASH] = pages[`${M}/`];
+  return pages;
+}
+const resultsPage = (links: PageRead["links"], lines: string[] = []) => page(DASH, { lines: ["Mint Printworks", ...lines], headings: ["Mint Printworks"], links });
+const goodResults = (t: string) => resultsPage(t === SID ? [
+  { href: STORE_URL, text: `${SID} – ${STORE}` },
+  { href: `${M}/ng/store.html?eventid=5534981`, text: `5534981 – Other store` },
+] : []);
+const navsOf = (env: ReturnType<typeof setup>) => env.browser.sent.filter(m => m.method === "Page.navigate").map(n => n.params.url as string);
+const inputs = (env: ReturnType<typeof setup>) => env.browser.sent.filter(m => m.method.startsWith("Input."));
+
+test("search step: needs its own permission from the consenting admin before the next live inspection", async () => {
+  const env = setup({ pages: dash(), fields: { [ROOT]: OK_FIELD }, results: { [ROOT]: goodResults } });
+  await signedIn(env, { allowSearch: false });
+  const sessionsBefore = env.api.calls.filter(c => c.path === "/v1/sessions" && c.method === "POST").length;
+  await assert.rejects(env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" }), /search step/);
+  assert.equal(env.api.calls.filter(c => c.path === "/v1/sessions" && c.method === "POST").length, sessionsBefore, "no session opened");
+  await assert.rejects(env.pilot.allowSearchStep(A, { acknowledged: false }), /Tick/);
+  await assert.rejects(env.pilot.allowSearchStep("admin-b@mintprintworks.com", { acknowledged: true }), /another admin|Only the admin/);
+  const st: any = await env.pilot.allowSearchStep(A, { acknowledged: true });
+  assert.equal(st.searchStep.allowed, true); assert.equal(st.searchStep.label, "Find a store or batch");
+  assert.match(st.searchStep.description, /No Enter, no form submit/);
+  // A new consent (even same admin) needs the permission again.
+  env.t.now = new Date(env.t.now.getTime() + 1000);
+  await env.pilot.disconnect(A);
+  const after: any = await env.pilot.status(A);
+  assert.equal(after.searchStep.allowed, false);
+});
+
+test("search step: types only the digits into the one verified field, opens only the single exact-ID result, then store → Reports → Fundraising", async () => {
+  const env = setup({ pages: dash(), fields: { [ROOT]: OK_FIELD }, results: { [ROOT]: goodResults } });
+  await signedIn(env);
+  const out: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  const ins = out.inspection.result;
+  assert.equal(ins.reachedReport, true, JSON.stringify(ins.stop));
+  assert.deepEqual(ins.search, { label: "Find a store or batch", typedSalesId: SID, otherResultsIgnored: 1 });
+  assert.deepEqual(inputs(env).map(m => [m.method, m.params.text]), [["Input.insertText", SID]], "exactly one insertText of the Sales ID");
+  assert.ok(!env.browser.sent.some(m => /^(DOM|Input\.dispatch)/.test(m.method)), "no clicks, keys or DOM edits");
+  const navs = navsOf(env);
+  assert.ok(!navs.some(u => /5534981|999999|storeEdit/.test(u)), "never opened other results, name-only or action links");
+  assert.equal(navs[2], STORE_URL);
+  assert.doesNotMatch(JSON.stringify(env.saved()), /QVALUE1|SECRETV9|5534981|Other store/, "no query values or other stores stored");
+  await env.pilot.approveInspection(A, { accountMarker: "Mint Printworks", confirmed: true });
+  assert.equal(env.saved()!.approval!.usedSearch, true);
+  const ok: any = await env.pilot.fetchReport(A, { salesId: SID });
+  assert.equal(ok.ok, true, JSON.stringify(ok.stop));
+  assert.equal(inputs(env).length, 2, "the approved read repeats the same one search");
+});
+
+test("search step: field missing, duplicated, not empty or not focusable → stop without typing", async () => {
+  for (const [field, code] of [
+    [{ count: 0, empty: false, focused: false }, "search_not_verified"],
+    [{ count: 2, empty: false, focused: false }, "ambiguous"],
+    [{ count: 1, empty: false, focused: false }, "search_not_verified"],
+    [{ count: 1, empty: true, focused: false }, "search_not_verified"],
+  ] as const) {
+    const env = setup({ pages: dash(), fields: { [ROOT]: field }, results: { [ROOT]: goodResults } });
+    await signedIn(env);
+    const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+    assert.equal(r.inspection.result.stop.code, code);
+    assert.equal(inputs(env).length, 0, `nothing typed (${JSON.stringify(field)})`);
+    assert.equal(navsOf(env).length, 2, "only the front page was opened");
+  }
+});
+
+test("search step: ambiguous, name-only, other-ID, non-link or off-site results stop", async () => {
+  const cases: Array<[PageRead, string]> = [
+    [resultsPage([{ href: STORE_URL, text: STORE }, { href: `${STORE_URL}&row=2`, text: `${STORE} (2)` }]), "ambiguous"],
+    [resultsPage([{ href: `${M}/ng/store.html?eventid=999999`, text: STORE }, { href: `${M}/ng/store.html?name=x`, text: `${SID} ${STORE}` }]), "search_not_verified"],
+    [resultsPage([], [`${SID} – ${STORE}`]), "search_not_verified"],
+    [page("https://evil.example/landing", { lines: ["x"] }), "unapproved_redirect"],
+    [resultsPage([], ["Sign in", "Enter the verification code we sent"]), "login_challenge"],
+  ];
+  for (const [res, code] of cases) {
+    const env = setup({ pages: dash(), fields: { [ROOT]: OK_FIELD }, results: { [ROOT]: res } });
+    await signedIn(env);
+    const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+    assert.equal(r.inspection.result.stop.code, code, JSON.stringify(r.inspection.result.steps));
+    assert.equal(r.inspection.result.reachedReport, false);
+    assert.equal(navsOf(env).length, 2, `no result opened (${code})`);
+    assert.equal(inputs(env).length, 1);
+    await assert.rejects(env.pilot.approveInspection(A, { accountMarker: "Mint Printworks", confirmed: true }), /cannot be approved/);
+  }
+});
+
+test("search step: a result that lands on another store, or a report for another ID, stops", async () => {
+  const pages = dash();
+  pages[STORE_URL] = page(`${M}/ng/store.html?eventid=777777`, { lines: ["Other"] });
+  const env = setup({ pages, fields: { [ROOT]: OK_FIELD }, results: { [ROOT]: goodResults } });
+  await signedIn(env);
+  const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(r.inspection.result.stop.code, "changed_store");
+
+  const p2 = dash();
+  const fund = Object.keys(p2).find(k => k.includes("fundraising"))!;
+  p2[fund] = { ...p2[fund], lines: p2[fund].lines.map(l => l.startsWith("Sales ID") ? "Sales ID: 777777" : l) };
+  const env2 = setup({ pages: p2, fields: { [ROOT]: OK_FIELD }, results: { [ROOT]: goodResults } });
+  await signedIn(env2);
+  const r2: any = await env2.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.deepEqual(r2.inspection.result.parsed.salesIds, ["777777"]);
+  await assert.rejects(env2.pilot.approveInspection(A, { accountMarker: "Mint Printworks", confirmed: true }), /exactly this Sales ID/);
+});
+
+test("search step: an approved path without search never types during the read", async () => {
+  const pages = site();
+  const env = setup({ pages, fields: { [ROOT]: OK_FIELD }, results: { [ROOT]: goodResults } });
+  await signedIn(env);
+  await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  await env.pilot.approveInspection(A, { accountMarker: "Mint Printworks", confirmed: true });
+  assert.equal(env.saved()!.approval!.usedSearch, false);
+  Object.assign(pages, dash());
+  const r: any = await env.pilot.fetchReport(A, { salesId: SID });
+  assert.equal(r.ok, false); assert.equal(r.stop.code, "path_not_verified");
+  assert.equal(inputs(env).length, 0);
 });

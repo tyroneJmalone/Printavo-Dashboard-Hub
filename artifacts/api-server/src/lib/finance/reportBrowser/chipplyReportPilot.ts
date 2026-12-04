@@ -4,7 +4,7 @@ import {
   FETCH_SESSION_SECONDS, PILOT_ALLOWED_DOMAINS, SIGNIN_SESSION_SECONDS, SYNTHETIC_SCENARIOS,
   type PilotProvider, type SyntheticScenario,
 } from "./chipplyReportProvider";
-import type { Inspection } from "./chipplyReportPage";
+import { SEARCH_FIELD_LABEL, type Inspection } from "./chipplyReportPage";
 
 /**
  * Saved-session Chipply report test (DEVELOPMENT ONLY, admin only, OFF by default).
@@ -42,7 +42,8 @@ export const PILOT_SAFEGUARDS = [
   "Only site links carrying the exact Sales ID are followed — no guessed report address, no name-only match, no Chipply setting changed",
   "Expiry is enforced by the Hub whenever this page or its API is used (no background timer); Browserbase never expires profiles on its own",
   "Disconnect deletes the profile at Browserbase and then checks it is gone; an unconfirmed deletion is shown and retried",
-  "Browserbase has no autofill switch: the profile starts empty and the Hub never types, so nothing is autofilled by the Hub",
+  "Browserbase has no autofill switch: the profile starts empty and the Hub never enters credentials, so nothing is autofilled by the Hub",
+  "The only typing is the separately allowed search step: the consented Sales ID digits into Chipply's \"Find a store or batch\" field — no Enter, no submit, no other control, and only a single result carrying that exact Sales ID is opened",
   "No payment, vendor or check is created, and QuickBooks is never called",
 ];
 
@@ -66,7 +67,7 @@ export type FetchOutcome =
   | { ok: false; at: string; salesId: string; stop: Stop; fetchSessionRef: string | null };
 
 export interface InspectionRecord { at: string; by: string; salesId: string; fetchSessionRef: string | null; result: Inspection }
-export interface PathApproval { by: string; at: string; salesId: string; accountMarker: string; inspectionAt: string }
+export interface PathApproval { by: string; at: string; salesId: string; accountMarker: string; inspectionAt: string; usedSearch?: boolean }
 
 export interface PilotRecord {
   mode?: "synthetic" | "live";
@@ -81,6 +82,8 @@ export interface PilotRecord {
   history?: FetchOutcome[];
   inspection?: InspectionRecord | null;
   approval?: PathApproval | null;
+  /** Admin permission for the one search step (typing the consented Sales ID into "Find a store or batch"). */
+  searchConsent?: { by: string; at: string; salesId: string } | null;
   /** Profiles whose deletion Browserbase has not yet confirmed; retried lazily. */
   pendingDeletes?: Array<{ contextId: string; mode: "synthetic" | "live"; since: string; lastTry: string }>;
   events: Array<{ at: string; by: string; action: string }>;
@@ -212,6 +215,12 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       history: (r.history ?? []).slice(0, 10),
       inspection: r.inspection ?? null,
       approval: r.approval ?? null,
+      searchStep: mode === "live" ? {
+        label: SEARCH_FIELD_LABEL,
+        allowed: searchOk(r),
+        at: searchOk(r) ? r.searchConsent!.at : null,
+        description: `Type only the consented Sales ID digits into Chipply's "${SEARCH_FIELD_LABEL}" field, then open only a single result link carrying that exact Sales ID. No Enter, no form submit, no other text or control, no other stores.`,
+      } : null,
       inspectionRequired: mode === "live" && !(r.approval && r.consent && r.approval.salesId === r.consent.salesId),
       pendingDeletes: (r.pendingDeletes ?? []).map(p => ({ ref: ref(p.contextId), since: p.since, lastTry: p.lastTry })),
       expiryNote: "Expiry is checked whenever this page or its API is used — there is no background timer. If nobody opens the Hub, an expired profile stays at Browserbase until the next visit or a Disconnect; Browserbase never deletes it on its own.",
@@ -343,6 +352,31 @@ export function createChipplyReportPilot(deps: PilotDeps) {
     });
   }
 
+  /** The search-step permission counts only for the current consent: same admin, same Sales ID, given after it. */
+  function searchOk(r: PilotRecord): boolean {
+    const s = r.searchConsent, c = r.consent;
+    return !!s && !!c && s.by === c.by && s.salesId === c.salesId && s.at >= c.at;
+  }
+
+  /**
+   * Live mode: the consenting admin permits ONE narrow search step for the
+   * consented Sales ID — type exactly its digits into Chipply's verified
+   * "Find a store or batch" field and open only a result carrying that exact ID.
+   */
+  async function allowSearchStep(adminId: string, input: { acknowledged?: unknown }) {
+    devOnly();
+    return serial(async () => {
+      const r = await load(); needEnabled(r);
+      if (modeOf(r) !== "live") throw err("live_only", "The search step applies only to Live mode");
+      const consent = needOwner(r, adminId);
+      if (input.acknowledged !== true) throw err("not_acknowledged", "Tick the search-step permission first", 400);
+      r.searchConsent = { by: adminId, at: now().toISOString(), salesId: consent.salesId };
+      log(r, adminId, `Allowed the one store-search step for Sales ID ${consent.salesId} ("${SEARCH_FIELD_LABEL}", digits only)`);
+      await deps.store.save(r); emit("search_step_allowed");
+      return view(r, adminId);
+    });
+  }
+
   const record = (r: PilotRecord, o: FetchOutcome) => { r.lastResult = o; r.history = [o, ...(r.history ?? [])].slice(0, 10); };
 
   /** Session 2: a new headless session reads one exact Sales ID. No live view, no person involved. */
@@ -365,6 +399,7 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       const mode: "inspect" | "extract" = input.mode === "inspect" ? "inspect" : "extract";
       const approval = r.approval && r.approval.salesId === salesId ? r.approval : null;
       if (live && mode === "extract" && !approval) throw err("inspection_required", "Run the read-only inspection and approve what it saw before reading the report");
+      if (live && mode === "inspect" && !searchOk(r)) throw err("search_consent_required", "Allow the one store-search step first; the next inspection needs it");
       await needSameStore(r, adminId);
       await needFreeTime(r);
 
@@ -373,7 +408,8 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       const fail = (stop: Stop): FetchOutcome => ({ ok: false, at, salesId, fetchSessionRef: ref(fetchSessionId), stop });
       try {
         const res = await prov(r).fetchReport(r.context.contextId, {
-          salesId, storeName: consent.storeName, mode, accountMarker: approval?.accountMarker ?? null, scenario,
+          salesId, storeName: consent.storeName, mode, accountMarker: approval?.accountMarker ?? null,
+          allowSearch: live && searchOk(r) && (mode === "inspect" || approval?.usedSearch === true), scenario,
         });
         fetchSessionId = res.sessionId;
         if (r.context.signInSessionIds.includes(res.sessionId)) {
@@ -449,7 +485,7 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       if (marker.length < 3 || marker.length > 80) throw err("bad_marker", "Type the dealer/account name exactly as shown on the page (3–80 characters)", 400);
       const seen = [...res.headings, ...res.topLines].some(l => normText(l).includes(normText(marker)));
       if (!seen) throw err("marker_not_seen", "That dealer/account text does not appear in what the inspection saw", 400);
-      r.approval = { by: adminId, at: now().toISOString(), salesId: consent.salesId, accountMarker: marker, inspectionAt: ins.at };
+      r.approval = { by: adminId, at: now().toISOString(), salesId: consent.salesId, accountMarker: marker, inspectionAt: ins.at, usedSearch: !!res.search };
       log(r, adminId, `Approved the inspected report path for Sales ID ${consent.salesId}`);
       await deps.store.save(r); emit("inspection_approved");
       return view(r, adminId);
@@ -463,10 +499,11 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       const r = await load();
       await dropContext(r, adminId, "Disconnected; saved profile deleted");
       if (r.consent) { r.consent = null; r.inspection = null; log(r, adminId, "Consent cleared"); }
+      r.searchConsent = null;
       await deps.store.save(r); emit("disconnected");
       return view(r, adminId);
     });
   }
 
-  return { status, setEnabled, giveConsent, createProfile, startSignIn, reissueLink, finishSignIn, fetchReport, approveInspection, disconnect };
+  return { status, setEnabled, giveConsent, createProfile, startSignIn, reissueLink, finishSignIn, fetchReport, approveInspection, allowSearchStep, disconnect };
 }

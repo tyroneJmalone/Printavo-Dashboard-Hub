@@ -1,8 +1,8 @@
 import { createBrowserbaseClient, ReportBrowserError, scrub, type CdpSocket, type OpenSocket } from "./browserbase";
 import type { Stop } from "./chipplyReportCheck";
 import {
-  buildInspection, classify, countNameOnlyLinks, describeUrl, eventIdOf, onAllowedHost, parseReport, planHop, READ_PAGE_SCRIPT,
-  READY_SCRIPT, REPORT_PATH, toSnapshot, type Inspection, type PageRead, type ParsedReport,
+  buildInspection, classify, countNameOnlyLinks, describeUrl, eventIdOf, FOCUS_SEARCH_SCRIPT, onAllowedHost, parseReport, planHop, planSearchResult,
+  READ_PAGE_SCRIPT, READY_SCRIPT, REPORT_PATH, SEARCH_FIELD_LABEL, toSnapshot, type Inspection, type PageRead, type ParsedReport,
 } from "./chipplyReportPage";
 import {
   FETCH_SESSION_SECONDS, PILOT_SIGNIN_URL, pilotFetchSessionBody, pilotSignInSessionBody,
@@ -25,8 +25,10 @@ import {
  * Session 2 (read): a NEW session on the same profile with persist:false and no
  * live view. It opens Chipply's front page and only follows site-provided links
  * carrying the exact Sales ID (see chipplyReportPage.ts). It reads visible text
- * with a read-only script; it never types, clicks, submits, reads cookies,
- * storage or field values, and it never changes a Chipply setting.
+ * with a read-only script. Its ONLY input is the admin-approved search step:
+ * the consented Sales ID digits typed into the verified "Find a store or batch"
+ * field (Input.insertText — no key events, no Enter, no clicks, no submit). It
+ * never reads cookies, storage or field values and never changes a setting.
  */
 
 const MAX_PAGES = 5;
@@ -135,6 +137,47 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
     };
   }
 
+  /**
+   * The one approved search step. Focuses the single verified, empty
+   * "Find a store or batch" field, types only the Sales ID digits, then waits
+   * for a single result link carrying exactly that Sales ID.
+   */
+  async function searchOnce(cdp: Cdp, tab: string, salesId: string, where: string): Promise<
+    { steps: Inspection["steps"]; search: Inspection["search"]; last: PageRead | null } &
+    ({ kind: "hop"; href: string } | { kind: "stop"; stop: Stop })> {
+    const steps: Inspection["steps"] = [];
+    const stop = (s: Stop, search: Inspection["search"] = null, last: PageRead | null = null) => ({ kind: "stop" as const, stop: s, steps, search, last });
+    if (!/^\d{5,7}$/.test(salesId)) return stop({ code: "search_not_verified", message: "The Sales ID is not 5–7 digits; nothing was typed." });
+    const f = (await cdp.call("Runtime.evaluate", { expression: FOCUS_SEARCH_SCRIPT, returnByValue: true }, tab))?.result?.value as { count?: unknown; empty?: unknown; focused?: unknown } | undefined;
+    const count = Number(f?.count) || 0;
+    if (count !== 1) {
+      steps.push({ page: where, note: `Found ${count} fields labeled "${SEARCH_FIELD_LABEL}"; nothing typed` });
+      return stop({ code: count > 1 ? "ambiguous" : "search_not_verified", message: count > 1 ? `More than one "${SEARCH_FIELD_LABEL}" field was on the page. Stopped without typing.` : `The "${SEARCH_FIELD_LABEL}" field was not found on the page (unknown layout). Stopped without typing.` });
+    }
+    if (f?.empty !== true || f?.focused !== true) {
+      steps.push({ page: where, note: `"${SEARCH_FIELD_LABEL}" field was not empty or could not be focused; nothing typed` });
+      return stop({ code: "search_not_verified", message: `The "${SEARCH_FIELD_LABEL}" field was not empty or could not be focused. Stopped without typing.` });
+    }
+    await cdp.call("Input.insertText", { text: salesId }, tab);
+    steps.push({ page: where, note: `Typed the Sales ID digits into "${SEARCH_FIELD_LABEL}" (no Enter, no submit)` });
+    let otherResults = 0;
+    const info = () => ({ label: SEARCH_FIELD_LABEL, typedSalesId: salesId, otherResultsIgnored: otherResults });
+    let last: PageRead | null = null;
+    for (let k = 0; k < 10; k++) {
+      await sleep(k === 0 ? 1200 : 800);
+      last = await read(cdp, tab);
+      const w = describeUrl(last.url, salesId);
+      if (!onAllowedHost(last.url)) { steps.push({ page: w, note: "Left the allowlist after the search" }); return stop({ code: "unapproved_redirect", message: "The browser ended up outside manage.chipply.com after the search. Stopped without reading it." }, info(), last); }
+      if (classify(last) !== "page") { steps.push({ page: w, note: "Sign-in / challenge after the search" }); return stop({ code: "login_challenge", message: "Chipply showed a sign-in or verification page after the search. Stopped; it is never bypassed." }, info(), last); }
+      const p = planSearchResult(last, salesId);
+      otherResults = p.otherResults;
+      if (p.kind === "hop") { steps.push({ page: w, note: `Following ${p.why}` }); return { kind: "hop", href: p.href, steps, search: info(), last }; }
+      if (p.kind === "stop") { steps.push({ page: w, note: "Search results not usable" }); return stop(p.stop, info(), last); }
+    }
+    steps.push({ page: where, note: "No search result carrying this exact Sales ID appeared" });
+    return stop({ code: "search_not_verified", message: "No search result link carrying this exact Sales ID appeared (name or other-ID results are never used). Stopped." }, info(), last);
+  }
+
   /** Walks Chipply's normal UI to the Fundraising page for one exact Sales ID. */
   async function walk(cdp: Cdp, tab: string, req: FetchRequest) {
     const steps: Inspection["steps"] = [];
@@ -142,7 +185,8 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
     let nameOnly = 0, offSite = 0;
     let target = PILOT_SIGNIN_URL;
     let last: PageRead | null = null;
-    const stopWith = (stop: Stop) => ({ steps, chain, last, report: null as PageRead | null, summary: null as PageRead | null, stop, nameOnly, offSite });
+    let search: Inspection["search"] = null;
+    const stopWith = (stop: Stop) => ({ steps, chain, last, report: null as PageRead | null, summary: null as PageRead | null, stop, nameOnly, offSite, search });
 
     for (let i = 0; i < MAX_PAGES; i++) {
       await navigate(cdp, tab, target);
@@ -154,6 +198,11 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
       if (kind !== "page") {
         steps.push({ page: where, note: kind === "login" ? "Sign-in page" : "Challenge / verification page" });
         return stopWith({ code: "login_challenge", message: kind === "login" ? "Chipply showed its sign-in page, so the saved sign-in did not carry over. Stopped; sign in again." : "Chipply showed a verification or challenge page. Stopped; it is never bypassed." });
+      }
+      const landedId = eventIdOf(last.url);
+      if (i > 0 && landedId !== null && landedId !== req.salesId) {
+        steps.push({ page: where, note: "Landed on a page for a different Sales ID" });
+        return stopWith({ code: "changed_store", message: "Following the link landed on a page for a different Sales ID. Stopped." });
       }
       nameOnly += countNameOnlyLinks(last, req.storeName, req.salesId);
       const onReport = new URL(last.url).pathname.toLowerCase() === REPORT_PATH;
@@ -172,11 +221,29 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
             last = report;
           }
         }
-        return { steps, chain, last, report: last, summary, stop: null as Stop | null, nameOnly, offSite };
+        return { steps, chain, last, report: last, summary, stop: null as Stop | null, nameOnly, offSite, search };
       }
       const hop = planHop(last, req.salesId, chain);
       offSite += hop.offSiteIgnored;
-      if (hop.kind === "stop") { steps.push({ page: where, note: "No safe next link" }); return stopWith(hop.stop); }
+      if (hop.kind === "stop") {
+        // The one approved search step: only from the first signed-in page, only
+        // when that page offers no link at all carrying this Sales ID.
+        if (hop.stop.code === "path_not_verified" && i === 0 && !search) {
+          if (!req.allowSearch) {
+            steps.push({ page: where, note: "No link carrying the Sales ID; search step not permitted" });
+            return stopWith({ code: "path_not_verified", message: "No site link carrying this exact Sales ID was on the first page, and the store search step is not permitted for this read. Stopped." });
+          }
+          const r = await searchOnce(cdp, tab, req.salesId, where);
+          steps.push(...r.steps);
+          search = r.search;
+          if (r.last) last = r.last;
+          if (r.kind === "stop") return stopWith(r.stop);
+          target = r.href;
+          continue;
+        }
+        steps.push({ page: where, note: "No safe next link" });
+        return stopWith(hop.stop);
+      }
       steps.push({ page: where, note: `Following ${hop.why}` });
       target = hop.href;
     }
@@ -253,7 +320,7 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
         }
         const inspection = buildInspection({
           salesId: req.salesId, steps: w.steps, last: w.report ?? w.last, reached: !!w.report, parsed, stop: w.stop,
-          nameOnly: w.nameOnly, offSite: w.offSite,
+          nameOnly: w.nameOnly, offSite: w.offSite, search: w.search,
         });
         return { sessionId: s.id, snapshot, inspection };
       } finally {
