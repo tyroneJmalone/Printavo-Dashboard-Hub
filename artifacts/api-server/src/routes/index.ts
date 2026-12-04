@@ -10,6 +10,8 @@ import syncRouter from "./sync";
 import backupRouter from "./backup";
 import printavoRouter from "./printavo";
 import printavoConnectionRouter from "./printavoConnection";
+import { createQuickBooksSandboxRouter } from "./quickbooksSandbox";
+import { createFinanceChipplyChecksRouter } from "./financeChipplyChecks";
 import adminUpdatesRouter from "./adminUpdates";
 import reportsRouter from "./reports";
 import orderActivityLogRouter from "./orderActivityLog";
@@ -99,6 +101,12 @@ router.use(syncRouter);
 router.use(backupRouter); // /backup/export is admin-only (requireAdmin per route)
 router.use(printavoRouter);
 router.use(printavoConnectionRouter);
+// Development-only QuickBooks SANDBOX connection (admin-only per route; disabled
+// unless QUICKBOOKS_SANDBOX_DEV_ENABLED=true). Never mounted in a published deployment.
+if (process.env.REPLIT_DEPLOYMENT !== "1") router.use(createQuickBooksSandboxRouter());
+// Development-only Finance → Chipply Checks (admin-only per route; sandbox writes
+// need CHIPPLY_CHECKS_SANDBOX_WRITES=true). Never mounted in a published deployment.
+if (process.env.REPLIT_DEPLOYMENT !== "1") router.use(createFinanceChipplyChecksRouter());
 router.use(adminUpdatesRouter);
 router.use(reportsRouter);
 router.use(orderActivityLogRouter);

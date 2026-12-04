@@ -4,6 +4,47 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ---
 
+## December 2026
+
+### Dec 4 — Finance → Chipply Checks (development only, QuickBooks sandbox)
+
+**Prepared in development only. Not published, nothing written to any QuickBooks company yet.** A new **Finance** menu holds **Chipply Checks**, visible only to admins and only in the development preview. It drafts a fundraiser payout check for a closed Chipply store, lets an admin review it, and then — as separate, individually approved steps — creates the vendor and a **Print Later** check in a QuickBooks **sandbox** company.
+
+**Where the data comes from right now:** no authorized Chipply source for "check ready" labels, finalized reports, store notes or prior checks is connected, so the page runs on a clearly marked **synthetic fixture** (invented organizations, people and "Example" addresses). It never pretends a real source is connected.
+
+**Rules built in:**
+- Chipply notes are the main source for payee and address. If they are incomplete, the only fallback is a **verified** earlier check to the same organization.
+- Verified organization fees are subtracted. **Card processing fees are shown but never subtracted.** Amounts are calculated in whole cents.
+- Holds stop everything: store not labeled, report not finalized, unverified fee, notes and prior check disagreeing on printed name or address, conflicting prior checks, duplicate Chipply event, a payout already recorded, an open bill, a vendor that matches by name but not exactly, or accounts that cannot be found.
+- An exact existing vendor (name, printed name, address) is reused. A new vendor can be created only when the Chipply notes are complete, and it is read back and compared before anything uses it.
+- Approval is tied to a fingerprint of the exact draft. Before each write the Hub re-checks the source and sandbox, and if anything changed it stops and requires a new review.
+- Each write records a one-time claim first, so double clicks or retries cannot create two vendors or checks. If QuickBooks does not confirm a result, the item is marked "Needs reconcile", and the only next step is a read-only search — never a blind retry.
+- The QuickBooks connection now has a fixed list of permitted calls: sandbox reads, vendor creation and Print Later check creation. Updates, deletes, voids, bill payments and sending are refused. Live mode does not exist.
+
+**Switches (all off):** sandbox writes need `CHIPPLY_CHECKS_SANDBOX_WRITES=true` *and* a connected sandbox company. Account names default to the sandbox's "Checking" and "Miscellaneous" (overridable).
+
+**Scope clarified by Tyler (same day):**
+- **Connections:** QuickBooks is the only new connection. The Hub's existing Missive and Printavo connections are reused unchanged. There is no direct Chipply integration, and none is claimed.
+- **Missive = intake and source links only.** The page lists Chipply "Web Store Closed" emails already brought in by the existing Missive sync, read-only and limited to mailboxes the viewer may read, each with an "Open in Missive" link. The fundraising figure in a close email is labeled "Not finalized" and can never be staged as a payout; a verified finalized report and notes are still required (or the item is held). Attaching a report inside the review flow is not built yet.
+- **Finance → Chipply Checks** is the batch review and approval queue. **Sales → Chipply Stores** remains the future home for each store's payee, payout status and check history; that page was not changed.
+- **Store link:** the stable key is the Chipply Stores record ID (each store's page address). Chipply's event ID is also unique when staff have confirmed it. Close emails contain neither, and the synthetic rows have none, so nothing links today. Matching by store or organization name is deliberately not used. The review queue will show an "Open store" link only when a source supplies an exact store ID that exists. Linking real candidates to stores is **phase two**.
+
+**Still needed:** a real, authorized Chipply source (or an agreed manual entry method) for labels, finalized reports, notes and prior-check history; confirmation of the real bank/expense account names; and, before any production use, the Intuit Production App Details/Compliance items listed in the QuickBooks entry plus a separate review of the live write path.
+
+### Dec 4 — QuickBooks sandbox connection (development only, groundwork for fundraiser checks)
+
+**Prepared in development only. Not published, and switched off by default.** An admin-only Settings section, Connections → "QuickBooks (sandbox)", can connect the Hub to an Intuit **sandbox** company, show the connection status, confirm the connection by reading the sandbox company's name, and disconnect.
+
+**Decisions made:**
+- It runs only in the development preview. It is never mounted in the published Hub, and it stays inactive until `QUICKBOOKS_SANDBOX_DEV_ENABLED=true` and the Intuit sandbox app keys are added as secrets. Nothing has been configured yet.
+- The Hub only ever calls Intuit's sandbox API host. Its single accounting action is reading the company name. It cannot create vendors, checks or payments. *(Updated later the same day: the Finance → Chipply Checks workflow below added a fixed list of permitted sandbox calls.)*
+- Authorization requests use a random, single-use code. It expires after 10 minutes and is tied to both the admin who started it and their browser.
+- Tokens are stored encrypted in the existing settings table, so no database change is needed. They are never shown or logged.
+- Tokens renew only when the page needs them; there are no background jobs. Renewals take a database lock, so two can never run at once.
+- Replit offers a QuickBooks connector, but this uses a custom Intuit callback, as requested.
+
+**Still needed before any real or production use:** approved privacy policy and terms (end-user license agreement) URLs for the Intuit app profile, verification of where data is hosted, compliance input, production Intuit app keys and a production redirect address, and a separate review of any vendor, check or payment write path.
+
 ## November 2026
 
 ### Nov 30 — Manual batch printing through AutoPrint

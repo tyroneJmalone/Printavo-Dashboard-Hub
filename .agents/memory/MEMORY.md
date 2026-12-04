@@ -108,3 +108,4 @@
 - [Calculator multi-style direction](calculator-multi-style-direction.md) — shared-artwork garments, single Printavo target, and explicit alternative-style versus mixed-order pricing modes.
 - [Breezy artwork reporting](breezy-artwork-report.md) — proposed invoice-level attachment proxy for artwork methods; absence is not proof of another method.
 - [AutoPrint manual batches](autoprint-manual-batch.md) — same pipeline as AutoPrint; status moves only from source statuses; counts as printed; dev clicks print for real.
+- [QuickBooks sandbox boundaries](quickbooks-sandbox-boundaries.md) — dev/sandbox-only allowlist; Chipply Checks payout rules; production/writes need policy URLs, region + compliance review.

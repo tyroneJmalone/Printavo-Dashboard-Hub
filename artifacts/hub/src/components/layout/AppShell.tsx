@@ -7,7 +7,7 @@ import { PrintavoSyncBar } from "@/components/PrintavoSyncBar";
 import { useStaff } from "@/components/auth/StaffGate";
 import { activeSidebarItem, toggleSidebarGroup } from "./navAccordion";
 import mintLogo from "@assets/MINT_Scripty_1783693134382.png";
-import { LayoutDashboard, FileSpreadsheet, CreditCard, Sparkles, Inbox, Scan, Truck, Printer, Palette, Calculator, Package, FileText, Shield, Settings, ClipboardList, Wand2, PackageSearch, ChevronDown, LogOut, ListChecks, BadgeDollarSign, Users, Gift, Award, BarChart3, QrCode, SlidersHorizontal, Store, Filter, Search, Star, Menu, X, Mail, Activity, History, Library, CalendarClock } from "lucide-react";
+import { LayoutDashboard, FileSpreadsheet, CreditCard, Sparkles, Inbox, Scan, Truck, Printer, Palette, Calculator, Package, FileText, Shield, Settings, ClipboardList, Wand2, PackageSearch, ChevronDown, LogOut, ListChecks, BadgeDollarSign, Users, Gift, Award, BarChart3, QrCode, SlidersHorizontal, Store, Filter, Search, Star, Menu, X, Mail, Activity, History, Library, CalendarClock, Landmark } from "lucide-react";
 
 interface NavItem {
   id: string;
@@ -21,6 +21,8 @@ interface NavItem {
   /** Hidden from non-admin staff. */
   adminOnly?: boolean;
   requiredCapability?: string;
+  /** Development builds only (never shown in a published build). */
+  devOnly?: boolean;
   /** Module readiness key — hidden from non-admins unless the admin has
    *  switched the module on (Settings → Module access). */
   module?: string;
@@ -86,6 +88,13 @@ const NAV_GROUPS: NavGroup[] = [
       { id: "ai", label: "Ask AI", href: "/ask", icon: Sparkles, module: "ask-ai" },
       { id: "email-activity", label: "Email Activity", href: "/email-activity", icon: Mail, requiredCapability: "view_email_activity" },
       { id: "correspondence", label: "Correspondence", href: "/correspondence", icon: Inbox, module: "correspondence" },
+    ],
+  },
+  {
+    heading: "Finance",
+    items: [
+      // Development-only sandbox workflow; admin-only on both page and API.
+      { id: "chipply-checks", label: "Chipply Checks", href: "/finance/chipply-checks", icon: Landmark, adminOnly: true, devOnly: true },
     ],
   },
   {
@@ -215,6 +224,7 @@ function StandaloneAppShell({ children }: { children: ReactNode }) {
     ...group,
     items: group.items.filter((item) =>
       (!item.adminOnly || role === "admin") &&
+      (!item.devOnly || import.meta.env.DEV) &&
       (!item.requiredCapability || capabilities.includes(item.requiredCapability)) &&
       (item.id !== "garment-pantones" || (role !== "admin" && !enabledModules.includes("product-finder"))) &&
       (!item.module || role === "admin" || enabledModules.includes(item.module)),

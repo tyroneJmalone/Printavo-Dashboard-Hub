@@ -24,6 +24,7 @@ import { StaffAccessCard } from "@/components/settings/StaffAccessCard";
 import { ModuleAccessCard } from "@/components/settings/ModuleAccessCard";
 import { AdminPinCard } from "@/components/settings/AdminPinCard";
 import { PrintavoConnectionCard } from "@/components/settings/PrintavoConnectionCard";
+import { QuickBooksSandboxCard } from "@/components/settings/QuickBooksSandboxCard";
 import { UpdatesPlansCard } from "@/components/settings/UpdatesPlansCard";
 import { Settings as SettingsIcon, Loader2, Truck, Save } from "lucide-react";
 
@@ -339,6 +340,7 @@ export default function Settings() {
       case "module-access": return <ModuleAccessCard />;
       case "admin-pin": return <AdminPinCard />;
       case "printavo-connection": return <PrintavoConnectionCard />;
+      case "quickbooks-sandbox": return <QuickBooksSandboxCard />;
       case "ai-connections": return <AiContext />;
       case "knowledge-base": return <KnowledgeBase />;
       case "email-access": return <EmailAccess />;

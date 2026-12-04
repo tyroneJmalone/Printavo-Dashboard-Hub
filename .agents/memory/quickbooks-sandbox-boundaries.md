@@ -1,0 +1,13 @@
+---
+name: QuickBooks sandbox boundaries
+description: Scope limits for the development-only Intuit/QuickBooks connection (fundraiser-check groundwork).
+---
+The QuickBooks connection is development-only and sandbox-only. It is off unless the flag and app secrets are set. Accounting calls pass a fixed allowlist: sandbox reads plus, for Finance → Chipply Checks only, vendor create and Print Later check create (no updates/voids/deletes/sends/bill payments). A custom Intuit OAuth callback was chosen over the Replit connector.
+
+**Why:** the user requested it on 2026-12-04. No live Intuit authorization, vendor/check/payment writes, automatic jobs, production migration or deployment are allowed. Legal and privacy text must not be invented.
+
+**How to apply:** any production enablement, write scope or scheduled renewal is new work. It needs approved policy URLs, hosting-region verification, compliance input and a separate write-path safety review. Keep renewals serialized under the database lock, and persist a rejected-refresh flag by returning it rather than throwing, or the transaction rolls it back.
+
+**Chipply Checks rules (user-specified 2026-12-04):** notes are the primary payee source; a verified prior check is the only fallback; deduct verified org fees but NEVER card fees; per-stage explicit approval pinned to a draft hash; stop if the approved draft changes; uncertain writes are reconciled by reading, never retried. The candidate source is a synthetic fixture until an authorized Chipply source exists — do not swap in real customer data without Tyler's approval.
+
+**Source scope (Tyler, 2026-12-04):** QuickBooks is the only new connection. Reuse the existing Missive mirror read-only for close-email intake and source links; never change the Printavo connection or claim a Chipply integration. A close-email amount is never a payout. Sales → Chipply Stores is the future home for payee, status and check history; link to it only by the exact store id (never by name) and never create a competing store registry.

@@ -1,0 +1,193 @@
+import { createHash } from "node:crypto";
+import type {
+  Address, ChecksProvider, ChipplyCheckCandidate, Hold, PayoutDraft, ProviderVendor, Review, SourceDescription, VendorPlan,
+} from "./types";
+
+// ---------- money (integer cents; never floats) ----------
+export function toCents(value: string): number | null {
+  const m = /^(-)?(\d{1,9})(?:\.(\d{1,2}))?$/.exec(value.trim());
+  if (!m) return null;
+  const cents = Number(m[2]) * 100 + Number((m[3] ?? "0").padEnd(2, "0"));
+  return m[1] ? -cents : cents;
+}
+export function fromCents(cents: number): string {
+  const sign = cents < 0 ? "-" : "";
+  const abs = Math.abs(cents);
+  return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
+}
+
+// ---------- comparisons ----------
+const squash = (v: string | null | undefined) => (v ?? "").replace(/\s+/g, " ").trim();
+/** Printed names must match exactly apart from surrounding/repeated whitespace. */
+export function sameText(a: string | null | undefined, b: string | null | undefined) { return squash(a) === squash(b); }
+export function sameAddress(a: Address | null | undefined, b: Address | null | undefined): boolean {
+  if (!a || !b) return false;
+  const up = (v: string | null | undefined) => squash(v).toUpperCase();
+  const zip = (v: string) => squash(v).replace(/\s/g, "");
+  return up(a.line1) === up(b.line1) && up(a.line2) === up(b.line2) && up(a.city) === up(b.city) &&
+    up(a.state) === up(b.state) && zip(a.postalCode) === zip(b.postalCode);
+}
+function completeAddress(a: Address | null | undefined): a is Address {
+  return !!a && !!squash(a.line1) && !!squash(a.city) && /^[A-Za-z]{2}$/.test(squash(a.state)) &&
+    /^\d{5}(?:-\d{4})?$/.test(squash(a.postalCode));
+}
+export function formatAddress(a: Address): string {
+  return [a.line1, a.line2, `${a.city}, ${a.state} ${a.postalCode}`].filter(v => squash(v)).map(squash).join(", ");
+}
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${canonical((value as Record<string, unknown>)[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+export function draftHash(draft: PayoutDraft): string {
+  return createHash("sha256").update(canonical(draft)).digest("hex");
+}
+
+const hold = (code: string, message: string): Hold => ({ code, message });
+
+/**
+ * Source-only evaluation: amount, payee and accounts from the candidate.
+ * Chipply notes are primary; a verified prior check to the same organization
+ * is the only fallback when notes are incomplete.
+ */
+export function buildDraft(c: ChipplyCheckCandidate, accounts: SourceDescription["accounts"]): { draft: PayoutDraft | null; holds: Hold[] } {
+  const holds: Hold[] = [];
+  if (c.label !== "check_ready") holds.push(hold("not_labeled", "This store has not been manually labeled ready for a check."));
+  if (c.recordedPayout) holds.push(hold("existing_recorded_payout", `A payout is already recorded for this store (${c.recordedPayout.reference}).`));
+
+  let amountCents: number | null = null;
+  let feeCents = 0;
+  const r = c.report;
+  if (!r) holds.push(hold("report_missing", "No Chipply fundraising report is attached."));
+  else if (r.status !== "finalized" || !r.finalizedAt) holds.push(hold("report_not_finalized", "The Chipply fundraising report is not finalized."));
+  if (r) {
+    const gross = toCents(r.fundraisingTotal);
+    for (const fee of r.orgFees) {
+      const cents = toCents(fee.amount);
+      if (cents === null || cents < 0) holds.push(hold("org_fee_invalid", `Organization fee "${fee.description}" is not a valid amount.`));
+      else if (!fee.verified) holds.push(hold("org_fee_unverified", `Organization fee "${fee.description}" is not verified, so it cannot be deducted.`));
+      else feeCents += cents;
+    }
+    if (gross === null) holds.push(hold("amount_invalid", "The fundraising total is not a valid amount."));
+    else {
+      amountCents = gross - feeCents;
+      if (amountCents <= 0) holds.push(hold("amount_not_positive", "The payout after verified organization fees is not positive."));
+    }
+  }
+
+  // Payee: notes first; a verified prior check only when notes are incomplete.
+  const n = c.notes;
+  const notesComplete = !!n && !!squash(n.payeeName) && completeAddress(n.mailingAddress);
+  const verifiedPrior = c.priorChecks.filter(p => p.verified);
+  let payee: { payeeName: string; printOnCheckName: string; mailingAddress: Address; source: PayoutDraft["payeeSource"] } | null = null;
+  if (notesComplete) {
+    payee = { payeeName: squash(n!.payeeName), printOnCheckName: squash(n!.printOnCheckName) || squash(n!.payeeName),
+      mailingAddress: n!.mailingAddress!, source: "chipply_notes" };
+    for (const p of verifiedPrior) {
+      if (!sameText(p.printOnCheckName, payee.printOnCheckName) || !sameAddress(p.mailingAddress, payee.mailingAddress)) {
+        holds.push(hold("prior_check_mismatch", `Chipply notes disagree with verified prior check ${p.reference} on the printed name or address.`));
+      }
+    }
+  } else if (verifiedPrior.length === 0) {
+    holds.push(hold("missing_notes_no_verified_prior_check",
+      "Chipply notes are missing the payee or a complete mailing address, and there is no verified prior check to this organization."));
+  } else {
+    const first = verifiedPrior[0];
+    const agree = verifiedPrior.every(p => sameText(p.printOnCheckName, first.printOnCheckName) && sameAddress(p.mailingAddress, first.mailingAddress));
+    if (!agree) holds.push(hold("prior_check_ambiguous", "Verified prior checks to this organization disagree on the printed name or address."));
+    else payee = { payeeName: squash(first.payeeName), printOnCheckName: squash(first.printOnCheckName), mailingAddress: first.mailingAddress, source: "verified_prior_check" };
+  }
+
+  if (!squash(accounts.bankAccountName) || !squash(accounts.expenseAccountName)) {
+    holds.push(hold("accounts_missing", "Bank and expense account names are not configured."));
+  }
+
+  if (!payee || amountCents === null || amountCents <= 0 || !r) return { draft: null, holds };
+  const draft: PayoutDraft = {
+    storeId: c.storeId, eventId: c.eventId, storeName: c.storeName, organizationName: c.organizationName,
+    reportFinalizedAt: r.finalizedAt, fundraisingTotal: fromCents(toCents(r.fundraisingTotal)!),
+    orgFeesDeducted: fromCents(feeCents), cardFeesNotDeducted: fromCents(toCents(r.cardFees) ?? 0),
+    amount: fromCents(amountCents), payeeName: payee.payeeName, printOnCheckName: payee.printOnCheckName,
+    mailingAddress: {
+      line1: squash(payee.mailingAddress.line1), line2: squash(payee.mailingAddress.line2) || null,
+      city: squash(payee.mailingAddress.city), state: squash(payee.mailingAddress.state).toUpperCase(),
+      postalCode: squash(payee.mailingAddress.postalCode),
+    },
+    payeeSource: payee.source,
+    bankAccountName: squash(accounts.bankAccountName), expenseAccountName: squash(accounts.expenseAccountName),
+    memo: `Chipply fundraiser payout — ${squash(c.storeName)}${c.eventId ? ` (#${c.eventId})` : ""}`.slice(0, 4000),
+    sourceLinks: c.sourceLinks,
+  };
+  return { draft, holds };
+}
+
+/** Hub-side duplicates: another store with the same Chipply event, or an existing Hub check for this store. */
+export function duplicateHolds(c: ChipplyCheckCandidate, all: ChipplyCheckCandidate[], reviews: Review[]): Hold[] {
+  const holds: Hold[] = [];
+  if (c.eventId && all.some(o => o.storeId !== c.storeId && o.eventId === c.eventId)) {
+    holds.push(hold("duplicate_event", `Another store uses Chipply event #${c.eventId}.`));
+  }
+  const othersWithCheck = reviews.filter(r => r.check && r.storeId !== c.storeId && c.eventId && r.draft?.eventId === c.eventId);
+  if (othersWithCheck.length) holds.push(hold("duplicate_check", "A Hub check already exists for this Chipply event."));
+  return holds;
+}
+
+export interface ProviderFindings {
+  vendorPlan: VendorPlan;
+  bankAccountId: string | null;
+  expenseAccountId: string | null;
+  companyName: string | null;
+  holds: Hold[];
+}
+
+export function vendorMatches(v: ProviderVendor, d: PayoutDraft): boolean {
+  return v.active && sameText(v.displayName, d.payeeName) && sameText(v.printOnCheckName ?? v.displayName, d.printOnCheckName) &&
+    sameAddress(v.billAddr, d.mailingAddress);
+}
+
+/** Provider lookups: vendor reuse/creation, accounts, open bills and recorded payouts. Reads only. */
+export async function providerFindings(draft: PayoutDraft, provider: ChecksProvider | null, opts: { ownPaymentMarker?: string } = {}): Promise<ProviderFindings> {
+  const out: ProviderFindings = { vendorPlan: { kind: "unavailable", reason: "QuickBooks sandbox is not connected" }, bankAccountId: null, expenseAccountId: null, companyName: null, holds: [] };
+  if (!provider) return out;
+  out.companyName = await provider.companyName();
+
+  const accounts = async (name: string, wantBank: boolean) => {
+    const found = (await provider.findAccountsByName(name)).filter(a => a.active && sameText(a.name, name));
+    const typed = found.filter(a => (a.accountType === "Bank") === wantBank);
+    if (typed.length === 1) return typed[0].id;
+    out.holds.push(hold(typed.length ? "account_ambiguous" : "account_missing",
+      `${wantBank ? "Bank" : "Expense"} account "${name}" ${typed.length ? "matches more than one account" : "was not found"} in the sandbox company.`));
+    return null;
+  };
+  out.bankAccountId = await accounts(draft.bankAccountName, true);
+  out.expenseAccountId = await accounts(draft.expenseAccountName, false);
+
+  const vendors = (await provider.findVendorsByDisplayName(draft.payeeName)).filter(v => v.active);
+  if (vendors.length > 1) {
+    out.holds.push(hold("vendor_ambiguous", `More than one sandbox vendor is named "${draft.payeeName}".`));
+    out.vendorPlan = { kind: "unavailable", reason: "Ambiguous vendor" };
+  } else if (vendors.length === 1) {
+    const v = vendors[0];
+    if (!vendorMatches(v, draft)) {
+      out.holds.push(hold("vendor_mismatch", `Sandbox vendor "${v.displayName}" has a different printed name or address than the draft.`));
+      out.vendorPlan = { kind: "unavailable", reason: "Vendor details differ" };
+    } else {
+      out.vendorPlan = { kind: "reuse", vendorId: v.id, displayName: v.displayName };
+      const bills = await provider.findOpenBills(v.id);
+      if (bills.length) out.holds.push(hold("open_bill", `Vendor has ${bills.length} open bill(s) in the sandbox company.`));
+      const since = draft.reportFinalizedAt?.slice(0, 10) ?? "2000-01-01";
+      const payments = (await provider.findPaymentsToVendorSince(v.id, since))
+        .filter(p => !opts.ownPaymentMarker || !(p.privateNote ?? "").includes(opts.ownPaymentMarker));
+      if (payments.length) out.holds.push(hold("existing_recorded_payout", `A payment to this vendor is already recorded on or after ${since}.`));
+    }
+  } else if (draft.payeeSource === "chipply_notes") {
+    out.vendorPlan = { kind: "create" };
+  } else {
+    out.holds.push(hold("prior_check_vendor_missing", "The payee came from a prior check, but no matching sandbox vendor exists. Complete the Chipply notes first."));
+    out.vendorPlan = { kind: "unavailable", reason: "Vendor missing and notes incomplete" };
+  }
+  return out;
+}
