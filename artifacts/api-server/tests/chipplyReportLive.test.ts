@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { CdpSocket } from "../src/lib/finance/reportBrowser/browserbase";
 import { createLiveChipplyReportProvider } from "../src/lib/finance/reportBrowser/chipplyReportLive";
-import { describeUrl, FOCUS_SEARCH_SCRIPT, planHop, READ_PAGE_SCRIPT, READY_SCRIPT, type PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
+import { describeUrl, FOCUS_SEARCH_SCRIPT, planHop, READ_PAGE_SCRIPT, READY_SCRIPT, sanitizeSearchDiagnostics, searchBlocker, type PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { createChipplyReportPilot, type PilotRecord } from "../src/lib/finance/reportBrowser/chipplyReportPilot";
 import { createSyntheticPilotProvider } from "../src/lib/finance/reportBrowser/chipplyReportProvider";
 
@@ -46,7 +46,7 @@ function site(over: { root?: Partial<PageRead>; report?: Partial<PageRead>; repo
   return pages;
 }
 
-type Field = { count: number; empty: boolean; focused: boolean };
+type Field = Record<string, unknown>;
 /** fields[url] = what the focus script finds; results[url] = page read after digits are typed there. */
 function fakeBrowser(pages: Record<string, PageRead>, fields: Record<string, Field> = {}, results: Record<string, PageRead | ((text: string) => PageRead)> = {}) {
   const sent: Array<{ method: string; params: any }> = [];
@@ -69,7 +69,7 @@ function fakeBrowser(pages: Record<string, PageRead>, fields: Record<string, Fie
         else if (m.method === "Runtime.evaluate") {
           const res = results[current];
           const p = typed !== null && res ? (typeof res === "function" ? res(typed) : res) : (pages[current] ?? page(current, { lines: ["Not found"] }));
-          result = { result: { value: m.params.expression === READY_SCRIPT ? "complete|100" : m.params.expression === FOCUS_SEARCH_SCRIPT ? (fields[current] ?? { count: 0, empty: false, focused: false }) : p } };
+          result = { result: { value: m.params.expression === READY_SCRIPT ? "complete|100" : m.params.expression === FOCUS_SEARCH_SCRIPT ? (fields[current] ?? {}) : p } };
         }
         queueMicrotask(() => onMsg(JSON.stringify({ id: m.id, result })));
       },
@@ -335,7 +335,8 @@ test("source: scripts never touch cookies, storage or field values; the only inp
 const DASH = `${M}/ng/account-dashboard.html?tok=QVALUE1`;
 const ROOT = `${M}/`; // fake browser keys typing by the navigated address
 const STORE_URL = `${M}/ng/store.html?eventid=${SID}`;
-const OK_FIELD = { count: 1, empty: true, focused: true };
+const OK_FIELD = { headingsFound: 1, containerIsolated: true, foreignHeadingsInContainer: 0, controlTextSeen: true, visibleEligible: 1, labelMatched: 1,
+  categories: { "combobox-input": { visible: 1, hidden: 0 } }, labelSources: ["visible-text"], emptyConfirmed: true, focused: true };
 function dash(links: PageRead["links"] = [{ href: `${M}/ng/store.html?eventid=999999`, text: STORE }]) {
   const pages = site();
   pages[`${M}/`] = page(DASH, { lines: ["Mint Printworks", "Dashboard"], headings: ["Mint Printworks"], links });
@@ -360,7 +361,7 @@ test("search step: needs its own permission from the consenting admin before the
   await assert.rejects(env.pilot.allowSearchStep("admin-b@mintprintworks.com", { acknowledged: true }), /another admin|Only the admin/);
   const st: any = await env.pilot.allowSearchStep(A, { acknowledged: true });
   assert.equal(st.searchStep.allowed, true); assert.equal(st.searchStep.label, "Find a store or batch");
-  assert.match(st.searchStep.description, /No Enter, no form submit/);
+  assert.match(st.searchStep.description, /No Enter, no click, no form submit/);
   // A new consent (even same admin) needs the permission again.
   env.t.now = new Date(env.t.now.getTime() + 1000);
   await env.pilot.disconnect(A);
@@ -374,7 +375,8 @@ test("search step: types only the digits into the one verified field, opens only
   const out: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
   const ins = out.inspection.result;
   assert.equal(ins.reachedReport, true, JSON.stringify(ins.stop));
-  assert.deepEqual(ins.search, { label: "Find a store or batch", typedSalesId: SID, otherResultsIgnored: 1 });
+  assert.equal(ins.search.typedSalesId, SID); assert.equal(ins.search.otherResultsIgnored, 1);
+  assert.equal(ins.search.diagnostics.labelMatched, 1); assert.deepEqual(ins.search.diagnostics.labelSources, ["visible-text"]);
   assert.deepEqual(inputs(env).map(m => [m.method, m.params.text]), [["Input.insertText", SID]], "exactly one insertText of the Sales ID");
   assert.ok(!env.browser.sent.some(m => /^(DOM|Input\.dispatch)/.test(m.method)), "no clicks, keys or DOM edits");
   const navs = navsOf(env);
@@ -390,10 +392,15 @@ test("search step: types only the digits into the one verified field, opens only
 
 test("search step: field missing, duplicated, not empty or not focusable → stop without typing", async () => {
   for (const [field, code] of [
-    [{ count: 0, empty: false, focused: false }, "search_not_verified"],
-    [{ count: 2, empty: false, focused: false }, "ambiguous"],
-    [{ count: 1, empty: false, focused: false }, "search_not_verified"],
-    [{ count: 1, empty: true, focused: false }, "search_not_verified"],
+    [{}, "search_not_verified"],
+    [{ ...OK_FIELD, headingsFound: 0 }, "search_not_verified"],
+    [{ ...OK_FIELD, headingsFound: 2 }, "ambiguous"],
+    [{ ...OK_FIELD, containerIsolated: false, foreignHeadingsInContainer: 1 }, "search_not_verified"],
+    [{ ...OK_FIELD, labelMatched: 0 }, "search_not_verified"],
+    [{ ...OK_FIELD, labelMatched: 2 }, "ambiguous"],
+    [{ ...OK_FIELD, emptyConfirmed: false }, "search_not_verified"],
+    [{ ...OK_FIELD, focused: false }, "search_not_verified"],
+    [{ ...OK_FIELD, headingsFound: "1", focused: "true", leaked: "<input value=secret>" }, "search_not_verified"],
   ] as const) {
     const env = setup({ pages: dash(), fields: { [ROOT]: field }, results: { [ROOT]: goodResults } });
     await signedIn(env);
@@ -401,6 +408,9 @@ test("search step: field missing, duplicated, not empty or not focusable → sto
     assert.equal(r.inspection.result.stop.code, code);
     assert.equal(inputs(env).length, 0, `nothing typed (${JSON.stringify(field)})`);
     assert.equal(navsOf(env).length, 2, "only the front page was opened");
+    const diag = r.inspection.result.search?.diagnostics;
+    assert.ok(diag, "sanitized diagnostics returned"); assert.equal(r.inspection.result.search.typedSalesId, null);
+    assert.doesNotMatch(JSON.stringify(env.saved()), /leaked|<input|secret/i, "only fixed diagnostic fields are kept");
   }
 });
 
@@ -453,4 +463,64 @@ test("search step: an approved path without search never types during the read",
   const r: any = await env.pilot.fetchReport(A, { salesId: SID });
   assert.equal(r.ok, false); assert.equal(r.stop.code, "path_not_verified");
   assert.equal(inputs(env).length, 0);
+});
+
+// ── The focus script itself, run against mock dashboards (jsdom; no browser, no network) ──
+import { JSDOM } from "jsdom";
+function runFocus(body: string) {
+  const dom = new JSDOM(`<!doctype html><body>${body}</body>`, { runScripts: "outside-only", pretendToBeVisual: true });
+  const w = dom.window as any;
+  w.HTMLElement.prototype.getBoundingClientRect = function () { const z = this.hasAttribute("data-zero"); return { width: z ? 0 : 120, height: z ? 0 : 24, top: 0, left: 0, right: 0, bottom: 0 }; };
+  const before = w.document.activeElement;
+  const d = w.eval(FOCUS_SEARCH_SCRIPT);
+  const active = w.document.activeElement;
+  return { d: JSON.parse(JSON.stringify(d)), active, moved: active !== before, doc: w.document };
+}
+const orderCard = `<div class="card" id="c1"><h3>Find An Order</h3><input id="order" type="text" placeholder="Order Number or Name"></div>`;
+const accountCard = `<div class="card" id="c3"><h3>Edit Your Account</h3><input id="acct" type="text" placeholder="Company"><button>Save</button></div>`;
+const storeCard = (inner: string) => `<div class="card" id="c2"><h3>Find A Store Or Batch</h3>${inner}</div>`;
+const dropdown = `<div class="ng-select"><div class="ng-placeholder">Name or Sale Order Number</div><input id="store" type="text" role="combobox" autocomplete="off"><span class="caret"></span></div>`;
+const row = (mid: string) => `<div class="row">${orderCard}${storeCard(mid)}${accountCard}</div>`;
+
+test("focus script: three-card dashboard → focuses only the store/batch dropdown field, never Find An Order", () => {
+  const r = runFocus(row(dropdown));
+  assert.equal(r.d.headingsFound, 1); assert.equal(r.d.containerIsolated, true);
+  assert.equal(r.d.labelMatched, 1); assert.deepEqual(r.d.labelSources, ["visible-text"]);
+  assert.equal(r.d.emptyConfirmed, true); assert.equal(r.d.focused, true);
+  assert.equal(r.active.id, "store");
+  assert.doesNotMatch(JSON.stringify(r.d), /Order Number or Name|Company|card|ng-|<|id=/, "diagnostics carry no markup or other cards' text");
+});
+
+test("focus script: plain input with the exact placeholder is recognized; prefilled value is not typed into", () => {
+  const r = runFocus(row(`<input id="store" type="search" placeholder="Name or Sale Order Number">`));
+  assert.equal(r.d.labelMatched, 1); assert.deepEqual(r.d.labelSources, ["placeholder"]); assert.equal(r.active.id, "store");
+  const dom = new JSDOM(`<!doctype html><body>${row(`<input id="store" type="text" placeholder="Name or Sale Order Number" value="999999">`)}</body>`, { runScripts: "outside-only", pretendToBeVisual: true });
+  const w = dom.window as any;
+  w.HTMLElement.prototype.getBoundingClientRect = () => ({ width: 120, height: 24 });
+  const d = w.eval(FOCUS_SEARCH_SCRIPT);
+  assert.equal(d.emptyConfirmed, false); assert.equal(d.focused, false); assert.notEqual(w.document.activeElement.id, "store");
+});
+
+test("focus script: wrong, hidden, disabled, ambiguous or un-isolated controls are never focused", () => {
+  const cases: Array<[string, string, (d: any) => void]> = [
+    ["only Find An Order has a field", row(`<div class="ng-placeholder">Name or Sale Order Number</div><span class="caret"></span>`), d => { assert.equal(d.containerIsolated, false); }],
+    ["native select", row(`<select id="store"><option>Name or Sale Order Number</option></select>`), d => { assert.equal(d.labelMatched, 0); assert.deepEqual(d.categories.select, { visible: 1, hidden: 0 }); }],
+    ["input hidden until clicked", row(`<div class="ng-select"><div class="ng-placeholder">Name or Sale Order Number</div><input id="store" type="text" style="display:none"><span class="caret"></span></div>`), d => { assert.equal(d.labelMatched, 0); assert.equal(d.controlTextSeen, true); assert.deepEqual(d.categories["text-input"], { visible: 0, hidden: 1 }); }],
+    ["zero-size input", row(`<input id="store" type="text" data-zero placeholder="Name or Sale Order Number">`), d => { assert.equal(d.visibleEligible, 0); }],
+    ["disabled", row(`<input id="store" type="text" disabled placeholder="Name or Sale Order Number">`), d => { assert.equal(d.visibleEligible, 0); }],
+    ["readonly", row(`<input id="store" type="text" readonly placeholder="Name or Sale Order Number">`), d => { assert.equal(d.visibleEligible, 0); }],
+    ["wrong label", row(`<input id="store" type="text" placeholder="Order Number or Name">`), d => { assert.equal(d.labelMatched, 0); assert.equal(d.visibleEligible, 1); }],
+    ["two matching fields", row(`<input type="text" placeholder="Name or Sale Order Number"><input type="text" placeholder="Name or Sale Order Number">`), d => { assert.equal(d.labelMatched, 2); }],
+    ["duplicate heading", row(dropdown) + storeCard(dropdown), d => { assert.equal(d.headingsFound, 2); }],
+    ["flat layout (no per-card container)", `<div><h3>Find An Order</h3><input placeholder="Order Number or Name"><h3>Find A Store Or Batch</h3><input placeholder="Name or Sale Order Number"><h3>Edit Your Account</h3></div>`, d => { assert.equal(d.containerIsolated, false); assert.ok(d.foreignHeadingsInContainer >= 1); }],
+    ["heading missing", `<div class="row">${orderCard}${accountCard}</div>`, d => { assert.equal(d.headingsFound, 0); }],
+    ["password field labeled the same", row(`<input id="store" type="password" placeholder="Name or Sale Order Number">`), d => { assert.equal(d.visibleEligible, 0); assert.deepEqual(d.categories["other-input"], { visible: 1, hidden: 0 }); }],
+  ];
+  for (const [name, html, check] of cases) {
+    const r = runFocus(html);
+    assert.equal(r.d.focused, false, name);
+    assert.equal(r.moved, false, `${name}: focus never moved`);
+    check(r.d);
+    assert.ok(searchBlocker(sanitizeSearchDiagnostics(r.d)), `${name}: blocked`);
+  }
 });

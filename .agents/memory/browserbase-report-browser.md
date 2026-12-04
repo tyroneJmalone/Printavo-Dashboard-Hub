@@ -15,6 +15,13 @@ The rule: every Browserbase session must explicitly send recordSession:false, lo
 
 Live navigation rule (Tyler): start at manage.chipply.com and follow only site-provided links whose eventid equals the Sales ID (store → Reports → /ng/fundraising.html). Never construct a report URL or invent the site's `v` param; never store `v`. Name-only matches are never followed; multiple candidates = stop. First live read must be a read-only inspection the admin approves (including a dealer/account text that must appear on every later read). Browserbase has no autofill setting — the Hub simply never types.
 
-Store search step (Tyler verified the real UI 2026-12-04; replaces the earlier "All Stores" directory guess): Chipply's dashboard field is labeled exactly "Find a store or batch". The only allowed input is typing the consented Sales ID digits into that one visible, empty field (no Enter, submit, clicks or other text), then opening only a single result link carrying that exact Sales ID. It needs a separate search-step permission from the consenting admin, tied to the current consent, before any live inspection. Approved reads may repeat it only if the approved inspection used it. Stop if the field is missing or duplicated, results are ambiguous or name-only, the browser leaves the allowlist, or a challenge appears.
+Store search step (real UI per Tyler's sanitized screenshot facts, 2026-12-04): the Account Dashboard has three cards. The middle card is headed "Find A Store Or Batch", and its field reads "Name or Sale Order Number" (dropdown-like, with a caret). It sits between "Find An Order" (field "Order Number or Name", which must NEVER be targeted) and "Edit Your Account". The first live retry stopped because the code matched the heading text as if it were the field label.
+- Scope the search to the heading's own card, and reject the card if it also contains another card's heading.
+- Target only a unique visible, enabled, writable text/search input labeled exactly with the field text.
+- Prove the field is empty from shown placeholder text only, never by reading field values.
+- Allowed input: the consented Sales ID digits only. No clicks, keys or submits.
+- On a stop, report sanitized counts and fixed categories only, never markup.
+- If the real widget hides its input until clicked, the step stops by design. Any click-to-open step would need new approval.
+- The admin's search-step permission is separate and tied to the current consent. An approved read repeats the step only if the inspection used it.
 
 **Agent boundary:** the agent must not launch a real browser, touch Chipply, or use installed secrets to test; only mocks. Only Tyler starts live runs in the private dev preview. Live mode is dev-only and requires BROWSERBASE_API_KEY; synthetic mode stays for tests. Keep the older consented sign-in feature separate.

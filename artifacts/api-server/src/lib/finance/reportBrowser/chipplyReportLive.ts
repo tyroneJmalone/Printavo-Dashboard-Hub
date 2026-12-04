@@ -2,7 +2,7 @@ import { createBrowserbaseClient, ReportBrowserError, scrub, type CdpSocket, typ
 import type { Stop } from "./chipplyReportCheck";
 import {
   buildInspection, classify, countNameOnlyLinks, describeUrl, eventIdOf, FOCUS_SEARCH_SCRIPT, onAllowedHost, parseReport, planHop, planSearchResult,
-  READ_PAGE_SCRIPT, READY_SCRIPT, REPORT_PATH, SEARCH_FIELD_LABEL, toSnapshot, type Inspection, type PageRead, type ParsedReport,
+  READ_PAGE_SCRIPT, READY_SCRIPT, REPORT_PATH, sanitizeSearchDiagnostics, SEARCH_CONTROL_LABEL, SEARCH_FIELD_LABEL, searchBlocker, toSnapshot, type Inspection, type PageRead, type ParsedReport,
 } from "./chipplyReportPage";
 import {
   FETCH_SESSION_SECONDS, PILOT_SIGNIN_URL, pilotFetchSessionBody, pilotSignInSessionBody,
@@ -148,20 +148,16 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
     const steps: Inspection["steps"] = [];
     const stop = (s: Stop, search: Inspection["search"] = null, last: PageRead | null = null) => ({ kind: "stop" as const, stop: s, steps, search, last });
     if (!/^\d{5,7}$/.test(salesId)) return stop({ code: "search_not_verified", message: "The Sales ID is not 5–7 digits; nothing was typed." });
-    const f = (await cdp.call("Runtime.evaluate", { expression: FOCUS_SEARCH_SCRIPT, returnByValue: true }, tab))?.result?.value as { count?: unknown; empty?: unknown; focused?: unknown } | undefined;
-    const count = Number(f?.count) || 0;
-    if (count !== 1) {
-      steps.push({ page: where, note: `Found ${count} fields labeled "${SEARCH_FIELD_LABEL}"; nothing typed` });
-      return stop({ code: count > 1 ? "ambiguous" : "search_not_verified", message: count > 1 ? `More than one "${SEARCH_FIELD_LABEL}" field was on the page. Stopped without typing.` : `The "${SEARCH_FIELD_LABEL}" field was not found on the page (unknown layout). Stopped without typing.` });
-    }
-    if (f?.empty !== true || f?.focused !== true) {
-      steps.push({ page: where, note: `"${SEARCH_FIELD_LABEL}" field was not empty or could not be focused; nothing typed` });
-      return stop({ code: "search_not_verified", message: `The "${SEARCH_FIELD_LABEL}" field was not empty or could not be focused. Stopped without typing.` });
+    const diagnostics = sanitizeSearchDiagnostics((await cdp.call("Runtime.evaluate", { expression: FOCUS_SEARCH_SCRIPT, returnByValue: true }, tab))?.result?.value);
+    const blocked = searchBlocker(diagnostics);
+    if (blocked) {
+      steps.push({ page: where, note: `Store search not typed: heading ${diagnostics.headingsFound}, card isolated ${diagnostics.containerIsolated ? "yes" : "no"}, eligible fields ${diagnostics.visibleEligible}, label matches ${diagnostics.labelMatched}` });
+      return stop(blocked, { label: SEARCH_FIELD_LABEL, typedSalesId: null, otherResultsIgnored: 0, diagnostics });
     }
     await cdp.call("Input.insertText", { text: salesId }, tab);
-    steps.push({ page: where, note: `Typed the Sales ID digits into "${SEARCH_FIELD_LABEL}" (no Enter, no submit)` });
+    steps.push({ page: where, note: `Typed the Sales ID digits into "${SEARCH_CONTROL_LABEL}" under "${SEARCH_FIELD_LABEL}" (no Enter, no submit)` });
     let otherResults = 0;
-    const info = () => ({ label: SEARCH_FIELD_LABEL, typedSalesId: salesId, otherResultsIgnored: otherResults });
+    const info = () => ({ label: SEARCH_FIELD_LABEL, typedSalesId: salesId, otherResultsIgnored: otherResults, diagnostics });
     let last: PageRead | null = null;
     for (let k = 0; k < 10; k++) {
       await sleep(k === 0 ? 1200 : 800);

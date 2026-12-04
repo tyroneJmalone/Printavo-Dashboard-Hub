@@ -4,7 +4,7 @@ import {
   FETCH_SESSION_SECONDS, PILOT_ALLOWED_DOMAINS, SIGNIN_SESSION_SECONDS, SYNTHETIC_SCENARIOS,
   type PilotProvider, type SyntheticScenario,
 } from "./chipplyReportProvider";
-import { SEARCH_FIELD_LABEL, type Inspection } from "./chipplyReportPage";
+import { SEARCH_CONTROL_LABEL, SEARCH_FIELD_LABEL, type Inspection } from "./chipplyReportPage";
 
 /**
  * Saved-session Chipply report test (DEVELOPMENT ONLY, admin only, OFF by default).
@@ -43,7 +43,7 @@ export const PILOT_SAFEGUARDS = [
   "Expiry is enforced by the Hub whenever this page or its API is used (no background timer); Browserbase never expires profiles on its own",
   "Disconnect deletes the profile at Browserbase and then checks it is gone; an unconfirmed deletion is shown and retried",
   "Browserbase has no autofill switch: the profile starts empty and the Hub never enters credentials, so nothing is autofilled by the Hub",
-  "The only typing is the separately allowed search step: the consented Sales ID digits into Chipply's \"Find a store or batch\" field — no Enter, no submit, no other control, and only a single result carrying that exact Sales ID is opened",
+  "The only typing is the separately allowed search step: the consented Sales ID digits into the \"Name or Sale Order Number\" field of Chipply's \"Find A Store Or Batch\" card (never \"Find An Order\") — no Enter, no submit, no other control, and only a single result carrying that exact Sales ID is opened",
   "No payment, vendor or check is created, and QuickBooks is never called",
 ];
 
@@ -219,7 +219,8 @@ export function createChipplyReportPilot(deps: PilotDeps) {
         label: SEARCH_FIELD_LABEL,
         allowed: searchOk(r),
         at: searchOk(r) ? r.searchConsent!.at : null,
-        description: `Type only the consented Sales ID digits into Chipply's "${SEARCH_FIELD_LABEL}" field, then open only a single result link carrying that exact Sales ID. No Enter, no form submit, no other text or control, no other stores.`,
+        controlLabel: SEARCH_CONTROL_LABEL,
+        description: `Inside Chipply's "${SEARCH_FIELD_LABEL}" card only, type the consented Sales ID digits into its single "${SEARCH_CONTROL_LABEL}" field, then open only a single result link carrying that exact Sales ID. Never the "Find An Order" field. No Enter, no click, no form submit, no other text or control, no other stores.`,
       } : null,
       inspectionRequired: mode === "live" && !(r.approval && r.consent && r.approval.salesId === r.consent.salesId),
       pendingDeletes: (r.pendingDeletes ?? []).map(p => ({ ref: ref(p.contextId), since: p.since, lastTry: p.lastTry })),
@@ -371,7 +372,7 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       const consent = needOwner(r, adminId);
       if (input.acknowledged !== true) throw err("not_acknowledged", "Tick the search-step permission first", 400);
       r.searchConsent = { by: adminId, at: now().toISOString(), salesId: consent.salesId };
-      log(r, adminId, `Allowed the one store-search step for Sales ID ${consent.salesId} ("${SEARCH_FIELD_LABEL}", digits only)`);
+      log(r, adminId, `Allowed the one store-search step for Sales ID ${consent.salesId} ("${SEARCH_CONTROL_LABEL}" under "${SEARCH_FIELD_LABEL}", digits only)`);
       await deps.store.save(r); emit("search_step_allowed");
       return view(r, adminId);
     });

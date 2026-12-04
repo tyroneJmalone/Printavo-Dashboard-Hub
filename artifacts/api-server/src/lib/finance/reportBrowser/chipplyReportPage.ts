@@ -112,8 +112,66 @@ export function planHop(p: PageRead, salesId: string, visited: string[]): Hop & 
   return done({ kind: "stop", stop: { code: "path_not_verified", message: "No site link carrying this exact Sales ID was found on the page, so the normal path to its Fundraising page could not be followed. Stopped (no address was guessed)." } });
 }
 
-/** Chipply's first-party store search field label, verified by Tyler in the live UI. */
+/**
+ * Chipply's Account Dashboard store search, as Tyler saw it in the live UI
+ * (sanitized): a card headed "Find A Store Or Batch" whose field reads
+ * "Name or Sale Order Number". The neighbouring "Find An Order" card (field
+ * "Order Number or Name") and "Edit Your Account" card must never be used.
+ */
 export const SEARCH_FIELD_LABEL = "Find a store or batch";
+export const SEARCH_CONTROL_LABEL = "Name or Sale Order Number";
+export const SEARCH_FOREIGN_HEADINGS = ["Find an order", "Edit your account"] as const;
+
+/** Fixed category vocabulary for sanitized diagnostics (anything else is dropped). */
+export const SEARCH_CONTROL_CATEGORIES = [
+  "text-input", "search-input", "combobox-input", "other-input", "hidden-input", "select", "textarea", "editable-region", "combobox-widget", "button",
+] as const;
+export const SEARCH_LABEL_SOURCES = ["placeholder", "aria-placeholder", "aria-label", "label-for", "aria-labelledby", "visible-text"] as const;
+
+/** Sanitized structure only — counts and fixed categories, never markup, text values, addresses or attributes. */
+export interface SearchDiagnostics {
+  headingsFound: number;
+  containerIsolated: boolean;
+  foreignHeadingsInContainer: number;
+  controlTextSeen: boolean;
+  visibleEligible: number;
+  labelMatched: number;
+  categories: Partial<Record<(typeof SEARCH_CONTROL_CATEGORIES)[number], { visible: number; hidden: number }>>;
+  labelSources: Array<(typeof SEARCH_LABEL_SOURCES)[number]>;
+  emptyConfirmed: boolean;
+  focused: boolean;
+}
+
+/** Normalizes whatever the page script returned into the fixed diagnostics shape. */
+export function sanitizeSearchDiagnostics(x: unknown): SearchDiagnostics {
+  const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+  const num = (v: unknown) => Math.max(0, Math.min(99, Math.floor(Number(v) || 0)));
+  const cats: SearchDiagnostics["categories"] = {};
+  const rc = (o.categories && typeof o.categories === "object" ? o.categories : {}) as Record<string, unknown>;
+  for (const k of SEARCH_CONTROL_CATEGORIES) {
+    const v = rc[k] as Record<string, unknown> | undefined;
+    if (v && typeof v === "object") cats[k] = { visible: num(v.visible), hidden: num(v.hidden) };
+  }
+  const srcs = Array.isArray(o.labelSources) ? o.labelSources.filter((v): v is (typeof SEARCH_LABEL_SOURCES)[number] => (SEARCH_LABEL_SOURCES as readonly unknown[]).includes(v)) : [];
+  return {
+    headingsFound: num(o.headingsFound), containerIsolated: o.containerIsolated === true, foreignHeadingsInContainer: num(o.foreignHeadingsInContainer),
+    controlTextSeen: o.controlTextSeen === true, visibleEligible: num(o.visibleEligible), labelMatched: num(o.labelMatched),
+    categories: cats, labelSources: [...new Set(srcs)], emptyConfirmed: o.emptyConfirmed === true, focused: o.focused === true,
+  };
+}
+
+/** Plain-language reason the search step could not type, from diagnostics (null = safe to type). */
+export function searchBlocker(d: SearchDiagnostics): { code: "ambiguous" | "search_not_verified"; message: string } | null {
+  const H = `"${SEARCH_FIELD_LABEL}"`, C = `"${SEARCH_CONTROL_LABEL}"`;
+  if (d.headingsFound === 0) return { code: "search_not_verified", message: `The ${H} heading was not found (unknown layout). Stopped without typing.` };
+  if (d.headingsFound > 1) return { code: "ambiguous", message: `${d.headingsFound} ${H} headings were found. Stopped without typing.` };
+  if (!d.containerIsolated) return { code: "search_not_verified", message: `The ${H} card could not be isolated from the neighbouring cards. Stopped without typing.` };
+  if (d.labelMatched > 1) return { code: "ambiguous", message: `${d.labelMatched} ${C} fields were found under ${H}. Stopped without typing.` };
+  if (d.labelMatched === 0) return { code: "search_not_verified", message: `No visible, typeable ${C} search field was recognized under ${H} (${d.visibleEligible} visible text field(s) there). It may be a custom dropdown that opens only on click, which the Hub does not do. Stopped without typing.` };
+  if (!d.emptyConfirmed) return { code: "search_not_verified", message: `The ${C} field could not be confirmed empty. Stopped without typing.` };
+  if (!d.focused) return { code: "search_not_verified", message: `The ${C} field could not be focused. Stopped without typing.` };
+  return null;
+}
 
 export type SearchResultPlan =
   | { kind: "hop"; href: string; why: string; otherResults: number }
@@ -147,33 +205,105 @@ export function planSearchResult(p: PageRead, salesId: string): SearchResultPlan
 }
 
 /**
- * Finds the ONE visible, enabled, empty text field whose label (placeholder,
- * aria-label, <label for>, aria-labelledby) is exactly "Find a store or batch",
- * and focuses it. Never reads or writes a field value, never clicks or submits.
+ * Locates the store-search control inside the "Find A Store Or Batch" card only,
+ * and focuses it when — and only when — it is unique and safe:
+ *  - exactly one visible element whose own text is the heading;
+ *  - its card = nearest ancestor (≤6 levels) holding a form control, which must
+ *    NOT also hold the "Find An Order" / "Edit Your Account" headings;
+ *  - eligible = visible, enabled, writable <input> of type text/search (incl.
+ *    role=combobox/searchbox inputs) — never select, textarea, editable regions,
+ *    buttons or the neighbouring cards' fields;
+ *  - its label must be exactly "Name or Sale Order Number" (placeholder,
+ *    aria-placeholder, aria-label, <label for>, aria-labelledby, or the visible
+ *    placeholder text of its own small widget wrapper);
+ *  - emptiness is proven by a shown placeholder or the widget's visible
+ *    placeholder text (field values are never read).
+ * Returns sanitized counts/categories only. Never clicks, presses keys or submits.
  */
 export const FOCUS_SEARCH_SCRIPT = `(() => {
-  const want = ${JSON.stringify(SEARCH_FIELD_LABEL.toLowerCase())};
+  const HEAD = ${JSON.stringify(SEARCH_FIELD_LABEL.toLowerCase())};
+  const CTRL = ${JSON.stringify(SEARCH_CONTROL_LABEL.toLowerCase())};
+  const FOREIGN = ${JSON.stringify(SEARCH_FOREIGN_HEADINGS.map(h => h.toLowerCase()))};
   const n = (s) => String(s || "").replace(/\\s+/g, " ").trim().toLowerCase();
-  const labelOf = (e) => {
-    const out = [e.getAttribute("placeholder"), e.getAttribute("aria-label")];
-    if (e.id) for (const l of Array.from(document.querySelectorAll("label"))) if (l.htmlFor === e.id) out.push(l.textContent);
-    const by = e.getAttribute("aria-labelledby");
-    if (by) for (const id of by.split(/\\s+/)) { const x = document.getElementById(id); if (x) out.push(x.textContent); }
-    return out.map(n);
-  };
-  const fields = Array.from(document.querySelectorAll("input")).filter((e) => {
-    const type = n(e.getAttribute("type") || "text");
-    if (type !== "text" && type !== "search") return false;
+  const shown = (e) => {
+    for (let x = e; x && x.nodeType === 1; x = x.parentElement) {
+      const cs = getComputedStyle(x);
+      if (cs.display === "none" || cs.visibility === "hidden" || x.hidden) return false;
+    }
     const r = e.getBoundingClientRect();
-    if (e.disabled || e.readOnly || r.width === 0 || r.height === 0) return false;
-    return labelOf(e).includes(want);
+    return r.width > 0 && r.height > 0;
+  };
+  const d = { headingsFound: 0, containerIsolated: false, foreignHeadingsInContainer: 0, controlTextSeen: false, visibleEligible: 0, labelMatched: 0, categories: {}, labelSources: [], emptyConfirmed: false, focused: false };
+  const leafWith = (root, text) => Array.from(root.querySelectorAll("*")).filter((e) => n(e.textContent) === text && !Array.from(e.children).some((c) => n(c.textContent) === text));
+  const heads = leafWith(document.body, HEAD).filter(shown);
+  d.headingsFound = heads.length;
+  if (heads.length !== 1) return d;
+  const SEL = "input,select,textarea,[contenteditable],[role=combobox],[role=searchbox],[role=textbox],button,[role=button]";
+  let box = null;
+  for (let c = heads[0].parentElement, i = 0; c && c !== document.body && i < 6; c = c.parentElement, i++) {
+    if (c.querySelector("input,select,textarea,[contenteditable],[role=combobox],[role=searchbox],[role=textbox]")) { box = c; break; }
+  }
+  if (!box) return d;
+  d.foreignHeadingsInContainer = FOREIGN.reduce((k, f) => k + leafWith(box, f).length, 0);
+  d.containerIsolated = d.foreignHeadingsInContainer === 0 && leafWith(box, HEAD).length === 1;
+  if (!d.containerIsolated) return d;
+  d.controlTextSeen = leafWith(box, CTRL).some(shown);
+  const cat = (e) => {
+    const tag = e.tagName.toLowerCase(), role = n(e.getAttribute("role")), type = n(e.getAttribute("type") || "text");
+    if (tag === "input") {
+      if (type === "hidden") return "hidden-input";
+      if (role === "combobox" || role === "searchbox") return "combobox-input";
+      return type === "text" ? "text-input" : type === "search" ? "search-input" : "other-input";
+    }
+    if (tag === "select") return "select";
+    if (tag === "textarea") return "textarea";
+    if (tag === "button" || role === "button") return "button";
+    if (role === "combobox") return "combobox-widget";
+    return "editable-region";
+  };
+  const controls = Array.from(box.querySelectorAll(SEL));
+  for (const e of controls) {
+    const k = cat(e); const v = shown(e) && k !== "hidden-input";
+    const slot = d.categories[k] || (d.categories[k] = { visible: 0, hidden: 0 });
+    if (v) slot.visible++; else slot.hidden++;
+  }
+  const eligible = controls.filter((e) => {
+    const k = cat(e);
+    if (k !== "text-input" && k !== "search-input" && k !== "combobox-input") return false;
+    if (e.tagName.toLowerCase() !== "input") return false;
+    const t = n(e.getAttribute("type") || "text");
+    if (t !== "text" && t !== "search") return false;
+    return shown(e) && !e.disabled && !e.readOnly && e.getAttribute("aria-disabled") !== "true" && e.getAttribute("aria-readonly") !== "true";
   });
-  if (fields.length !== 1) return { count: fields.length, empty: false, focused: false };
-  const f = fields[0];
-  const empty = f.getAttribute("placeholder") ? f.matches(":placeholder-shown") : true;
-  if (!empty) return { count: 1, empty: false, focused: false };
+  d.visibleEligible = eligible.length;
+  const wrapperText = (e) => {
+    for (let w = e.parentElement, i = 0; w && w !== box && i < 3; w = w.parentElement, i++) {
+      if (w.querySelectorAll("input").length !== 1) return false;
+      if (leafWith(w, CTRL).some(shown)) return true;
+    }
+    return false;
+  };
+  const matched = [];
+  for (const e of eligible) {
+    const src = [];
+    if (n(e.getAttribute("placeholder")) === CTRL) src.push("placeholder");
+    if (n(e.getAttribute("aria-placeholder")) === CTRL) src.push("aria-placeholder");
+    if (n(e.getAttribute("aria-label")) === CTRL) src.push("aria-label");
+    if (e.id && Array.from(box.querySelectorAll("label")).some((l) => l.htmlFor === e.id && n(l.textContent) === CTRL)) src.push("label-for");
+    const by = e.getAttribute("aria-labelledby");
+    if (by && by.split(/\\s+/).some((id) => { const x = document.getElementById(id); return !!x && box.contains(x) && n(x.textContent) === CTRL; })) src.push("aria-labelledby");
+    if (wrapperText(e)) src.push("visible-text");
+    if (src.length) matched.push({ e, src });
+  }
+  d.labelMatched = matched.length;
+  for (const m of matched) for (const s of m.src) if (!d.labelSources.includes(s)) d.labelSources.push(s);
+  if (matched.length !== 1) return d;
+  const f = matched[0].e, src = matched[0].src;
+  d.emptyConfirmed = (src.includes("placeholder") && f.matches(":placeholder-shown")) || src.includes("visible-text");
+  if (!d.emptyConfirmed) return d;
   f.focus();
-  return { count: 1, empty: true, focused: document.activeElement === f };
+  d.focused = document.activeElement === f;
+  return d;
 })()`;
 
 /** Links that mention the store name but do not carry the Sales ID — never followed. */
@@ -257,8 +387,8 @@ export interface Inspection {
   notesLines: string[];
   nameOnlyLinksIgnored: number;
   offSiteLinksIgnored: number;
-  /** The one search step, if used (never the typed text beyond the consented ID, never other results). */
-  search?: { label: string; typedSalesId: string; otherResultsIgnored: number } | null;
+  /** The one search step, if attempted (never other results, never markup or field values). */
+  search?: { label: string; typedSalesId: string | null; otherResultsIgnored: number; diagnostics?: SearchDiagnostics } | null;
   parsed: { salesIds: string[]; storeName: string | null; status: string | null; finalizedAt: string | null; fundraisingTotal: string | null; notesFound: boolean } | null;
   stop: Stop | null;
 }

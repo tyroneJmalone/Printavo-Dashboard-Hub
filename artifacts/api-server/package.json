@@ -43,13 +43,13 @@
     "test:writer-lock": "node ./test-writer-lock.mjs",
     "test:line-item-product-status": "node ./test-line-item-product-status.mjs",
     "test:insights-provenance": "node ./test-insights-provenance.mjs",
-    "test:pipeline-enhancements": "node ./test-pipeline-enhancements.mjs"
-    ,"test:dashboard-metrics": "node ./test-dashboard-metrics.mjs"
-    ,"check:dashboard-performance": "node ./check-dashboard-performance.mjs"
-    ,"printscope:pilot-browser-setup": "node ./printscope-pilot-browser-seed.mjs"
-    ,"printscope:pilot-browser-cleanup": "node ./printscope-pilot-browser-seed.mjs --cleanup"
-    ,"test:printscope-retention-integration": "node ./test-printscope-retention-integration.mjs"
-    ,"test:printscope-review-history-integration": "node ./test-printscope-review-history-integration.mjs"
+    "test:pipeline-enhancements": "node ./test-pipeline-enhancements.mjs",
+    "test:dashboard-metrics": "node ./test-dashboard-metrics.mjs",
+    "check:dashboard-performance": "node ./check-dashboard-performance.mjs",
+    "printscope:pilot-browser-setup": "node ./printscope-pilot-browser-seed.mjs",
+    "printscope:pilot-browser-cleanup": "node ./printscope-pilot-browser-seed.mjs --cleanup",
+    "test:printscope-retention-integration": "node ./test-printscope-retention-integration.mjs",
+    "test:printscope-review-history-integration": "node ./test-printscope-review-history-integration.mjs"
   },
   "dependencies": {
     "@clerk/express": "^2.1.42",
@@ -90,6 +90,7 @@
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
+    "@types/jsdom": "^30.0.0",
     "@types/multer": "^2.2.0",
     "@types/node": "catalog:",
     "@types/pdfkit": "^0.17.6",
@@ -97,6 +98,7 @@
     "@types/uuid": "^11.0.0",
     "esbuild": "0.27.3",
     "esbuild-plugin-pino": "^2.3.3",
+    "jsdom": "^31.0.1",
     "pino-pretty": "^13.1.3",
     "thread-stream": "3.1.0"
   }

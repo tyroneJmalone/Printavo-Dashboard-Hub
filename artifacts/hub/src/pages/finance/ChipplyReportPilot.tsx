@@ -23,7 +23,14 @@ type Outcome = { ok: true; at: string; draft: Draft } | { ok: false; at: string;
 type Inspection = {
   reachedReport: boolean; steps: Array<{ page: string; note: string }>; pageTitle: string | null; headings: string[]; topLines: string[];
   salesIdLines: string[]; fundraisingLines: string[]; notesLines: string[]; nameOnlyLinksIgnored: number; offSiteLinksIgnored: number;
-  search?: { label: string; typedSalesId: string; otherResultsIgnored: number } | null;
+  search?: {
+    label: string; typedSalesId: string | null; otherResultsIgnored: number;
+    diagnostics?: {
+      headingsFound: number; containerIsolated: boolean; foreignHeadingsInContainer: number; controlTextSeen: boolean;
+      visibleEligible: number; labelMatched: number; categories: Record<string, { visible: number; hidden: number }>;
+      labelSources: string[]; emptyConfirmed: boolean; focused: boolean;
+    };
+  } | null;
   parsed: { salesIds: string[]; storeName: string | null; status: string | null; finalizedAt: string | null; fundraisingTotal: string | null; notesFound: boolean } | null;
   stop: Stop | null;
 };
@@ -33,7 +40,7 @@ type PilotStatus = {
   inspection: { at: string; by: string; salesId: string; fetchSessionRef: string | null; result: Inspection } | null;
   approval: { by: string; at: string; salesId: string; accountMarker: string; inspectionAt: string; usedSearch?: boolean } | null;
   inspectionRequired: boolean;
-  searchStep?: { label: string; allowed: boolean; at: string | null; description: string } | null;
+  searchStep?: { label: string; controlLabel?: string; allowed: boolean; at: string | null; description: string } | null;
   pendingDeletes: Array<{ ref: string; since: string; lastTry: string }>;
   expiryNote: string;
   enabled: boolean; enabledBy: string | null; enabledAt: string | null;
@@ -344,6 +351,20 @@ function Lines({ label, lines }: { label: string; lines: string[] }) {
   );
 }
 
+type Diag = NonNullable<NonNullable<PilotStatus["inspection"]>["result"]["search"]>["diagnostics"];
+function SearchDiagnosticsView({ d }: { d: NonNullable<Diag> }) {
+  const yes = (b: boolean) => (b ? "yes" : "no");
+  const cats = Object.entries(d.categories).map(([k, v]) => `${k.replace(/-/g, " ")} ${v.visible} visible${v.hidden ? ` / ${v.hidden} hidden` : ""}`);
+  return (
+    <div className="rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1.5 text-[11px] text-slate-300 space-y-0.5" data-testid="pilot-search-diagnostics">
+      <p className="font-semibold text-amber-300">Store search not typed (structure only)</p>
+      <p>Heading found: {d.headingsFound} · card isolated from neighbours: {yes(d.containerIsolated)}{d.foreignHeadingsInContainer ? ` (${d.foreignHeadingsInContainer} other card heading(s) inside)` : ""} · field text visible: {yes(d.controlTextSeen)}</p>
+      <p>Visible typeable fields: {d.visibleEligible} · matching the field label: {d.labelMatched}{d.labelSources.length ? ` (via ${d.labelSources.join(", ")})` : ""} · empty confirmed: {yes(d.emptyConfirmed)} · focused: {yes(d.focused)}</p>
+      <p>Controls in the card: {cats.length ? cats.join(" · ") : "none"}</p>
+    </div>
+  );
+}
+
 function InspectionView(p: {
   ins: NonNullable<PilotStatus["inspection"]>; approval: PilotStatus["approval"]; mine: boolean; busy: boolean;
   marker: string; setMarker: (v: string) => void; ack: boolean; setAck: (v: boolean) => void; onApprove: () => void;
@@ -356,7 +377,8 @@ function InspectionView(p: {
       <ol className="text-[11px] text-slate-400 list-decimal pl-4 space-y-0.5">
         {r.steps.map((s, i) => <li key={i}><span className="font-mono text-slate-300">{s.page}</span> — {s.note}</li>)}
       </ol>
-      {r.search && <p className="text-[11px] text-slate-400" data-testid="text-pilot-search-used">Used the search step: typed <span className="font-mono">{r.search.typedSalesId}</span> into “{r.search.label}”; {r.search.otherResultsIgnored} result(s) for other Sales IDs ignored. Approving lets later reads repeat this same step.</p>}
+      {r.search?.typedSalesId && <p className="text-[11px] text-slate-400" data-testid="text-pilot-search-used">Used the search step: typed <span className="font-mono">{r.search.typedSalesId}</span> under “{r.search.label}”; {r.search.otherResultsIgnored} result(s) for other Sales IDs ignored. Approving lets later reads repeat this same step.</p>}
+      {r.search && !r.search.typedSalesId && r.search.diagnostics && <SearchDiagnosticsView d={r.search.diagnostics} />}
       <p className="text-[11px] text-slate-500">Ignored: {r.nameOnlyLinksIgnored} link(s) matching only the store name, {r.offSiteLinksIgnored} link(s) outside manage.chipply.com.</p>
       {r.stop && <p className="text-xs text-red-300 flex items-center gap-1"><XCircle size={12} /> Stopped · {r.stop.code.replace(/_/g, " ")} — {r.stop.message}</p>}
       {r.parsed && (
