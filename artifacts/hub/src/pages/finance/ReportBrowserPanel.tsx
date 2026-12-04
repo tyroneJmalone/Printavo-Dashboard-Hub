@@ -1,8 +1,9 @@
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
-import { CheckCircle2, Globe, Loader2, Lock, PlugZap, ShieldCheck, XCircle } from "lucide-react";
+import { CheckCircle2, ExternalLink, Globe, Loader2, LogIn, PlugZap, Power, ShieldCheck, XCircle } from "lucide-react";
 
 /**
  * Report-browser connection panel (Browserbase pilot). Development only, admin
@@ -15,14 +16,18 @@ type Smoke = {
   plan: { confirmedFree: boolean; concurrency: number | null; browserMinutesUsed: number | null };
   browserProduct: string | null; sessionRef: string | null; released: boolean; finalStatus: string | null;
 };
+type SignInStatus = {
+  consent: { given: boolean; by: string; on: string }; allowedDomains: string[];
+  sessionMinutes: number; takeoverLinkMinutes: number; safeguards: string[];
+  active: boolean; startedAt: string | null; expiresAt: string | null; startedByYou: boolean; sessionRef: string | null;
+  lastEnded: { at: string; reason: string } | null;
+};
+type Takeover = { url: string; expiresAt: string };
 type Status = {
   keyConfigured: boolean; projectId: string;
   settings: Record<string, string | number>;
   lastSmoke: Smoke | null; nextSmokeAllowedAt: string | null;
-  chipplySignIn: {
-    state: "prepared_not_started"; startable: false; allowedDomains: string[]; domainsConfirmed: boolean;
-    sessionMinutes: number; takeoverLinkMinutes: number; safeguards: string[]; needs: string[];
-  };
+  chipplySignIn: SignInStatus;
 };
 
 const url = `${import.meta.env.BASE_URL}api/finance/report-browser`;
@@ -32,7 +37,8 @@ const when = (iso: string) => new Date(iso).toLocaleString("en-US", { timeZone: 
 export function ReportBrowserPanel() {
   const cache = useQueryClient();
   const { toast } = useToast();
-  const status = useQuery({ queryKey: KEY, queryFn: () => customFetch<Status>(url), refetchOnMount: "always" });
+  const status = useQuery({ queryKey: KEY, queryFn: () => customFetch<Status>(url), refetchOnMount: "always",
+    refetchInterval: (q) => (q.state.data?.chipplySignIn.active ? 30_000 : false) });
   const run = useMutation({
     mutationFn: () => customFetch<Smoke>(`${url}/smoke-test`, { method: "POST" }),
     onSuccess: (r) => toast({ title: r.ok ? "Browser connection works" : "Connection test did not pass", variant: r.ok ? undefined : "destructive" }),
@@ -99,23 +105,84 @@ export function ReportBrowserPanel() {
             {coolingDown && <p className="text-[11px] text-slate-500">Next test allowed after {when(s.nextSmokeAllowedAt!)}.</p>}
           </div>
 
-          <div className="px-4 py-3 space-y-2 border-t md:border-t-0 border-slate-800" data-testid="report-browser-chipply-plan">
-            <p className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold flex items-center gap-1.5">
-              <Lock size={11} /> Chipply sign-in · prepared, not started
-            </p>
-            <ul className="space-y-1">
-              {s.chipplySignIn.safeguards.map(g => (
-                <li key={g} className="text-xs text-slate-300 flex gap-1.5"><ShieldCheck size={12} className="text-[#059669] mt-0.5 shrink-0" />{g}</li>
-              ))}
-            </ul>
-            <p className="text-xs text-slate-400 pt-1">Still needed before it can start:</p>
-            <ul className="list-disc pl-5 space-y-0.5">
-              {s.chipplySignIn.needs.map(n => <li key={n} className="text-xs text-amber-300">{n}</li>)}
-            </ul>
-            <Button size="sm" disabled className="mt-1" data-testid="button-chipply-signin-disabled">Start Chipply sign-in (not enabled)</Button>
-          </div>
+          <ChipplySignIn s={s.chipplySignIn} />
         </div>
       )}
+    </div>
+  );
+}
+
+const errText = (e: unknown) => (e as { data?: { error?: string } })?.data?.error ?? "Request failed";
+const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
+
+/**
+ * Consented Chipply sign-in. The takeover link lives only in this component's
+ * memory: it is never written to storage, the URL bar or the query cache.
+ */
+function ChipplySignIn({ s }: { s: SignInStatus }) {
+  const cache = useQueryClient();
+  const { toast } = useToast();
+  const [takeover, setTakeover] = useState<Takeover | null>(null);
+  const refresh = () => cache.invalidateQueries({ queryKey: KEY });
+  const onError = (e: unknown) => { toast({ title: "Not completed", description: errText(e), variant: "destructive" }); refresh(); };
+  const start = useMutation({
+    mutationFn: () => customFetch<{ takeover: Takeover }>(`${url}/chipply-signin/start`, { method: "POST" }),
+    onSuccess: (r) => { setTakeover(r.takeover); toast({ title: "Chipply sign-in is open", description: "Open it and sign in yourself. The Hub will not type or click anything." }); refresh(); },
+    onError,
+  });
+  const relink = useMutation({
+    mutationFn: () => customFetch<{ takeover: Takeover }>(`${url}/chipply-signin/link`, { method: "POST" }),
+    onSuccess: (r) => setTakeover(r.takeover), onError,
+  });
+  const stop = useMutation({
+    mutationFn: () => customFetch(`${url}/chipply-signin/disconnect`, { method: "POST" }),
+    onSuccess: () => { setTakeover(null); toast({ title: "Disconnected", description: "The browser was closed and its profile deleted." }); refresh(); },
+    onError,
+  });
+  const linkValid = !!takeover && s.active && s.startedByYou && new Date(takeover.expiresAt).getTime() > Date.now();
+
+  return (
+    <div className="px-4 py-3 space-y-2 border-t md:border-t-0 border-slate-800" data-testid="report-browser-chipply-signin">
+      <p className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold flex items-center gap-1.5">
+        <LogIn size={11} /> Chipply sign-in · {s.allowedDomains.join(", ")}
+      </p>
+      <p className="text-xs text-slate-400">Consent given by {s.consent.by} on {s.consent.on}. Sign in yourself, including any 2FA; the Hub stops at the sign-in page.</p>
+
+      {s.active ? (
+        <div className="rounded-lg border border-[#059669]/30 bg-[#059669]/10 px-3 py-2 space-y-2" data-testid="chipply-signin-active">
+          <p className="text-sm font-semibold text-[#34d399]">Open · ends by {clock(s.expiresAt!)}</p>
+          {s.startedByYou ? (
+            linkValid ? (
+              <a href={takeover!.url} target="_blank" rel="noreferrer noopener" referrerPolicy="no-referrer"
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-white bg-[#059669] hover:bg-[#047857] rounded-md px-3 py-1.5"
+                data-testid="link-chipply-takeover">
+                Open Chipply sign-in <ExternalLink size={13} />
+              </a>
+            ) : (
+              <Button size="sm" variant="outline" disabled={relink.isPending} onClick={() => relink.mutate()}
+                className="border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white" data-testid="button-chipply-relink">
+                {relink.isPending && <Loader2 size={13} className="mr-1.5 animate-spin" />} Get a new takeover link
+              </Button>
+            )
+          ) : <p className="text-xs text-slate-300">Started by another admin; only they can open it.</p>}
+          {linkValid && <p className="text-[11px] text-slate-400">Link expires at {clock(takeover!.expiresAt)}. Don't share it — anyone with it can use this browser.</p>}
+          <Button size="sm" variant="destructive" disabled={stop.isPending} onClick={() => stop.mutate()} data-testid="button-chipply-disconnect">
+            {stop.isPending ? <Loader2 size={13} className="mr-1.5 animate-spin" /> : <Power size={13} className="mr-1.5" />} Disconnect
+          </Button>
+        </div>
+      ) : (
+        <Button size="sm" disabled={start.isPending} onClick={() => start.mutate()}
+          className="bg-[#059669] hover:bg-[#047857] text-white" data-testid="button-chipply-signin-start">
+          {start.isPending ? <Loader2 size={13} className="mr-1.5 animate-spin" /> : <LogIn size={13} className="mr-1.5" />} Start Chipply sign-in
+        </Button>
+      )}
+      {!s.active && s.lastEnded && <p className="text-[11px] text-slate-500">Last sign-in: {s.lastEnded.reason} ({when(s.lastEnded.at)}).</p>}
+
+      <ul className="space-y-1 pt-1">
+        {s.safeguards.map(g => (
+          <li key={g} className="text-xs text-slate-300 flex gap-1.5"><ShieldCheck size={12} className="text-[#059669] mt-0.5 shrink-0" />{g}</li>
+        ))}
+      </ul>
     </div>
   );
 }

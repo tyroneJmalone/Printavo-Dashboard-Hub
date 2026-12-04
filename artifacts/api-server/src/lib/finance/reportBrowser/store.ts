@@ -1,5 +1,6 @@
 import { pool } from "@workspace/db";
 import type { SmokeResult } from "./browserbase";
+import type { SignInRecord, SignInStore } from "./chipplySignIn";
 
 /**
  * Development-only record of the last smoke test in the existing app_settings
@@ -19,6 +20,21 @@ export async function saveLastSmoke(result: SmokeResult): Promise<void> {
     `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2::jsonb, now())
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [KEY, JSON.stringify(result)]);
 }
+
+/** Open Chipply sign-in (ids and times only — never links or keys). */
+const SIGNIN_KEY = "finance_report_browser_development_chipply_signin";
+export const pgSignInStore: SignInStore = {
+  async load() {
+    const { rows } = await pool.query<{ value: SignInRecord }>("SELECT value FROM app_settings WHERE key = $1", [SIGNIN_KEY]);
+    return rows[0]?.value ?? null;
+  },
+  async save(r) {
+    await pool.query(
+      `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2::jsonb, now())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [SIGNIN_KEY, JSON.stringify(r)]);
+  },
+  async clear() { await pool.query("DELETE FROM app_settings WHERE key = $1", [SIGNIN_KEY]); },
+};
 
 /** Runs fn only if no other smoke test holds the lock; returns null when busy. */
 export async function withSmokeLock<T>(fn: () => Promise<T>): Promise<T | null> {

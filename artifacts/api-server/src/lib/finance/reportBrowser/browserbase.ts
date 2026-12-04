@@ -95,6 +95,7 @@ export const openGlobalWebSocket: OpenSocket = (url) => {
   });
   ws.addEventListener("message", (e) => onMsg(typeof e.data === "string" ? e.data : ""));
   ws.addEventListener("error", () => onErr());
+  ws.addEventListener("close", () => onErr());
   return {
     send: (d) => ws.send(d), close: () => { try { ws.close(); } catch { /* already closed */ } },
     onMessage: (fn) => { onMsg = fn; }, onError: (fn) => { onErr = fn; }, opened,
@@ -130,7 +131,7 @@ export function createBrowserbaseClient(deps: BrowserbaseDeps) {
   const now = deps.now ?? (() => new Date());
   const sleep = deps.sleep ?? ((ms: number) => new Promise(r => setTimeout(r, ms)));
 
-  async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  async function call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
     if (!deps.apiKey) throw new ReportBrowserError("not_configured", "BROWSERBASE_API_KEY is not set in development Secrets");
     let res: Response;
     try {
@@ -151,6 +152,7 @@ export function createBrowserbaseClient(deps: BrowserbaseDeps) {
       try { msg = scrub(String(((await res.json()) as { message?: unknown }).message ?? "")); } catch { /* no body */ }
       throw new ReportBrowserError("api_error", `Browserbase returned ${res.status}${msg ? `: ${msg}` : ""}`, 502);
     }
+    if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
   }
 
@@ -257,7 +259,7 @@ export function createBrowserbaseClient(deps: BrowserbaseDeps) {
     return finish();
   }
 
-  return { checkFreePlan, smokeTest };
+  return { checkFreePlan, smokeTest, release, request: call };
 }
 
 async function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {

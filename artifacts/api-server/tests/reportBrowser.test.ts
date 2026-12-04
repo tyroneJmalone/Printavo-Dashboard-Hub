@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import {
   assertSafeSessionBody, createBrowserbaseClient, scrub, smokeSessionBody, type CdpSocket, type SmokeResult,
 } from "../src/lib/finance/reportBrowser/browserbase";
-import { chipplyAllowedDomains, chipplySignInPlan, chipplySignInSessionBody } from "../src/lib/finance/reportBrowser/chipplySignInPlan";
+import { CHIPPLY_START_URL, chipplySignInSessionBody, createChipplySignIn, type SignInRecord } from "../src/lib/finance/reportBrowser/chipplySignIn";
 
 const FAKE_KEY = "bb_test_FAKEKEY0123456789abcdefghijklmnop";
 const CONNECT = "wss://connect.example.invalid/?signingKey=SECRET_SIGNING_VALUE_0123456789abcdef";
@@ -122,24 +122,138 @@ test("scrub removes URLs and long tokens", () => {
   assert.equal(scrub(FAKE_KEY).includes("FAKEKEY"), false);
 });
 
-test("Chipply sign-in is prepared but cannot start, and its config stays safe", () => {
-  const plan = chipplySignInPlan({});
-  assert.equal(plan.startable, false); assert.equal(plan.chipplyOpened, false); assert.equal(plan.domainsConfirmed, false);
-  assert.ok(plan.needs.some(n => /consent/i.test(n)));
-  assert.equal(chipplyAllowedDomains({ CHIPPLY_BROWSER_ALLOWED_DOMAINS: "evil.com" }).confirmed, false);
-  const body = chipplySignInSessionBody("ctx1", ["admin.chipply.com"]);
-  assert.equal(body.browserSettings.context?.persist, false);
-  assert.equal(body.browserSettings.recordSession, false); assert.equal(body.browserSettings.logSession, false);
-  assert.equal(body.browserSettings.solveCaptchas, false); assert.equal(body.timeout, 900);
-});
-
 test("isolated from QuickBooks and never logs or returns secrets", () => {
-  for (const f of ["src/lib/finance/reportBrowser/browserbase.ts", "src/lib/finance/reportBrowser/chipplySignInPlan.ts",
-    "src/lib/finance/reportBrowser/store.ts", "src/routes/financeReportBrowser.ts"]) {
+  for (const f of ["src/lib/finance/reportBrowser/browserbase.ts", 
+    "src/lib/finance/reportBrowser/store.ts", "src/routes/financeReportBrowser.ts", "src/lib/finance/reportBrowser/chipplySignIn.ts"]) {
     const src = readFileSync(f, "utf8");
     assert.doesNotMatch(src, /from\s+"[^"]*quickbooks[^"]*"/i, f);
     assert.doesNotMatch(src, /console\.log/, f);
-    assert.doesNotMatch(src, /\/debug\b/, `${f} must not request live-view links`);
-    assert.doesNotMatch(src, /\/v1\/contexts/, `${f} must not create contexts yet`);
+    assert.doesNotMatch(src, /logger\.\w+\([^)]*(url|takeover|connectUrl)/i, `${f} must not log links`);
+  }
+});
+
+// ---- Consented Chipply sign-in ----
+const LIVE = "https://www.browserbase.com/devtools-fullscreen/inspector.html?wss=TAKEOVER_SECRET_0123456789abcdefghij";
+function signInApi(opts: { minutes?: number; failDebug?: boolean } = {}) {
+  const calls: Call[] = [];
+  const fetchImpl = (async (input: string, init: RequestInit) => {
+    const path = input.replace("https://api.browserbase.com", "");
+    const body = init.body ? JSON.parse(String(init.body)) : null;
+    calls.push({ method: init.method ?? "GET", path, body, key: (init.headers as Record<string, string>)["X-BB-API-Key"] ?? null });
+    const json = (status: number, v: unknown) => new Response(status === 204 ? null : JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
+    if (path === "/v1/projects") return json(200, [{ id: "proj1", concurrency: 3 }]);
+    if (path === "/v1/projects/proj1/usage") return json(200, { browserMinutes: opts.minutes ?? 1, proxyBytes: 0 });
+    if (path === "/v1/contexts" && init.method === "POST") return json(201, { id: "ctx_1" });
+    if (path === "/v1/contexts/ctx_1" && init.method === "DELETE") return json(204, null);
+    if (path === "/v1/sessions" && init.method === "POST") return json(201, { id: "sess_zz9999", status: "RUNNING", projectId: "proj1", connectUrl: CONNECT });
+    if (path.startsWith("/v1/sessions/sess_zz9999/debug")) return opts.failDebug ? json(500, {}) : json(200, { debuggerFullscreenUrl: LIVE });
+    if (path === "/v1/sessions/sess_zz9999" && init.method === "POST") return json(200, { status: "COMPLETED" });
+    return json(404, {});
+  }) as unknown as typeof fetch;
+  return { calls, fetchImpl };
+}
+function cdpSocket() {
+  const sent: any[] = []; let closed = 0; let onErr = () => {};
+  const open = (_url: string): CdpSocket => {
+    let onMsg: (d: string) => void = () => {};
+    return {
+      opened: Promise.resolve(),
+      send(d) {
+        const m = JSON.parse(d); sent.push(m);
+        const result = m.method === "Target.getTargets" ? { targetInfos: [{ type: "page", targetId: "T1" }] }
+          : m.method === "Target.attachToTarget" ? { sessionId: "S1" } : {};
+        queueMicrotask(() => onMsg(JSON.stringify({ id: m.id, result })));
+      },
+      close() { closed++; }, onMessage(fn) { onMsg = fn; }, onError(fn) { onErr = fn; },
+    };
+  };
+  return { open, sent, get closed() { return closed; }, drop: () => onErr() };
+}
+function memStore() {
+  let rec: SignInRecord | null = null;
+  return { get rec() { return rec; }, set(r: SignInRecord | null) { rec = r; },
+    async load() { return rec; }, async save(r: SignInRecord) { rec = structuredClone(r); }, async clear() { rec = null; } };
+}
+function mgr(api: ReturnType<typeof signInApi>, sock: ReturnType<typeof cdpSocket>, store = memStore()) {
+  const timers: Array<() => void> = [];
+  const m = createChipplySignIn({ apiKey: FAKE_KEY, fetch: api.fetchImpl, openSocket: sock.open, store,
+    setTimer: (fn) => { timers.push(fn); return { cancel() {} }; } });
+  return { m, store, timers };
+}
+
+test("sign-in session body: dedicated non-persisted profile, manage.chipply.com only, safe settings", () => {
+  const b = chipplySignInSessionBody("ctx1");
+  assert.deepEqual(b.browserSettings.context, { id: "ctx1", persist: false });
+  assert.deepEqual(b.browserSettings.allowedDomains, ["manage.chipply.com"]);
+  assert.equal(b.browserSettings.recordSession, false); assert.equal(b.browserSettings.logSession, false);
+  assert.equal(b.browserSettings.solveCaptchas, false); assert.equal(b.proxies, false); assert.equal(b.keepAlive, false);
+  assert.equal(b.timeout, 900);
+});
+
+test("start opens only the Chipply sign-in page, then sends nothing else; link goes only to the starter", async () => {
+  const api = signInApi(); const sock = cdpSocket(); const { m, store } = mgr(api, sock);
+  const r = await m.start("tyler@x");
+  assert.equal(r.takeover.url, LIVE);
+  assert.deepEqual(sock.sent.map(x => x.method), ["Target.getTargets", "Target.attachToTarget", "Page.navigate"]);
+  assert.equal(sock.sent[2].params.url, CHIPPLY_START_URL); assert.equal(sock.sent[2].sessionId, "S1");
+  assert.ok(!sock.sent.some(x => /Input\.|Runtime\.|DOM\.|Network\.getCookies|Storage\./.test(x.method)), "no typing, reading or cookie access");
+  assert.ok(api.calls.some(c => c.path === "/v1/sessions/sess_zz9999/debug?expiresIn=600"));
+  assert.equal(sock.closed, 0, "connection held open (closing would end the session)");
+  assert.ok(store.rec && !JSON.stringify(store.rec).match(/TAKEOVER|wss|FAKEKEY/), "stored record holds ids only");
+  const st = await m.status("tyler@x");
+  assert.equal(st.active, true); assert.equal(st.startedByYou, true);
+  assert.ok(!JSON.stringify(st).includes("TAKEOVER"), "status never contains the link");
+  assert.equal((await m.status("other@x")).startedByYou, false);
+  await assert.rejects(m.reissue("other@x"), /Only the admin who started/);
+  assert.equal((await m.reissue("tyler@x")).url, LIVE);
+  await assert.rejects(m.start("tyler@x"), /already open/);
+});
+
+test("disconnect closes the connection, releases the browser and deletes the profile", async () => {
+  const api = signInApi(); const sock = cdpSocket(); const { m, store } = mgr(api, sock);
+  await m.start("tyler@x");
+  const st = await m.disconnect("someone-else@x");
+  assert.equal(st.active, false); assert.equal(sock.closed, 1); assert.equal(store.rec, null);
+  assert.ok(api.calls.some(c => c.path === "/v1/sessions/sess_zz9999" && c.body?.status === "REQUEST_RELEASE"));
+  assert.ok(api.calls.some(c => c.method === "DELETE" && c.path === "/v1/contexts/ctx_1"));
+  await assert.rejects(m.reissue("tyler@x"), /No Chipply sign-in/);
+});
+
+test("auto-ends at 15 minutes and when the connection drops", async () => {
+  const api = signInApi(); const sock = cdpSocket(); const { m, timers } = mgr(api, sock);
+  await m.start("tyler@x");
+  timers[0](); await new Promise(r => setTimeout(r, 0));
+  const st = await m.status("tyler@x");
+  assert.equal(st.active, false); assert.match(st.lastEnded!.reason, /15 minutes/);
+  await m.start("tyler@x"); sock.drop(); await new Promise(r => setTimeout(r, 0));
+  assert.match((await m.status("tyler@x")).lastEnded!.reason, /dropped/);
+});
+
+test("a sign-in left over from a restart is cleaned up before anything else", async () => {
+  const api = signInApi(); const sock = cdpSocket(); const store = memStore();
+  store.set({ sessionId: "sess_zz9999", contextId: "ctx_1", startedBy: "t", startedAt: "x", expiresAt: "y" });
+  const { m } = mgr(api, sock, store);
+  const st = await m.status("t");
+  assert.equal(st.active, false); assert.match(st.lastEnded!.reason, /restarted/); assert.equal(store.rec, null);
+  assert.ok(api.calls.some(c => c.method === "DELETE" && c.path === "/v1/contexts/ctx_1"));
+});
+
+test("start refuses without enough free time and cleans up when anything fails", async () => {
+  const low = signInApi({ minutes: 41 });
+  await assert.rejects(mgr(low, cdpSocket()).m.start("t"), /Not enough free browser time/);
+  assert.ok(!low.calls.some(c => c.path === "/v1/contexts" || c.path === "/v1/sessions"));
+  const bad = signInApi({ failDebug: true }); const sock = cdpSocket(); const { m, store } = mgr(bad, sock);
+  await assert.rejects(m.start("t"));
+  assert.equal(sock.closed, 1); assert.equal(store.rec, null);
+  assert.ok(bad.calls.some(c => c.body?.status === "REQUEST_RELEASE"));
+  assert.ok(bad.calls.some(c => c.method === "DELETE" && c.path === "/v1/contexts/ctx_1"));
+  assert.equal((await m.status("t")).active, false);
+});
+
+test("no key or a published deployment never reaches Browserbase", async () => {
+  for (const extra of [{ apiKey: undefined }, { isDeployment: true }]) {
+    const api = signInApi();
+    const m = createChipplySignIn({ apiKey: FAKE_KEY, ...extra, fetch: api.fetchImpl, openSocket: cdpSocket().open, store: memStore() });
+    await assert.rejects(m.start("t")); assert.equal(api.calls.length, 0);
   }
 });
