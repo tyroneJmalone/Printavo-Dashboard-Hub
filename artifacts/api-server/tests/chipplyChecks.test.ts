@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 import { buildDraft, draftHash, toCents, fromCents } from "../src/lib/finance/chipplyChecks/engine";
 import { createSyntheticSource, SYNTHETIC_CANDIDATES } from "../src/lib/finance/chipplyChecks/fixture";
 import { createChecksService, paymentMarker, type ProviderAccess } from "../src/lib/finance/chipplyChecks/service";
+import { CHECK_ACTION_PERMISSION, CHECK_BATCH_PERMISSION, CHECK_APPROVAL_ROLES, CHECK_REVIEW_ROLES, canApproveChecks, canReviewChecks, requireCheckPermission } from "../src/lib/finance/chipplyChecks/permissions";
+import { batchLink, CHECK_BATCH_SUMMARY_RECIPIENT, type BatchEmail, type BatchMailer, type CheckBatch } from "../src/lib/finance/chipplyChecks/batch";
 import { toIntake } from "../src/lib/finance/chipplyChecks/missiveIntake";
 import { createQuickBooksSandboxProvider } from "../src/lib/finance/chipplyChecks/quickbooksProvider";
 import { isAllowedAccountingRequest, QuickBooksSandboxError, type SandboxService } from "../src/lib/quickbooks/sandbox";
@@ -18,11 +20,18 @@ import {
 const ACCOUNTS = { bankAccountName: "Checking", expenseAccountName: "Miscellaneous" };
 const cand = (id: string) => structuredClone(SYNTHETIC_CANDIDATES.find(c => c.storeId === id)!);
 
-function memoryStore(): ChecksStore & { reviews: Map<string, Review>; intents: Map<string, Intent> } {
-  const reviews = new Map<string, Review>(); const intents = new Map<string, Intent>();
+function memoryStore(): ChecksStore & { reviews: Map<string, Review>; intents: Map<string, Intent>; batches: Map<string, CheckBatch> } {
+  const reviews = new Map<string, Review>(); const intents = new Map<string, Intent>(); const batches = new Map<string, CheckBatch>();
   let chain: Promise<unknown> = Promise.resolve();
   return {
-    reviews, intents,
+    reviews, intents, batches,
+    async claimBatch(b) {
+      if (batches.has(b.id)) return { claimed: false, batch: structuredClone(batches.get(b.id)!) };
+      batches.set(b.id, structuredClone(b)); return { claimed: true, batch: b };
+    },
+    async saveBatch(b) { batches.set(b.id, structuredClone(b)); },
+    async getBatch(id) { return structuredClone(batches.get(id) ?? null); },
+    async listBatches() { return [...batches.values()].map(b => structuredClone(b)); },
     async getReview(id) { return structuredClone(reviews.get(id) ?? null); },
     async listReviews() { return [...reviews.values()].map(r => structuredClone(r)); },
     async saveReview(r) { reviews.set(r.storeId, structuredClone(r)); },
@@ -82,7 +91,7 @@ function fakeProvider(): Fake {
   return p;
 }
 
-function setup(opts: { candidates?: ChipplyCheckCandidate[]; connected?: boolean; writes?: boolean } = {}) {
+function setup(opts: { candidates?: ChipplyCheckCandidate[]; connected?: boolean; writes?: boolean; mailer?: BatchMailer; hubBaseUrl?: string } = {}) {
   const provider = fakeProvider(); const store = memoryStore();
   const candidates = opts.candidates ?? structuredClone(SYNTHETIC_CANDIDATES);
   const connected = opts.connected ?? true;
@@ -91,7 +100,8 @@ function setup(opts: { candidates?: ChipplyCheckCandidate[]; connected?: boolean
     sandbox: { enabled: connected, connected, reauthorizationRequired: false, disabledReasons: [] },
     async provider() { return connected ? provider : null; },
   };
-  const svc = createChecksService({ source: createSyntheticSource({}, candidates), store, access, now: () => new Date("2026-12-04T15:00:00Z") });
+  const svc = createChecksService({ source: createSyntheticSource({}, candidates), store, access, now: () => new Date("2026-12-04T15:00:00Z"),
+    mailer: opts.mailer, hubBaseUrl: opts.hubBaseUrl });
   return { svc, provider, store, candidates };
 }
 
@@ -340,4 +350,525 @@ test("Chipply Stores link only by an explicit stable id, never by name", async (
   assert.equal(rows[1].hubStoreStatus, "key_not_found");
   assert.equal(rows[1].hubStore, null);
   assert.ok(rows.slice(2).every(r => r.hubStoreStatus === "no_stable_key" && r.hubStore === null));
+});
+
+// ---------- Editable review drafts (this draft only) ----------
+const NEW_ADDR = { line1: "200 Example Ave", line2: "Suite 4", city: "Concord", state: "nh", postalCode: "03301" };
+
+test("edits apply to this draft only; source values are preserved with who, when and why", async () => {
+  const { svc, provider, candidates } = setup();
+  const before = structuredClone(candidates);
+  const s = await svc.stage("syn-1001", "admin");
+  const original = structuredClone(s.draft!);
+  const r = await svc.editDraft("syn-1001", {
+    expectedRevision: 0, note: "Booster club treasurer emailed a new address",
+    changes: { payeeName: "SYNTHETIC Falcons Booster Club", printOnCheckName: "SYNTHETIC Falcons Booster Club", mailingAddress: NEW_ADDR, amount: "1100.00", memo: "Fall fundraiser payout" },
+  }, "finance@example.test");
+  assert.equal(r.editRevision, 1);
+  assert.deepEqual(r.sourceDraft, original, "source draft is kept unchanged");
+  assert.equal(r.draft!.payeeName, "SYNTHETIC Falcons Booster Club");
+  assert.equal(r.draft!.mailingAddress.state, "NH");
+  assert.equal(r.draft!.amount, "1100.00");
+  assert.equal(r.draft!.amountAdjustment, "-75.00");
+  assert.equal(r.draft!.payeeSource, "staff_override");
+  assert.equal(r.draft!.memo, "Fall fundraiser payout");
+  assert.deepEqual(r.draft!.editedFields, ["payeeName", "printOnCheckName", "mailingAddress", "amount", "memo"]);
+  assert.equal(r.draftHash, draftHash(r.draft!));
+  const o = r.overrides!.amount!;
+  assert.deepEqual([o.sourceValue, o.value, o.by, o.at], ["1175.00", "1100.00", "finance@example.test", "2026-12-04T15:00:00.000Z"]);
+  assert.equal(r.audit!.length, 1, "one save = one audit entry");
+  const a = r.audit![0];
+  assert.equal(a.changes.length, 5); assert.equal(a.by, "finance@example.test");
+  assert.ok(a.changes.every(c => c.action === "edited"));
+  assert.deepEqual(a.changes.find(c => c.field === "amount"), { field: "amount", action: "edited", before: "1175.00", after: "1100.00" });
+  assert.equal(r.notes!.length, 1);
+  assert.equal(r.notes![0].text, "Booster club treasurer emailed a new address");
+  assert.equal(r.notes![0].auditId, a.id); assert.equal(a.noteId, r.notes![0].id); assert.equal(o.noteId, a.noteId);
+  assert.deepEqual(candidates, before, "source report, notes and store data untouched");
+  assert.deepEqual(provider.creates, { vendor: 0, check: 0 });
+  assert.equal(provider.vendors.length, 0, "no vendor master change");
+});
+
+test("every check-detail change needs an internal reason note, including memo and restores", async () => {
+  const { svc } = setup();
+  await svc.stage("syn-1001", "admin");
+  for (const changes of [{ amount: "1000.00" }, { payeeName: "X Club" }, { printOnCheckName: "X Club" }, { mailingAddress: NEW_ADDR }]) {
+    await assert.rejects(svc.editDraft("syn-1001", { expectedRevision: 0, changes }, "admin"), /internal reason note/);
+  }
+  await assert.rejects(svc.editDraft("syn-1001", { expectedRevision: 0, changes: { memo: "New memo" } }, "admin"), /internal reason note/);
+  await assert.rejects(svc.editDraft("syn-1001", { expectedRevision: 0, note: "   \n ", changes: { memo: "New memo" } }, "admin"), /internal reason note/, "blank note refused");
+  const r = await svc.editDraft("syn-1001", { expectedRevision: 0, note: "Customer asked for store name on memo", changes: { memo: "New memo" } }, "admin");
+  assert.equal(r.draft!.memo, "New memo");
+  assert.equal(r.overrides!.memo!.noteId, r.notes![0].id);
+  assert.equal(r.audit![0].noteId, r.notes![0].id);
+  assert.deepEqual(r.audit![0].changes[0], { field: "memo", action: "edited", before: "Chipply fundraiser payout — Synthetic Falcons Booster Store (#900101)", after: "New memo" });
+  await assert.rejects(svc.editDraft("syn-1001", { expectedRevision: 1, revert: ["memo"] }, "admin"), /internal reason note/, "restores need a note too");
+  assert.equal((await svc.getReview("syn-1001")).draft!.memo, "New memo");
+});
+
+test("invalid edits and non-editable fields are refused", async () => {
+  const { svc } = setup();
+  await svc.stage("syn-1001", "admin");
+  const e = (changes: object) => svc.editDraft("syn-1001", { expectedRevision: 0, note: "testing", changes }, "admin");
+  await assert.rejects(e({ amount: "-5" }), /positive/);
+  await assert.rejects(e({ amount: "12.345" }), /positive/);
+  await assert.rejects(e({ amount: "1250.01" }), /more than the report/);
+  await assert.rejects(e({ mailingAddress: { line1: "1 Way", city: "Concord", state: "New Hampshire", postalCode: "03301" } }), /at most 2|two-letter/);
+  await assert.rejects(e({ mailingAddress: { line1: "1 Way", city: "Concord", state: "NH", postalCode: "3301" } }), /two-letter state and ZIP/);
+  await assert.rejects(e({ payeeName: "   " }), /cannot be empty/);
+  await assert.rejects(e({ storeId: "syn-1003" }), /cannot be edited: storeId/);
+  await assert.rejects(e({ eventId: "1" }), /cannot be edited/);
+  await assert.rejects(e({ bankAccountName: "Savings" }), /cannot be edited/);
+  await assert.rejects(svc.editDraft("syn-1001", { expectedRevision: 0, note: "x".repeat(1001), changes: { amount: "1.00" } }, "admin"), /3–1000/);
+  const ok = await e({ amount: "$1,000.00" });
+  assert.equal(ok.draft!.amount, "1000.00");
+  assert.equal(ok.draft!.storeId, "syn-1001");
+  assert.equal(ok.draft!.eventId, "900101", "payout identity is fixed");
+});
+
+test("conflicting edits: a stale revision is refused and nothing is lost", async () => {
+  const { svc } = setup();
+  await svc.stage("syn-1001", "admin");
+  const [a, b] = await Promise.allSettled([
+    svc.editDraft("syn-1001", { expectedRevision: 0, note: "admin A correction", changes: { amount: "1000.00" } }, "a@example.test"),
+    svc.editDraft("syn-1001", { expectedRevision: 0, note: "admin B correction", changes: { amount: "900.00" } }, "b@example.test"),
+  ]);
+  assert.equal(a.status, "fulfilled");
+  assert.equal(b.status, "rejected");
+  assert.match(String((b as PromiseRejectedResult).reason.message), /Someone else saved/);
+  const r = await svc.getReview("syn-1001");
+  assert.equal(r.draft!.amount, "1000.00"); assert.equal(r.editRevision, 1);
+  const next = await svc.editDraft("syn-1001", { expectedRevision: 1, note: "admin B after reload", changes: { amount: "900.00" } }, "b@example.test");
+  assert.equal(next.draft!.amount, "900.00");
+  assert.deepEqual(next.audit!.map(h => [h.changes[0].before, h.changes[0].after, h.by]), [["1175.00", "1000.00", "a@example.test"], ["1000.00", "900.00", "b@example.test"]]);
+  assert.deepEqual(next.notes!.map(n => n.text), ["admin A correction", "admin B after reload"], "earlier notes are kept");
+});
+
+test("every saved edit (including memo) clears approval; the old approval hash cannot be used", async () => {
+  const { svc, provider } = setup();
+  const s = await svc.stage("syn-1001", "admin");
+  await svc.approve("syn-1001", s.draftHash!, "admin");
+  const r = await svc.editDraft("syn-1001", { expectedRevision: 0, note: "Treasurer asked for a clearer memo", changes: { memo: "Changed memo" } }, "admin");
+  assert.equal(r.state, "draft");
+  assert.equal(r.approvedHash, null); assert.equal(r.approvedBy, null);
+  assert.notEqual(r.draftHash, s.draftHash);
+  assert.match(r.events.at(-1)!.detail!, /approval cleared/);
+  await assert.rejects(svc.createVendor("syn-1001", s.draftHash!, "admin"), /from state "draft"/);
+  await assert.rejects(svc.approve("syn-1001", s.draftHash!, "admin"), /out of date/);
+  assert.deepEqual(provider.creates, { vendor: 0, check: 0 });
+  // Re-approval of the edited values, then the memo flows to the check.
+  await svc.approve("syn-1001", r.draftHash!, "admin");
+  await svc.createVendor("syn-1001", r.draftHash!, "admin");
+  const c = await svc.createCheck("syn-1001", r.draftHash!, "admin");
+  assert.equal(c.state, "check_created");
+  assert.ok(provider.purchases[0].privateNote!.startsWith("Changed memo"));
+});
+
+test("an unchanged save or saving the source value back is not an edit; reverting restores the source hash", async () => {
+  const { svc } = setup();
+  const s = await svc.stage("syn-1001", "admin");
+  const same = await svc.editDraft("syn-1001", { expectedRevision: 0, changes: { amount: "1175.00" } }, "admin");
+  assert.equal(same.editRevision, 0); assert.equal(same.draftHash, s.draftHash);
+  const e = await svc.editDraft("syn-1001", { expectedRevision: 0, note: "short pay", changes: { amount: "1000.00" } }, "admin");
+  const back = await svc.editDraft("syn-1001", { expectedRevision: 1, revert: ["amount"], note: "Fee turned out to be already deducted" }, "admin");
+  assert.equal(back.draftHash, s.draftHash, "fully reverted draft equals the source draft");
+  assert.deepEqual(back.overrides, {});
+  assert.equal(back.audit!.at(-1)!.changes[0].action, "reverted");
+  assert.equal(back.audit!.length, 2, "audit keeps both the edit and the revert");
+  assert.notEqual(e.draftHash, s.draftHash);
+});
+
+test("a source change after an edit holds the draft and invalidates approval", async () => {
+  const { svc, provider, candidates } = setup();
+  await svc.stage("syn-1001", "admin");
+  const e = await svc.editDraft("syn-1001", { expectedRevision: 0, note: "new treasurer address", changes: { mailingAddress: NEW_ADDR } }, "admin");
+  await svc.approve("syn-1001", e.draftHash!, "admin");
+  // The source address changes (the field the staff edit covers), and separately the report total.
+  candidates.find(c => c.storeId === "syn-1001")!.notes!.mailingAddress!.line1 = "101 Example Way";
+  await assert.rejects(svc.createVendor("syn-1001", e.draftHash!, "admin"), /approved draft changed/);
+  const stopped = await svc.getReview("syn-1001");
+  assert.equal(stopped.state, "stopped_changed"); assert.equal(stopped.approvedHash, null);
+  assert.ok(stopped.holds.some(h => h.code === "override_source_changed"));
+  assert.equal(provider.creates.vendor, 0);
+  // Re-saving the edit against the new source clears that hold (needs the reason again).
+  await assert.rejects(svc.editDraft("syn-1001", { expectedRevision: 1, changes: { mailingAddress: NEW_ADDR } }, "admin"), /internal reason note/);
+  const resaved = await svc.editDraft("syn-1001", { expectedRevision: 1, note: "confirmed with treasurer", changes: { mailingAddress: NEW_ADDR } }, "admin");
+  assert.equal(resaved.state, "draft");
+  assert.equal((resaved.overrides!.mailingAddress!.sourceValue as { line1: string }).line1, "101 Example Way");
+});
+
+test("a report total that drops below an edited amount holds the draft", async () => {
+  const { svc, candidates } = setup();
+  await svc.stage("syn-1001", "admin");
+  await svc.editDraft("syn-1001", { expectedRevision: 0, note: "partial payout", changes: { amount: "1200.00" } }, "admin");
+  candidates.find(c => c.storeId === "syn-1001")!.report!.fundraisingTotal = "1000.00";
+  const r = await svc.stage("syn-1001", "admin");
+  assert.equal(r.state, "held");
+  assert.ok(r.holds.some(h => h.code === "override_amount_above_report"));
+  assert.ok(r.holds.some(h => h.code === "override_source_changed"), "re-stage keeps the edit and flags the source change");
+  assert.equal(r.draft!.amount, "1200.00");
+});
+
+test("payee edit that needs a new vendor: preview, separate approval, then creation of exactly that vendor", async () => {
+  const { svc, provider } = setup();
+  await svc.stage("syn-1002", "admin");   // payee came from a verified prior check
+  const r = await svc.editDraft("syn-1002", { expectedRevision: 0, note: "PTO renamed its account", changes: {
+    payeeName: "SYNTHETIC Riverside Parents Assoc.", printOnCheckName: "SYNTHETIC Riverside Parents Assoc." } }, "admin");
+  assert.equal(r.state, "draft");
+  assert.deepEqual(r.vendorPlan, { kind: "create" });
+  assert.equal(provider.creates.vendor, 0, "editing never creates anything");
+  await assert.rejects(svc.createVendor("syn-1002", r.draftHash!, "admin"), /from state "draft"/);
+  await svc.approve("syn-1002", r.draftHash!, "admin");
+  const v = await svc.createVendor("syn-1002", r.draftHash!, "admin");
+  assert.equal(v.state, "vendor_created");
+  assert.equal(provider.vendors[0].displayName, "SYNTHETIC Riverside Parents Assoc.");
+  assert.equal(provider.vendors[0].billAddr!.line1, "22 Example Lane");
+  assert.equal(provider.creates.check, 0, "the check needs its own approval");
+});
+
+test("ambiguous or mismatched vendors for an edited payee are held, never substituted", async () => {
+  const amb = setup();
+  await amb.svc.stage("syn-1001", "admin");
+  amb.provider.vendors.push(
+    { id: "21", displayName: "SYNTHETIC Owls", printOnCheckName: "SYNTHETIC Owls", billAddr: { ...NEW_ADDR, state: "NH" }, active: true },
+    { id: "22", displayName: "SYNTHETIC Owls", printOnCheckName: "SYNTHETIC Owls", billAddr: { ...NEW_ADDR, state: "NH" }, active: true });
+  const a = await amb.svc.editDraft("syn-1001", { expectedRevision: 0, note: "use Owls", changes: { payeeName: "SYNTHETIC Owls" } }, "admin");
+  assert.equal(a.state, "held"); assert.ok(a.holds.some(h => h.code === "vendor_ambiguous"));
+
+  const mm = setup();
+  await mm.svc.stage("syn-1001", "admin");
+  mm.provider.vendors.push({ id: "31", displayName: "SYNTHETIC Owls", printOnCheckName: "SYNTHETIC Owls", billAddr: { ...NEW_ADDR, state: "NH" }, active: true });
+  const m = await mm.svc.editDraft("syn-1001", { expectedRevision: 0, note: "use Owls", changes: { payeeName: "SYNTHETIC Owls" } }, "admin");
+  assert.equal(m.state, "held"); assert.ok(m.holds.some(h => h.code === "vendor_mismatch"));
+  assert.equal(m.vendorPlan.kind, "unavailable");
+  assert.equal(mm.provider.creates.vendor, 0);
+});
+
+test("edits re-check open bills and recorded payments for the newly matched vendor", async () => {
+  const { svc, provider } = setup();
+  await svc.stage("syn-1001", "admin");
+  const addr = { line1: "200 Example Ave", line2: null, city: "Concord", state: "NH", postalCode: "03301" };
+  provider.vendors.push({ id: "41", displayName: "SYNTHETIC Owls", printOnCheckName: "SYNTHETIC Owls", billAddr: addr, active: true });
+  provider.bills.push({ vendorId: "41", id: "b9", balance: "1.00" });
+  provider.purchases.push({ id: "p9", vendorId: "41", amount: "5.00", txnDate: "2026-11-30", privateNote: null, printStatus: "NotSet", paymentType: "Check", bankAccountId: "35", remitTo: null });
+  const r = await svc.editDraft("syn-1001", { expectedRevision: 0, note: "pay the Owls account", changes: { payeeName: "SYNTHETIC Owls", printOnCheckName: "SYNTHETIC Owls", mailingAddress: addr } }, "admin");
+  assert.equal(r.state, "held");
+  assert.deepEqual(r.vendorPlan, { kind: "reuse", vendorId: "41", displayName: "SYNTHETIC Owls" });
+  assert.ok(r.holds.some(h => h.code === "open_bill"));
+  assert.ok(r.holds.some(h => h.code === "existing_recorded_payout"));
+});
+
+test("editing after a vendor was created re-matches it; posted or unconfirmed checks are never edited", async () => {
+  const { svc, provider } = setup();
+  const s = await svc.stage("syn-1001", "admin");
+  await svc.approve("syn-1001", s.draftHash!, "admin");
+  await svc.createVendor("syn-1001", s.draftHash!, "admin");
+  const e = await svc.editDraft("syn-1001", { expectedRevision: 0, note: "short by league fee", changes: { amount: "1100.00" } }, "admin");
+  assert.equal(e.state, "draft"); assert.equal(e.vendor, null);
+  assert.deepEqual(e.vendorPlan, { kind: "reuse", vendorId: provider.vendors[0].id, displayName: provider.vendors[0].displayName });
+  await svc.approve("syn-1001", e.draftHash!, "admin");
+  const posted = await svc.createCheck("syn-1001", e.draftHash!, "admin");
+  assert.equal(posted.check!.amount, "1100.00");
+  assert.equal(provider.creates.vendor, 1);
+  await assert.rejects(svc.editDraft("syn-1001", { expectedRevision: 1, changes: { memo: "late fix" } }, "admin"), /never corrected in place/);
+
+  const u = setup();
+  const s2 = await u.svc.stage("syn-1001", "admin"); await u.svc.approve("syn-1001", s2.draftHash!, "admin");
+  await u.svc.createVendor("syn-1001", s2.draftHash!, "admin");
+  u.provider.failNextCheck = "uncertain";
+  await assert.rejects(u.svc.createCheck("syn-1001", s2.draftHash!, "admin"), /did not confirm/);
+  await assert.rejects(u.svc.editDraft("syn-1001", { expectedRevision: 0, changes: { memo: "x memo" } }, "admin"), /Reconcile/);
+});
+
+test("drafts without edits keep their original hash (existing reviews stay valid)", () => {
+  const d = buildDraft(cand("syn-1001"), ACCOUNTS).draft!;
+  assert.ok(!("editedFields" in d) && !("sourceDraftHash" in d) && !("amountAdjustment" in d));
+});
+
+// ---------- Internal notes, payload separation and permissions ----------
+const SECRET_NOTE = "INTERNAL-ONLY customer called 2026-12-01 with the new address (zq81)";
+const MARK = "zq81";
+
+/** Wraps every provider method so all outgoing arguments can be inspected. */
+function recordCalls(p: ReturnType<typeof setup>["provider"]) {
+  const calls: unknown[] = [];
+  for (const k of Object.keys(p) as (keyof typeof p)[]) {
+    const f = p[k];
+    if (typeof f === "function") (p as any)[k] = (...args: unknown[]) => { calls.push([k, args]); return (f as any).apply(p, args); };
+  }
+  return calls;
+}
+
+test("notes-only entries keep check details, hash and approval; corrections append", async () => {
+  const { svc, provider } = setup();
+  const s = await svc.stage("syn-1001", "admin");
+  const ap = await svc.approve("syn-1001", s.draftHash!, "admin");
+  const n1 = await svc.addNote("syn-1001", { text: "Treasurer confirmed by phone\non Dec 1." }, "reviewer@example.test");
+  assert.equal(n1.state, "approved"); assert.equal(n1.approvedHash, ap.approvedHash); assert.equal(n1.draftHash, s.draftHash);
+  assert.equal(n1.editRevision, 0, "a note is not a check-detail edit");
+  assert.equal(n1.notes![0].text, "Treasurer confirmed by phone\non Dec 1.");
+  assert.equal(n1.notes![0].auditId, null);
+  const first = n1.notes![0];
+  const n2 = await svc.addNote("syn-1001", { text: "Correction: the call was on Dec 2.", correctsNoteId: first.id }, "reviewer@example.test");
+  assert.equal(n2.notes!.length, 2);
+  assert.deepEqual(n2.notes![0], first, "the corrected note is unchanged");
+  assert.equal(n2.notes![1].correctsNoteId, first.id);
+  await assert.rejects(svc.addNote("syn-1001", { text: "x", correctsNoteId: first.id }, "a"), /3–1000/);
+  await assert.rejects(svc.addNote("syn-1001", { text: "valid text", correctsNoteId: "note-999" }, "a"), /not found/);
+  await assert.rejects(svc.addNote("syn-1001", { text: "   " }, "a"), /Write the internal note/);
+  // Approval still valid: the check can be created without reapproval.
+  await svc.createVendor("syn-1001", ap.approvedHash!, "admin");
+  assert.equal((await svc.createCheck("syn-1001", ap.approvedHash!, "admin")).state, "check_created");
+  assert.equal(provider.creates.check, 1);
+  // Notes remain possible after posting (internal only); check details do not.
+  const late = await svc.addNote("syn-1001", { text: "Check handed to treasurer." }, "admin");
+  assert.equal(late.notes!.length, 3); assert.equal(late.state, "check_created");
+});
+
+test("a note sent with no detail change is refused as an edit (use a notes-only entry)", async () => {
+  const { svc } = setup();
+  await svc.stage("syn-1001", "admin");
+  await assert.rejects(svc.editDraft("syn-1001", { expectedRevision: 0, note: "just a note", changes: { amount: "1175.00" } }, "a"), /add an internal note instead/);
+  await assert.rejects(svc.editDraft("syn-1001", { expectedRevision: 0, note: "just a note" }, "a"), /add an internal note instead/);
+  assert.equal((await svc.getReview("syn-1001")).notes!.length, 0);
+});
+
+test("audit entries and notes are retained across edits, re-staging and reverts", async () => {
+  const { svc } = setup();
+  await svc.stage("syn-1001", "admin");
+  await svc.editDraft("syn-1001", { expectedRevision: 0, note: "Overlooked league fee of $75", changes: { amount: "1100.00" } }, "a");
+  await svc.addNote("syn-1001", { text: "Fee receipt is in the shared drive." }, "b");
+  const rs = await svc.stage("syn-1001", "admin");
+  assert.equal(rs.audit!.length, 1); assert.equal(rs.notes!.length, 2);
+  const rv = await svc.editDraft("syn-1001", { expectedRevision: 1, revert: ["amount"], note: "Fee was already deducted by Chipply" }, "c");
+  assert.equal(rv.audit!.length, 2); assert.equal(rv.notes!.length, 3);
+  assert.deepEqual(rv.audit![0], rs.audit![0], "earlier audit entry unchanged");
+  assert.equal(rv.audit![1].noteId, rv.notes![2].id);
+});
+
+test("internal notes never reach the draft, memo, hash, QuickBooks payloads, intents or event log", async () => {
+  const { svc, provider, store } = setup();
+  const calls = recordCalls(provider);
+  await svc.stage("syn-1001", "admin");
+  const e = await svc.editDraft("syn-1001", { expectedRevision: 0, note: SECRET_NOTE,
+    changes: { mailingAddress: { line1: "200 Example Ave", city: "Concord", state: "NH", postalCode: "03301" }, memo: "Spring store payout" } }, "admin");
+  await svc.addNote("syn-1001", { text: `Second ${SECRET_NOTE}` }, "admin");
+  const r0 = await svc.getReview("syn-1001");
+  assert.ok(!JSON.stringify(r0.draft).includes(MARK), "draft (hashed check details) has no note text");
+  assert.equal(r0.draft!.memo, "Spring store payout");
+  assert.equal(r0.draftHash, e.draftHash, "notes-only entry does not change the hash");
+  await svc.approve("syn-1001", e.draftHash!, "admin");
+  await svc.createVendor("syn-1001", e.draftHash!, "admin");
+  const done = await svc.createCheck("syn-1001", e.draftHash!, "admin");
+  assert.equal(done.state, "check_created");
+  assert.ok(calls.length > 5, "provider calls were recorded");
+  assert.ok(!JSON.stringify(calls).includes(MARK), "no QuickBooks request contains note text");
+  assert.ok(provider.purchases.every(p => !String(p.privateNote).includes(MARK)));
+  assert.ok(provider.purchases[0].privateNote!.startsWith("Spring store payout"), "printed memo stays separately editable");
+  assert.ok(!JSON.stringify(done.events).includes(MARK), "event log has no note text");
+  const intents = await Promise.all(["vendor", "check"].map(async st => store.getIntent(`${st}:syn-1001:${done.approvedHash!.slice(0, 24)}:0`)));
+  assert.ok(intents.every(Boolean)); assert.ok(!JSON.stringify(intents).includes(MARK));
+  // Validation errors never echo note text.
+  await assert.rejects(svc.addNote("syn-1001", { text: `${MARK}${"x".repeat(1001)}` }, "a"), (err: Error) => !err.message.includes(MARK));
+});
+
+test("permissions: review/edit/notes and approval/writes are separate; nobody new gets review", () => {
+  assert.deepEqual([...CHECK_REVIEW_ROLES], ["admin"], "review stays admin-only until a separate role decision");
+  assert.deepEqual([...CHECK_APPROVAL_ROLES], ["admin"]);
+  for (const role of ["staff", "manager", "", "viewer"]) {
+    assert.equal(canReviewChecks({ role }), false, role); assert.equal(canApproveChecks({ role }), false, role);
+  }
+  assert.equal(canReviewChecks(undefined), false); assert.equal(canApproveChecks(null), false);
+  assert.equal(canReviewChecks({ role: "admin" }), true); assert.equal(canApproveChecks({ role: "admin" }), true);
+  assert.deepEqual(CHECK_ACTION_PERMISSION, { stage: "review", edit: "review", notes: "review", approve: "approval", vendor: "approval", check: "approval", reconcile: "approval" });
+});
+
+test("permissions: a reviewer-only role could edit and note but never approve or write", () => {
+  // Simulates a FUTURE review-only grant to prove the two authorities are independent.
+  (CHECK_REVIEW_ROLES as Set<string>).add("finance_reviewer");
+  try {
+    const reviewer = { role: "finance_reviewer" };
+    assert.equal(canReviewChecks(reviewer), true);
+    assert.equal(canApproveChecks(reviewer), false);
+    const run = (perm: "review" | "approval", staff: unknown) => {
+      let status = 200, nexted = false;
+      const res = { status(c: number) { status = c; return res; }, json() { return res; } };
+      requireCheckPermission(perm)({ staff } as any, res as any, () => { nexted = true; });
+      return nexted ? 200 : status;
+    };
+    for (const [action, perm] of Object.entries(CHECK_ACTION_PERMISSION)) {
+      assert.equal(run(perm, reviewer), perm === "review" ? 200 : 403, action);
+      assert.equal(run(perm, { role: "admin" }), 200, action);
+      assert.equal(run(perm, { role: "staff" }), 403, action);
+      assert.equal(run(perm, undefined), 403, action);
+    }
+    // Approval without review is impossible too.
+    (CHECK_APPROVAL_ROLES as Set<string>).add("approver_only");
+    try { assert.equal(canApproveChecks({ role: "approver_only" }), false); }
+    finally { (CHECK_APPROVAL_ROLES as Set<string>).delete("approver_only"); }
+  } finally { (CHECK_REVIEW_ROLES as Set<string>).delete("finance_reviewer"); }
+});
+
+// ---------- Approved batches → QuickBooks results → one summary email ----------
+function fakeMailer(opts: { fail?: boolean } = {}) {
+  const sent: Array<{ email: BatchEmail; key: string }> = [];
+  const m: BatchMailer & { sent: typeof sent } = {
+    mode: "live", sent,
+    async send(email, key) { sent.push({ email: structuredClone(email), key }); if (opts.fail) throw new Error("timeout (fixture)"); return { id: `mail-${sent.length}` }; },
+  };
+  return m;
+}
+/** Second clean synthetic store (distinct event, payee and address). */
+function twoStoreCandidates() {
+  const c = structuredClone(SYNTHETIC_CANDIDATES);
+  const b = { ...cand("syn-1001"), storeId: "syn-2001", eventId: "900201", storeName: "Synthetic Eagles Store", organizationName: "SYNTHETIC Eagles PTO" };
+  b.notes = { ...b.notes!, payeeName: "SYNTHETIC Eagles PTO", printOnCheckName: "SYNTHETIC Eagles PTO",
+    mailingAddress: { line1: "300 Sample Rd", city: "Nashua", state: "NH", postalCode: "03060" } };
+  c.push(b);
+  return c;
+}
+async function approveWithVendor(svc: ReturnType<typeof setup>["svc"], id: string) {
+  const s = await svc.stage(id, "admin");
+  assert.equal(s.state, "draft", `${id} stages cleanly: ${JSON.stringify(s.holds)}`);
+  await svc.approve(id, s.draftHash!, "admin");
+  await svc.createVendor(id, s.draftHash!, "admin");
+  return s.draftHash!;
+}
+const RID = (n: number) => `test-request-${String(n).padStart(8, "0")}`;
+
+test("batch: confirmed checks are queued with read-back amounts; one email to the shared inbox only", async () => {
+  const mailer = fakeMailer();
+  const { svc, provider } = setup({ candidates: twoStoreCandidates(), mailer, hubBaseUrl: "https://hub.example.test" });
+  const h1 = await approveWithVendor(svc, "syn-1001");
+  const h2 = await approveWithVendor(svc, "syn-2001");
+  const b = await svc.submitBatch({ requestId: RID(1), items: [{ storeId: "syn-1001", approvedHash: h1 }, { storeId: "syn-2001", approvedHash: h2 }] }, "admin");
+  assert.equal(b.state, "complete");
+  assert.deepEqual(b.items.map(i => [i.storeId, i.status, i.verifiedAmount]), [["syn-1001", "queued", "1175.00"], ["syn-2001", "queued", "1175.00"]]);
+  assert.equal(provider.creates.check, 2);
+  assert.equal(mailer.sent.length, 1);
+  const { email, key } = mailer.sent[0];
+  assert.equal(key, `chipply-check-batch:${b.id}`);
+  assert.deepEqual(Object.keys(email).sort(), ["subject", "text", "to"], "no cc / bcc fields");
+  assert.equal(email.to, "info@mintprintworks.com"); assert.equal(CHECK_BATCH_SUMMARY_RECIPIENT, "info@mintprintworks.com");
+  assert.ok(!JSON.stringify(mailer.sent).includes("tyler@"), "superseded recipient is not used");
+  assert.match(email.text, new RegExp(`batch ${b.id}`));
+  assert.match(email.text, /Submitted: Dec 4, 2026/);
+  assert.match(email.text, /Queued in QuickBooks \(confirmed\): 2 checks, total \$2,350\.00/);
+  assert.match(email.text, /Nothing has been printed, mailed or paid/);
+  assert.ok(email.text.includes(`https://hub.example.test/finance/chipply-checks?batch=${b.id}`));
+  assert.match(email.text, /sign-in and check-review permission required; the link alone grants no access/);
+  const url = new URL(email.text.match(/https:\/\/\S+/)![0]);
+  assert.deepEqual([...url.searchParams.keys()], ["batch"], "link carries only the batch id — no token");
+  assert.ok(!/Synthetic|SYNTHETIC|Eagles|Falcons/.test(email.text + email.subject), "no store, organization or payee names");
+  assert.equal(b.notification!.state, "sent"); assert.equal(b.notification!.providerId, "mail-1");
+});
+
+test("batch: held, failed and unconfirmed are distinct; ambiguous results are never retried", async () => {
+  const mailer = fakeMailer();
+  const cands = twoStoreCandidates();
+  const third = { ...structuredClone(cands.at(-1)!), storeId: "syn-3001", eventId: "900301", storeName: "Synthetic Owls Store" };
+  third.notes = { ...third.notes!, payeeName: "SYNTHETIC Owls Club", printOnCheckName: "SYNTHETIC Owls Club" };
+  cands.push(third);
+  const { svc, provider } = setup({ candidates: cands, mailer });
+  const h1 = await approveWithVendor(svc, "syn-1001");
+  const h2 = await approveWithVendor(svc, "syn-2001");
+  const h3 = await approveWithVendor(svc, "syn-3001");
+  const notApproved = (await svc.stage("syn-1006", "admin")).draftHash ?? "a".repeat(64);
+  // syn-1001 → ambiguous, syn-2001 → rejected, syn-3001 → confirmed.
+  let n = 0;
+  const orig = provider.createCheck.bind(provider);
+  provider.createCheck = async (input, rid) => { n++; provider.failNextCheck = n === 1 ? "uncertain_but_created" : n === 2 ? "rejected" : null; return orig(input, rid); };
+  const b = await svc.submitBatch({ requestId: RID(2), items: [
+    { storeId: "syn-1001", approvedHash: h1 }, { storeId: "syn-2001", approvedHash: h2 },
+    { storeId: "syn-3001", approvedHash: h3 }, { storeId: "syn-1006", approvedHash: notApproved },
+  ] }, "admin");
+  assert.deepEqual(b.items.map(i => [i.storeId, i.status]), [["syn-1001", "unconfirmed"], ["syn-2001", "failed"], ["syn-3001", "queued"], ["syn-1006", "held"]]);
+  assert.equal(b.items[0].checkId, null, "an ambiguous result is never called queued, even if it may exist");
+  assert.equal(provider.creates.check, 3, "one attempt per approved store; no retry of the ambiguous purchase");
+  const t = mailer.sent[0].email.text;
+  assert.match(t, /Queued in QuickBooks \(confirmed\): 1 check, total \$1,175\.00/);
+  assert.match(t, /Held \(not submitted\): 1/);
+  assert.match(t, /Failed \(rejected by QuickBooks\): 1/);
+  assert.match(t, /Reconciliation needed \(unconfirmed, not retried\): 1/);
+  assert.match(mailer.sent[0].email.subject, /1 queued, 1 held, 2 need attention/);
+  assert.ok(!/\b(paid|printed)\b(?! or)/i.test(t.replace(/Nothing has been printed, mailed or paid\./, "").replace(/not printed, not paid/g, "")), "never implies paid or printed");
+  // Re-submitting the same request does nothing more.
+  await svc.submitBatch({ requestId: RID(2), items: [{ storeId: "syn-1001", approvedHash: h1 }] }, "admin");
+  assert.equal(provider.creates.check, 3); assert.equal(mailer.sent.length, 1);
+  // A NEW batch including the unconfirmed store still does not retry it.
+  const b2 = await svc.submitBatch({ requestId: RID(3), items: [{ storeId: "syn-1001", approvedHash: h1 }] }, "admin");
+  assert.equal(b2.items[0].status, "unconfirmed"); assert.equal(provider.creates.check, 3);
+});
+
+test("batch: one email per batch across repeats, concurrency and unconfirmed sends", async () => {
+  const mailer = fakeMailer();
+  const { svc, provider } = setup({ mailer });
+  const h = await approveWithVendor(svc, "syn-1001");
+  const req = { requestId: RID(4), items: [{ storeId: "syn-1001", approvedHash: h }] };
+  const all = await Promise.all([svc.submitBatch(req, "admin"), svc.submitBatch(req, "admin"), svc.submitBatch(req, "admin")]);
+  assert.equal(new Set(all.map(b => b.id)).size, 1);
+  await svc.submitBatch(req, "admin");
+  assert.equal(provider.creates.check, 1); assert.equal(mailer.sent.length, 1);
+  // An unconfirmed email send is recorded and never resent automatically.
+  const failing = fakeMailer({ fail: true });
+  const u = setup({ mailer: failing });
+  const hu = await approveWithVendor(u.svc, "syn-1001");
+  const bu = await u.svc.submitBatch({ requestId: RID(5), items: [{ storeId: "syn-1001", approvedHash: hu }] }, "admin");
+  assert.equal(bu.notification!.state, "unconfirmed");
+  await u.svc.submitBatch({ requestId: RID(5), items: [{ storeId: "syn-1001", approvedHash: hu }] }, "admin");
+  assert.equal(failing.sent.length, 1);
+  // Default (no mailer) is the development preview: message stored, nothing sent.
+  const p = setup();
+  const hp = await approveWithVendor(p.svc, "syn-1001");
+  const bp = await p.svc.submitBatch({ requestId: RID(6), items: [{ storeId: "syn-1001", approvedHash: hp }] }, "admin");
+  assert.equal(bp.notification!.mode, "preview"); assert.equal(bp.notification!.state, "previewed");
+  assert.equal(bp.notification!.message!.to, "info@mintprintworks.com");
+});
+
+test("batch email excludes internal notes, addresses, memo, bank/account details and tokens", async () => {
+  const mailer = fakeMailer();
+  const { svc } = setup({ mailer });
+  await svc.stage("syn-1001", "admin");
+  const e = await svc.editDraft("syn-1001", { expectedRevision: 0, note: SECRET_NOTE,
+    changes: { mailingAddress: { line1: "200 Example Ave", city: "Concord", state: "NH", postalCode: "03301" }, memo: "Spring store payout zq81memo" } }, "admin");
+  await svc.addNote("syn-1001", { text: `Bank routing 011000015 acct 12345678 ${SECRET_NOTE}` }, "admin");
+  await svc.approve("syn-1001", e.draftHash!, "admin");
+  await svc.createVendor("syn-1001", e.draftHash!, "admin");
+  const b = await svc.submitBatch({ requestId: RID(7), items: [{ storeId: "syn-1001", approvedHash: e.draftHash! }] }, "admin");
+  assert.equal(b.items[0].status, "queued");
+  const out = JSON.stringify(mailer.sent);
+  for (const bad of [MARK, "200 Example Ave", "Concord", "03301", "011000015", "12345678", "Checking", "Miscellaneous", "Bearer", "token",
+    "SYNTHETIC Falcons Boosters", "Spring store payout", "privateNote", "Example Way"]) {
+    assert.ok(!out.includes(bad), `email must not include ${bad}`);
+  }
+  assert.ok(!out.includes("Synthetic Falcons Booster Store"), "no per-item store names in a shared-inbox email");
+  assert.ok(!out.includes("900101"), "no event ids either");
+  // Batch records (Hub-only) also never carry note text.
+  assert.ok(!JSON.stringify(b).includes(MARK));
+  // Link is only built from an explicit https base.
+  assert.equal(batchLink("http://insecure.example", "batch-abc"), null);
+  assert.equal(batchLink(null, "batch-abc"), null);
+});
+
+test("batch input validation and permissions", async () => {
+  const { svc } = setup({ mailer: fakeMailer() });
+  await assert.rejects(svc.submitBatch({ items: [] }, "a"), /request id/);
+  await assert.rejects(svc.submitBatch({ requestId: RID(8), items: [] }, "a"), /1–50/);
+  await assert.rejects(svc.submitBatch({ requestId: RID(8), items: [{ storeId: "syn-1001" }] }, "a"), /approved draft hash/);
+  await assert.rejects(svc.submitBatch({ requestId: RID(8), items: [{ storeId: "syn-1001", approvedHash: "a".repeat(64) }, { storeId: "syn-1001", approvedHash: "a".repeat(64) }] }, "a"), /only once/);
+  await assert.rejects(svc.getBatch("../x"), /Invalid batch/);
+  assert.deepEqual(CHECK_BATCH_PERMISSION, { view: "review", submit: "approval" });
+  (CHECK_REVIEW_ROLES as Set<string>).add("finance_reviewer");
+  try {
+    const run = (perm: "review" | "approval", staff: unknown) => {
+      let status = 200, nexted = false;
+      const res = { status(c: number) { status = c; return res; }, json() { return res; } };
+      requireCheckPermission(perm)({ staff } as any, res as any, () => { nexted = true; });
+      return nexted ? 200 : status;
+    };
+    assert.equal(run(CHECK_BATCH_PERMISSION.view, { role: "finance_reviewer" }), 200);
+    assert.equal(run(CHECK_BATCH_PERMISSION.submit, { role: "finance_reviewer" }), 403, "reviewers cannot submit batches");
+    assert.equal(run(CHECK_BATCH_PERMISSION.submit, { role: "staff" }), 403);
+    assert.equal(run(CHECK_BATCH_PERMISSION.submit, { role: "admin" }), 200);
+  } finally { (CHECK_REVIEW_ROLES as Set<string>).delete("finance_reviewer"); }
 });

@@ -1,3 +1,4 @@
+import type { CheckBatch } from "./batch";
 /**
  * Finance → Chipply Checks (DEVELOPMENT ONLY, sandbox workflow).
  * Shared shapes for the candidate source, the payout draft, holds, provider
@@ -89,11 +90,74 @@ export interface PayoutDraft {
   payeeName: string;
   printOnCheckName: string;
   mailingAddress: Address;
-  payeeSource: "chipply_notes" | "verified_prior_check";
+  payeeSource: "chipply_notes" | "verified_prior_check" | "staff_override";
   bankAccountName: string;
   expenseAccountName: string;
   memo: string;
   sourceLinks: SourceLink[];
+  /** Present only on staff-edited drafts (absent keys keep unedited hashes stable). */
+  editedFields?: EditableField[];
+  /** Edited amount minus the source amount, when the amount was edited. */
+  amountAdjustment?: string;
+  /** Hash of the source-built draft the edits were applied to. */
+  sourceDraftHash?: string;
+}
+
+/** Fields a check reviewer may edit on one review draft. Nothing else is editable. */
+export const EDITABLE_FIELDS = ["payeeName", "printOnCheckName", "mailingAddress", "amount", "memo"] as const;
+export type EditableField = typeof EDITABLE_FIELDS[number];
+/**
+ * Every manual change to check details — including the printed memo and
+ * restoring a source value — needs a nonblank internal reason note (Tyler,
+ * 2026-12-04). Notes-only comments never need one.
+ */
+export const NOTE_REQUIRED: ReadonlySet<EditableField> = new Set(EDITABLE_FIELDS);
+
+/** One active staff edit. Applies to this review draft only — never the source, vendor or store. */
+export interface DraftOverride {
+  field: EditableField;
+  value: string | Address;
+  /** The source value when the edit was saved; a later source change holds the draft. */
+  sourceValue: string | Address;
+  /** Internal note explaining the edit (null for memo-only edits saved without one). */
+  noteId: string | null;
+  auditId: string;
+  by: string;
+  at: string;
+}
+
+/**
+ * INTERNAL reviewer note. Visible only to authorized check reviewers. Never part
+ * of the draft, its hash, the printed memo, any QuickBooks payload, events,
+ * logs, mail or exports. Append-only: a correction is a new note that names
+ * the note it corrects.
+ */
+export interface InternalNote {
+  id: string;
+  at: string;
+  by: string;
+  text: string;
+  /** Audit entry this note explains (edit saves), or null for a notes-only entry. */
+  auditId: string | null;
+  correctsNoteId: string | null;
+}
+
+export interface AuditFieldChange {
+  field: EditableField;
+  action: "edited" | "reverted";
+  before: string | Address;
+  after: string | Address;
+}
+
+/** Immutable record of one saved edit. Never rewritten or trimmed. */
+export interface AuditEntry {
+  id: string;
+  at: string;
+  by: string;
+  changes: AuditFieldChange[];
+  noteId: string | null;
+  /** True when the saved change cleared an existing approval. */
+  clearedApproval: boolean;
 }
 
 export type VendorPlan =
@@ -171,6 +235,15 @@ export interface Review {
   attempts: { vendor: number; check: number };
   uncertain: { stage: "vendor" | "check"; intentId: string; at: string } | null;
   events: ReviewEvent[];
+  /** The draft built from the source alone, before staff edits (null on older records). */
+  sourceDraft?: PayoutDraft | null;
+  overrides?: Partial<Record<EditableField, DraftOverride>>;
+  /** Increments on every saved edit; edits must name the revision they were made against. */
+  editRevision?: number;
+  /** Append-only internal notes (reviewers only). */
+  notes?: InternalNote[];
+  /** Append-only audit of saved edits. */
+  audit?: AuditEntry[];
 }
 
 export interface Intent {
@@ -195,4 +268,9 @@ export interface ChecksStore {
   getIntent(id: string): Promise<Intent | null>;
   /** Serializes all workflow actions for one store across requests/processes. */
   withStoreLock<T>(storeId: string, fn: () => Promise<T>): Promise<T>;
+  /** Inserts the batch only when its id is absent; returns the existing batch otherwise. */
+  claimBatch(batch: CheckBatch): Promise<{ claimed: boolean; batch: CheckBatch }>;
+  saveBatch(batch: CheckBatch): Promise<void>;
+  getBatch(id: string): Promise<CheckBatch | null>;
+  listBatches(): Promise<CheckBatch[]>;
 }

@@ -1,0 +1,260 @@
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { customFetch } from "@workspace/api-client-react";
+import { Button } from "@/components/ui/button";
+import { useToast } from "@/hooks/use-toast";
+import { AlertTriangle, CheckCircle2, ExternalLink, FileSearch, KeyRound, Loader2, LogIn, Power, ShieldCheck, Trash2, XCircle } from "lucide-react";
+
+/**
+ * Saved-session Chipply report test (development only, admin only, off by
+ * default). Synthetic in this build. The takeover link lives only in this
+ * component's memory: never in storage, the URL bar or the query cache.
+ */
+type Stop = { code: string; message: string };
+type Draft = {
+  ref: string; storeId: string; salesId: string; storeName: string;
+  source: { kind: string; host: string; mode: string; fetchedAt: string; fetchSessionRef: string };
+  report: { title: string; status: string; finalizedAt: string | null; fundraisingTotal: string };
+  payeeNotes: { text: string | null; untrusted: true; instructionLike: boolean };
+  closeEmailAmountUsed: false; staffReviewRequired: true; paymentStaged: false;
+};
+type Outcome = { ok: true; at: string; draft: Draft } | { ok: false; at: string; salesId: string; stop: Stop; fetchSessionRef: string | null };
+type PilotStatus = {
+  mode: "synthetic"; liveAvailable: boolean; liveBlockedReason: string;
+  enabled: boolean; enabledBy: string | null; enabledAt: string | null;
+  consent: { by: string; at: string; storeId: string; salesId: string; storeName: string; yours: boolean } | null;
+  profile: { ref: string; createdAt: string; createdBy: string; signedInAt: string | null; expiresAt: string; signInSessions: number } | null;
+  signIn: { sessionRef: string; startedAt: string; expiresAt: string; startedByYou: boolean } | null;
+  lastResult: Outcome | null;
+  events: Array<{ at: string; by: string; action: string }>;
+  allowedDomains: string[];
+  limits: { signInMinutes: number; fetchMinutes: number; takeoverLinkMinutes: number; unusedProfileMinutes: number; savedProfileHours: number };
+  scenarios: Array<{ value: string; label: string }>;
+  safeguards: string[];
+  stores: Array<{ storeId: string; salesId: string; storeName: string }>;
+};
+type Takeover = { url: string | null; expiresAt: string; synthetic: boolean };
+
+const url = `${import.meta.env.BASE_URL}api/finance/report-browser/chipply-report`;
+const KEY = ["/api/finance/report-browser/chipply-report"];
+const when = (iso: string) => new Date(iso).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const errText = (e: unknown) => (e as { data?: { error?: string } })?.data?.error ?? "Request failed";
+const post = <T,>(path: string, body?: unknown) => customFetch<T>(`${url}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
+
+function useCountdown(iso: string | null | undefined) {
+  const [, tick] = useState(0);
+  useEffect(() => { if (!iso) return; const t = setInterval(() => tick(x => x + 1), 1000); return () => clearInterval(t); }, [iso]);
+  if (!iso) return null;
+  const s = Math.max(0, Math.round((new Date(iso).getTime() - Date.now()) / 1000));
+  return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function Step({ n, title, done, children }: { n: number; title: string; done: boolean; children: React.ReactNode }) {
+  return (
+    <div className="rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2.5 space-y-2">
+      <p className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+        {done ? <CheckCircle2 size={13} className="text-[#34d399]" /> : <span className="w-[13px] h-[13px] rounded-full border border-slate-600 text-[9px] leading-[11px] text-center text-slate-400">{n}</span>}
+        {title}
+      </p>
+      {children}
+    </div>
+  );
+}
+
+export function ChipplyReportPilot() {
+  const cache = useQueryClient();
+  const { toast } = useToast();
+  const q = useQuery({ queryKey: KEY, queryFn: () => customFetch<PilotStatus>(url), refetchOnMount: "always",
+    refetchInterval: (x) => (x.state.data?.signIn || x.state.data?.profile ? 30_000 : false) });
+  const [takeover, setTakeover] = useState<Takeover | null>(null);
+  const [storeId, setStoreId] = useState("");
+  const [consentSalesId, setConsentSalesId] = useState("");
+  const [ack, setAck] = useState(false);
+  const [fetchSalesId, setFetchSalesId] = useState("");
+  const [scenario, setScenario] = useState("finalized");
+  const refresh = () => cache.invalidateQueries({ queryKey: KEY });
+  const onError = (e: unknown) => { toast({ title: "Not completed", description: errText(e), variant: "destructive" }); refresh(); };
+  const m = <T,>(fn: () => Promise<T>, after?: (r: T) => void) => ({ mutationFn: fn, onSuccess: (r: T) => { after?.(r); refresh(); }, onError });
+
+  const enable = useMutation(m(() => post("/enable", { enabled: !q.data?.enabled })));
+  const consent = useMutation(m(() => post("/consent", { storeId, salesId: consentSalesId, acknowledged: ack }), () => { setAck(false); }));
+  const profile = useMutation(m(() => post("/profile")));
+  const start = useMutation(m(() => post<{ takeover: Takeover }>("/signin/start"), (r) => setTakeover(r.takeover)));
+  const relink = useMutation(m(() => post<{ takeover: Takeover }>("/signin/link"), (r) => setTakeover(r.takeover)));
+  const finish = useMutation(m(() => post("/signin/finish"), () => setTakeover(null)));
+  const fetchIt = useMutation(m(() => post<Outcome>("/fetch", { salesId: fetchSalesId, scenario })));
+  const disconnect = useMutation(m(() => post("/disconnect"), () => { setTakeover(null); toast({ title: "Disconnected", description: "Any open session was closed and the saved profile deleted." }); }));
+
+  const s = q.data;
+  const signInLeft = useCountdown(s?.signIn?.expiresAt);
+  const linkLeft = useCountdown(takeover?.expiresAt);
+  const profileLeft = useCountdown(s?.profile?.expiresAt);
+  const busy = [enable, consent, profile, start, relink, finish, fetchIt, disconnect].some(x => x.isPending);
+
+  if (q.isLoading) return <div className="px-4 py-6 text-sm text-slate-400 flex items-center"><Loader2 size={14} className="animate-spin mr-2" /> Loading saved-session test…</div>;
+  if (q.isError || !s) return <p className="px-4 py-6 text-sm text-red-300">Could not load the saved-session test.</p>;
+
+  const mine = !!s.consent?.yours;
+  const sel = s.stores.find(x => x.storeId === storeId);
+  const linkValid = !!takeover && !!s.signIn?.startedByYou && new Date(takeover.expiresAt).getTime() > Date.now();
+  const input = "bg-slate-950 border border-slate-700 rounded-md px-2 py-1 text-sm text-white";
+
+  return (
+    <div className="border-t border-slate-800 px-4 py-3 space-y-3" data-testid="panel-chipply-report-pilot">
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div>
+          <p className="text-sm font-semibold text-white flex items-center gap-2">
+            <FileSearch size={14} className="text-[#059669]" /> Saved-session report test
+            <span className="text-[10px] uppercase tracking-wide font-semibold rounded px-1.5 py-0.5 bg-amber-500/15 text-amber-300">Synthetic</span>
+            <span className={`text-[10px] uppercase tracking-wide font-semibold rounded px-1.5 py-0.5 ${s.enabled ? "bg-[#059669]/20 text-[#34d399]" : "bg-slate-800 text-slate-400"}`}>{s.enabled ? "On" : "Off"}</span>
+          </p>
+          <p className="text-xs text-slate-400 mt-0.5 max-w-2xl">
+            Two separate short sessions: you sign in to Chipply once and close; later a new headless session reads one confirmed Sales ID's finalized Fundraising Report and payee notes. {s.liveBlockedReason}.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          {(s.profile || s.consent || s.signIn) && (
+            <Button size="sm" variant="destructive" disabled={busy} onClick={() => disconnect.mutate()} data-testid="button-pilot-disconnect">
+              <Trash2 size={13} className="mr-1.5" /> Disconnect &amp; delete profile
+            </Button>
+          )}
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => enable.mutate()}
+            className="border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white" data-testid="button-pilot-enable">
+            <Power size={13} className="mr-1.5" /> {s.enabled ? "Turn off" : "Turn on"}
+          </Button>
+        </div>
+      </div>
+
+      {s.enabled && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <Step n={1} title="Consent for one store" done={!!s.consent}>
+            {s.consent ? (
+              <p className="text-xs text-slate-300">
+                {s.consent.storeName} · Sales ID <span className="font-mono">{s.consent.salesId}</span> · by {s.consent.yours ? "you" : s.consent.by} {when(s.consent.at)}
+                {!s.consent.yours && <span className="block text-amber-300 mt-1">Only the admin who gave consent can continue.</span>}
+              </p>
+            ) : (
+              <div className="space-y-2">
+                <select value={storeId} onChange={e => setStoreId(e.target.value)} className={`${input} w-full`} data-testid="select-pilot-store">
+                  <option value="">Select one store…</option>
+                  {s.stores.map(o => <option key={o.storeId} value={o.storeId}>{o.storeName}</option>)}
+                </select>
+                <input value={consentSalesId} onChange={e => setConsentSalesId(e.target.value)} placeholder="Type the Sales ID to confirm"
+                  inputMode="numeric" className={`${input} w-full font-mono`} data-testid="input-pilot-consent-sales-id" />
+                {sel && <p className="text-[11px] text-slate-500">Staff-confirmed Sales ID for this store: <span className="font-mono">{sel.salesId}</span></p>}
+                <label className="flex gap-2 text-xs text-slate-300">
+                  <input type="checkbox" checked={ack} onChange={e => setAck(e.target.checked)} className="mt-0.5" data-testid="checkbox-pilot-consent" />
+                  I am authorized to sign in to Mint's Chipply account myself, and I consent to the Hub saving that browser state in a dedicated profile used only to read this one store's Fundraising Report.
+                </label>
+                <Button size="sm" disabled={busy || !storeId || !consentSalesId || !ack} onClick={() => consent.mutate()}
+                  className="bg-[#059669] hover:bg-[#047857] text-white" data-testid="button-pilot-consent">Record consent</Button>
+              </div>
+            )}
+          </Step>
+
+          <Step n={2} title="Dedicated saved profile" done={!!s.profile}>
+            {s.profile ? (
+              <p className="text-xs text-slate-300">
+                Profile …{s.profile.ref} · {s.profile.signedInAt ? `signed in ${when(s.profile.signedInAt)}` : "not signed in yet"}
+                <span className="block text-slate-400">Deleted automatically in {profileLeft} ({when(s.profile.expiresAt)}) or on Disconnect.</span>
+              </p>
+            ) : (
+              <>
+                <p className="text-xs text-slate-400">Creates a new profile for this test only. No existing profile is reused or migrated. Unused profiles are deleted after {s.limits.unusedProfileMinutes} minutes.</p>
+                <Button size="sm" disabled={busy || !mine} onClick={() => profile.mutate()} className="bg-[#059669] hover:bg-[#047857] text-white" data-testid="button-pilot-profile">
+                  <KeyRound size={13} className="mr-1.5" /> Create profile
+                </Button>
+              </>
+            )}
+          </Step>
+
+          <Step n={3} title={`Session 1 · Sign in (${s.limits.signInMinutes} min max)`} done={!!s.profile?.signedInAt && !s.signIn}>
+            {s.signIn ? (
+              <div className="space-y-2" data-testid="pilot-signin-open">
+                <p className="text-xs text-[#34d399] font-semibold">Open · closes in {signInLeft}</p>
+                {s.signIn.startedByYou ? (
+                  linkValid ? (
+                    takeover!.url ? (
+                      <a href={takeover!.url} target="_blank" rel="noreferrer noopener" referrerPolicy="no-referrer"
+                        className="inline-flex items-center gap-1.5 text-sm font-semibold text-white bg-[#059669] hover:bg-[#047857] rounded-md px-3 py-1.5" data-testid="link-pilot-takeover">
+                        Open Chipply sign-in <ExternalLink size={13} />
+                      </a>
+                    ) : <p className="text-xs text-amber-300" data-testid="text-pilot-synthetic-takeover">Synthetic run — no real browser. In a live run, your private sign-in link would appear here for {s.limits.takeoverLinkMinutes} minutes.</p>
+                  ) : (
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => relink.mutate()} className="border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white">Get a new link</Button>
+                  )
+                ) : <p className="text-xs text-slate-300">Started by another admin.</p>}
+                {linkValid && <p className="text-[11px] text-slate-400">Link expires in {linkLeft}. Sign in yourself; stop at any MFA or CAPTCHA you can't complete normally.</p>}
+                {s.signIn.startedByYou && (
+                  <Button size="sm" disabled={busy} onClick={() => finish.mutate()} className="bg-[#059669] hover:bg-[#047857] text-white" data-testid="button-pilot-finish">
+                    I've signed in — close and save
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <>
+                <p className="text-xs text-slate-400">Opens manage.chipply.com for you to sign in directly. The Hub never sees your password and does not type or click.</p>
+                <Button size="sm" disabled={busy || !mine || !s.profile} onClick={() => start.mutate()} className="bg-[#059669] hover:bg-[#047857] text-white" data-testid="button-pilot-signin">
+                  <LogIn size={13} className="mr-1.5" /> {s.profile?.signedInAt ? "Sign in again" : "Start sign-in"}
+                </Button>
+              </>
+            )}
+          </Step>
+
+          <Step n={4} title={`Session 2 · Headless read (${s.limits.fetchMinutes} min max)`} done={!!s.lastResult?.ok}>
+            <p className="text-xs text-slate-400">A new session with no live view reads only the Fundraising Report and payee notes for the consented Sales ID.</p>
+            <div className="flex flex-wrap gap-2">
+              <input value={fetchSalesId} onChange={e => setFetchSalesId(e.target.value)} placeholder="Type Sales ID again" inputMode="numeric"
+                className={`${input} w-40 font-mono`} data-testid="input-pilot-fetch-sales-id" />
+              <select value={scenario} onChange={e => setScenario(e.target.value)} className={`${input} flex-1 min-w-[12rem]`} data-testid="select-pilot-scenario">
+                {s.scenarios.map(o => <option key={o.value} value={o.value}>Synthetic: {o.label}</option>)}
+              </select>
+              <Button size="sm" disabled={busy || !mine || !s.profile?.signedInAt || !!s.signIn || !fetchSalesId} onClick={() => fetchIt.mutate()}
+                className="bg-[#059669] hover:bg-[#047857] text-white" data-testid="button-pilot-fetch">
+                {fetchIt.isPending ? <Loader2 size={13} className="mr-1.5 animate-spin" /> : <FileSearch size={13} className="mr-1.5" />} Read report
+              </Button>
+            </div>
+            {s.lastResult && <Result o={s.lastResult} />}
+          </Step>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <ul className="space-y-1">
+          {s.safeguards.map(g => <li key={g} className="text-xs text-slate-300 flex gap-1.5"><ShieldCheck size={12} className="text-[#059669] mt-0.5 shrink-0" />{g}</li>)}
+        </ul>
+        {s.events.length > 0 && (
+          <ul className="space-y-0.5" data-testid="list-pilot-events">
+            {s.events.slice(0, 6).map((e, i) => <li key={i} className="text-[11px] text-slate-500">{when(e.at)} · {e.by} · {e.action}</li>)}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Result({ o }: { o: Outcome }) {
+  if (!o.ok) {
+    return (
+      <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2" data-testid="pilot-result-stopped">
+        <p className="text-sm font-semibold text-red-300 flex items-center gap-1.5"><XCircle size={14} /> Stopped · {o.stop.code.replace(/_/g, " ")}</p>
+        <p className="text-xs text-slate-300">{o.stop.message}</p>
+        <p className="text-[11px] text-slate-500 mt-1">Sales ID {o.salesId}{o.fetchSessionRef ? ` · session …${o.fetchSessionRef}` : ""} · {when(o.at)}</p>
+      </div>
+    );
+  }
+  const d = o.draft;
+  return (
+    <div className="rounded-md border border-[#059669]/30 bg-[#059669]/10 px-3 py-2 space-y-1" data-testid="pilot-result-draft">
+      <p className="text-sm font-semibold text-[#34d399] flex items-center gap-1.5"><CheckCircle2 size={14} /> Draft reference {d.ref}</p>
+      <p className="text-xs text-slate-300">{d.storeName} · Sales ID <span className="font-mono">{d.salesId}</span> · {d.report.title}, {d.report.status}{d.report.finalizedAt ? ` ${d.report.finalizedAt}` : ""}</p>
+      <p className="text-xs text-slate-300">Fundraising total on report: <span className="font-semibold text-white">${d.report.fundraisingTotal}</span> <span className="text-slate-500">(close-email amount not used)</span></p>
+      <div className="text-xs">
+        <p className="text-slate-400">Payee notes (untrusted text — shown, never followed):</p>
+        <p className="text-slate-200 bg-slate-950/60 rounded px-2 py-1 mt-0.5 whitespace-pre-wrap break-words">{d.payeeNotes.text ?? "None"}</p>
+        {d.payeeNotes.instructionLike && <p className="text-amber-300 flex items-center gap-1 mt-1"><AlertTriangle size={12} /> Notes contain instruction-like text. Staff must verify the payee independently.</p>}
+      </div>
+      <p className="text-[11px] text-slate-500">Source: {d.source.host} ({d.source.mode}) · session …{d.source.fetchSessionRef} · {when(d.source.fetchedAt)} · staff review required · no payment, vendor or check staged</p>
+    </div>
+  );
+}

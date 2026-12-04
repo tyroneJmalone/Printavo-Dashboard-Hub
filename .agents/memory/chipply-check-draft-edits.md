@@ -1,0 +1,27 @@
+---
+name: Chipply Checks draft edits
+description: Rules for reviewer edits, internal notes and permissions on Chipply payout check review drafts.
+---
+Staff edits are an overlay on the source-built draft, never a mutation of the source, vendor master, store data or posted checks. Each override pins the source value it replaced; if that source value later changes, the draft is held until the edit is re-saved or reverted.
+
+**Why:** Tyler required preserved originals with before/after evidence, reasons for payee/address/amount edits, and that every material change (memo included) invalidates approval. Approval/writes re-evaluate source + overrides and compare hashes, so evaluation must always layer the overrides.
+
+**How to apply:**
+- An unedited draft must hash exactly like before (no new keys) so existing reviews stay valid.
+- Edited drafts embed the source draft hash, so source changes still break approval.
+- Conflicting edits use an edit revision number (optimistic check), not last-write-wins.
+- An edited payee with no exact vendor may plan "create", but creation remains its own explicit approval; ambiguous/mismatched vendors hold, never substitute.
+- Edits are refused once a check exists or a write is uncertain; posted checks are never corrected in place. Editing after a vendor was created drops the link and re-matches.
+
+## Permissions and internal notes (Tyler clarification, 2026-12-04)
+- Anyone with the existing check-REVIEW permission can edit and add internal notes — no stricter edit-only role. Review stays admin-only until a separate role decision; never grant review to anyone new.
+- REVIEW (stage/edit/notes) and APPROVAL (approve/vendor/check/reconcile) are separate permissions; widening review must never widen approval or writes.
+- SUPERSEDED same day: EVERY manual check-detail change (payee, printed name, address, amount, printed memo, and restoring an original) needs a nonblank internal reason note, linked to an immutable audit entry (who, when, before/after). Notes and audit are append-only; corrections are new notes referencing the original.
+- Internal notes must never appear in the printed memo, draft hash, QuickBooks payloads, events/log messages, mail or exports. The memo stays separately editable.
+- Changed check details (memo included) need reapproval; a notes-only entry does not.
+
+## Batch summary email (Tyler, 2026-12-04)
+- One email per approved batch, after results are known, to info@mintprintworks.com ONLY (shared Mint inbox; superseded tyler@ the same day; no cc/bcc). Claim-before-send; an unconfirmed send is recorded and never auto-resent; a repeated request id returns the existing batch.
+- Statuses stay distinct: queued = QuickBooks read-back confirmed (Print Later; never "paid"/"printed"), held, failed (definite rejection), unconfirmed = reconciliation needed, purchase never retried.
+- Shared inbox ⇒ aggregate-only email: batch reference, when, verified queued count + total, held/failed/uncertain counts, Hub link. No per-item lines (no store/payee names, event ids, addresses, notes, banking, credentials). The link carries only the batch id and must never confer access.
+- Development uses a preview mailer (message stored on the batch, nothing sent). A live sender and the Hub base URL for the link are not approved yet.

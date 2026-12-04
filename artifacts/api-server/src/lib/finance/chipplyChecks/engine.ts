@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type {
-  Address, ChecksProvider, ChipplyCheckCandidate, Hold, PayoutDraft, ProviderVendor, Review, SourceDescription, VendorPlan,
+  Address, ChecksProvider, ChipplyCheckCandidate, DraftOverride, EditableField, Hold, PayoutDraft, ProviderVendor, Review, SourceDescription, VendorPlan,
 } from "./types";
+import { EDITABLE_FIELDS } from "./types";
 
 // ---------- money (integer cents; never floats) ----------
 export function toCents(value: string): number | null {
@@ -27,7 +28,7 @@ export function sameAddress(a: Address | null | undefined, b: Address | null | u
   return up(a.line1) === up(b.line1) && up(a.line2) === up(b.line2) && up(a.city) === up(b.city) &&
     up(a.state) === up(b.state) && zip(a.postalCode) === zip(b.postalCode);
 }
-function completeAddress(a: Address | null | undefined): a is Address {
+export function completeAddress(a: Address | null | undefined): a is Address {
   return !!a && !!squash(a.line1) && !!squash(a.city) && /^[A-Za-z]{2}$/.test(squash(a.state)) &&
     /^\d{5}(?:-\d{4})?$/.test(squash(a.postalCode));
 }
@@ -183,7 +184,7 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
         .filter(p => !opts.ownPaymentMarker || !(p.privateNote ?? "").includes(opts.ownPaymentMarker));
       if (payments.length) out.holds.push(hold("existing_recorded_payout", `A payment to this vendor is already recorded on or after ${since}.`));
     }
-  } else if (draft.payeeSource === "chipply_notes") {
+  } else if (draft.payeeSource === "chipply_notes" || draft.payeeSource === "staff_override") {
     out.vendorPlan = { kind: "create" };
   } else {
     out.holds.push(hold("prior_check_vendor_missing", "The payee came from a prior check, but no matching sandbox vendor exists. Complete the Chipply notes first."));
@@ -191,3 +192,55 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
   }
   return out;
 }
+
+// ---------- staff edits (this draft only) ----------
+type Overrides = Partial<Record<EditableField, DraftOverride>>;
+const PAYEE_FIELDS: EditableField[] = ["payeeName", "printOnCheckName", "mailingAddress"];
+
+export function sameFieldValue(field: EditableField, a: unknown, b: unknown): boolean {
+  if (field === "mailingAddress") return sameAddress(a as Address, b as Address);
+  if (field === "amount") return toCents(String(a)) === toCents(String(b));
+  return squash(a as string) === squash(b as string);
+}
+
+export function activeOverrides(o: Overrides | null | undefined): DraftOverride[] {
+  return EDITABLE_FIELDS.map(f => o?.[f]).filter((x): x is DraftOverride => !!x);
+}
+
+/**
+ * Applies staff edits to the source draft. With no edits the source draft is
+ * returned unchanged (same hash). With edits, the hash also pins the source
+ * draft, so a source change after approval still invalidates it.
+ */
+export function applyOverrides(source: PayoutDraft, overrides: Overrides | null | undefined): PayoutDraft {
+  const list = activeOverrides(overrides);
+  if (!list.length) return source;
+  const d: PayoutDraft = structuredClone(source);
+  for (const o of list) (d as unknown as Record<string, unknown>)[o.field] = structuredClone(o.value);
+  if (list.some(o => PAYEE_FIELDS.includes(o.field))) d.payeeSource = "staff_override";
+  if (overrides?.amount) d.amountAdjustment = fromCents(toCents(d.amount)! - toCents(source.amount)!);
+  d.editedFields = list.map(o => o.field);
+  d.sourceDraftHash = draftHash(source);
+  return d;
+}
+
+/** Holds that come from the edits themselves, re-checked on every evaluation. */
+export function overrideHolds(source: PayoutDraft, overrides: Overrides | null | undefined): Hold[] {
+  const holds: Hold[] = [];
+  for (const o of activeOverrides(overrides)) {
+    if (!sameFieldValue(o.field, o.sourceValue, (source as unknown as Record<string, unknown>)[o.field])) {
+      holds.push(hold("override_source_changed", `The source ${FIELD_LABEL[o.field].toLowerCase()} changed after it was edited. Review the edit and save it again, or revert it.`));
+    }
+  }
+  const amt = overrides?.amount;
+  if (amt) {
+    const cents = toCents(String(amt.value));
+    if (cents === null || cents <= 0) holds.push(hold("override_amount_invalid", "The edited amount is not a positive amount."));
+    else if (cents > toCents(source.fundraisingTotal)!) holds.push(hold("override_amount_above_report", "The edited amount is more than the report's fundraising total."));
+  }
+  return holds;
+}
+
+export const FIELD_LABEL: Record<EditableField, string> = {
+  payeeName: "Payee", printOnCheckName: "Printed on check", mailingAddress: "Mailing address", amount: "Check amount", memo: "Memo",
+};

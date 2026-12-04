@@ -1,5 +1,4 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { requireAdmin } from "../middlewares/requireStaff";
 import { logger } from "../lib/logger";
 import { createSandboxService, readSandboxConfig, QuickBooksSandboxError } from "../lib/quickbooks/sandbox";
 import { createPgSandboxStore } from "../lib/quickbooks/sandboxStore";
@@ -8,10 +7,13 @@ import { createPgChecksStore } from "../lib/finance/chipplyChecks/store";
 import { createQuickBooksSandboxProvider } from "../lib/finance/chipplyChecks/quickbooksProvider";
 import { hubStoresById, listChipplyCloseEmails, type CloseEmailIntake } from "../lib/finance/chipplyChecks/missiveIntake";
 import type { StaffUser } from "@workspace/db";
+import { CHECK_ACTION_PERMISSION, CHECK_BATCH_PERMISSION, requireCheckPermission, type CheckAction } from "../lib/finance/chipplyChecks/permissions";
 import { ChecksError, createChecksService, type ChecksService, type ProviderAccess } from "../lib/finance/chipplyChecks/service";
 
 /**
- * Finance → Chipply Checks — DEVELOPMENT ONLY, admin only.
+ * Finance → Chipply Checks — DEVELOPMENT ONLY. Review/edit/notes need the
+ * check-review permission; approval and sandbox writes need the separate
+ * approval permission (both admin-only today — see permissions.ts).
  * Mounted only outside published deployments (routes/index.ts). Sandbox writes
  * additionally require CHIPPLY_CHECKS_SANDBOX_WRITES=true and a connected
  * QuickBooks sandbox company. There is no live mode.
@@ -56,14 +58,16 @@ export function createFinanceChipplyChecksRouter(
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new ChecksError(400, "bad_store", "Invalid store id");
     return id;
   };
+  const body = (req: Request) => (req.body ?? {}) as Record<string, unknown>;
   router.use(base, (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
 
-  router.get(base, requireAdmin, async (_req, res) => {
+  const review = requireCheckPermission("review");
+  router.get(base, review, async (_req, res) => {
     try { res.json(await (await makeService()).overview()); } catch (e) { fail(res, e); }
   });
   // Read-only Missive intake (existing mirror, authorized mailboxes only). Registered
   // before "/:storeId" so it is never treated as a store id.
-  router.get(`${base}/intake/missive`, requireAdmin, async (req, res) => {
+  router.get(`${base}/intake/missive`, review, async (req, res) => {
     try {
       const items = await closeEmails(req.staff!);
       res.json({
@@ -72,23 +76,33 @@ export function createFinanceChipplyChecksRouter(
       });
     } catch (e) { fail(res, e); }
   });
-  router.get(`${base}/:storeId`, requireAdmin, async (req, res) => {
+  // Batches (registered before "/:storeId"). Summary mail uses the development
+  // preview mailer only: the message is stored on the batch, nothing is sent.
+  router.get(`${base}/batches`, requireCheckPermission(CHECK_BATCH_PERMISSION.view), async (_req, res) => {
+    try { res.json({ batches: await (await makeService()).listBatches() }); } catch (e) { fail(res, e); }
+  });
+  router.get(`${base}/batches/:batchId`, requireCheckPermission(CHECK_BATCH_PERMISSION.view), async (req, res) => {
+    try { res.json(await (await makeService()).getBatch(String(req.params.batchId ?? ""))); } catch (e) { fail(res, e); }
+  });
+  router.post(`${base}/batches`, requireCheckPermission(CHECK_BATCH_PERMISSION.submit), async (req, res) => {
+    try { res.json(await (await makeService()).submitBatch(body(req), by(req))); } catch (e) { fail(res, e); }
+  });
+  router.get(`${base}/:storeId`, review, async (req, res) => {
     try { res.json(await (await makeService()).getReview(storeId(req))); } catch (e) { fail(res, e); }
   });
-  router.post(`${base}/:storeId/stage`, requireAdmin, async (req, res) => {
-    try { res.json(await (await makeService()).stage(storeId(req), by(req))); } catch (e) { fail(res, e); }
-  });
-  router.post(`${base}/:storeId/approve`, requireAdmin, async (req, res) => {
-    try { res.json(await (await makeService()).approve(storeId(req), hashOf(req), by(req))); } catch (e) { fail(res, e); }
-  });
-  router.post(`${base}/:storeId/vendor`, requireAdmin, async (req, res) => {
-    try { res.json(await (await makeService()).createVendor(storeId(req), hashOf(req), by(req))); } catch (e) { fail(res, e); }
-  });
-  router.post(`${base}/:storeId/check`, requireAdmin, async (req, res) => {
-    try { res.json(await (await makeService()).createCheck(storeId(req), hashOf(req), by(req))); } catch (e) { fail(res, e); }
-  });
-  router.post(`${base}/:storeId/reconcile`, requireAdmin, async (req, res) => {
-    try { res.json(await (await makeService()).reconcile(storeId(req), by(req))); } catch (e) { fail(res, e); }
-  });
+  const actions: Record<CheckAction, (svc: ChecksService, req: Request) => Promise<unknown>> = {
+    stage: (svc, req) => svc.stage(storeId(req), by(req)),
+    edit: (svc, req) => svc.editDraft(storeId(req), body(req), by(req)),
+    notes: (svc, req) => svc.addNote(storeId(req), body(req), by(req)),
+    approve: (svc, req) => svc.approve(storeId(req), hashOf(req), by(req)),
+    vendor: (svc, req) => svc.createVendor(storeId(req), hashOf(req), by(req)),
+    check: (svc, req) => svc.createCheck(storeId(req), hashOf(req), by(req)),
+    reconcile: (svc, req) => svc.reconcile(storeId(req), by(req)),
+  };
+  for (const action of Object.keys(CHECK_ACTION_PERMISSION) as CheckAction[]) {
+    router.post(`${base}/:storeId/${action}`, requireCheckPermission(CHECK_ACTION_PERMISSION[action]), async (req, res) => {
+      try { res.json(await actions[action](await makeService(), req)); } catch (e) { fail(res, e); }
+    });
+  }
   return router;
 }

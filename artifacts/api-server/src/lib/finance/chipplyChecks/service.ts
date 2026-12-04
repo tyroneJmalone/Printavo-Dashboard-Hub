@@ -1,9 +1,18 @@
 import { createHash } from "node:crypto";
-import { buildDraft, draftHash, duplicateHolds, providerFindings, sameAddress, sameText, vendorMatches } from "./engine";
+import {
+  activeOverrides, applyOverrides, buildDraft, completeAddress, draftHash, duplicateHolds, FIELD_LABEL, fromCents, overrideHolds,
+  providerFindings, sameAddress, sameFieldValue, sameText, toCents, vendorMatches,
+} from "./engine";
 import {
   ProviderRejectedError, ProviderUncertainError,
-  type CandidateSource, type ChecksProvider, type ChecksStore, type ChipplyCheckCandidate, type Hold, type Intent, type PayoutDraft, type Review,
+  EDITABLE_FIELDS, NOTE_REQUIRED,
+  type Address, type AuditEntry, type AuditFieldChange, type CandidateSource, type ChecksProvider, type ChecksStore, type ChipplyCheckCandidate,
+  type DraftOverride, type EditableField, type Hold, type Intent, type InternalNote, type PayoutDraft, type Review,
 } from "./types";
+import {
+  batchIdFor, batchLink, createPreviewMailer, renderBatchEmail, CHECK_BATCH_SUMMARY_RECIPIENT,
+  type BatchItem, type BatchMailer, type CheckBatch,
+} from "./batch";
 
 /**
  * Finance → Chipply Checks workflow (DEVELOPMENT ONLY): draft → review → sandbox.
@@ -40,6 +49,10 @@ export interface ChecksDeps {
    * are looked up; nothing is matched by name. Omitted → no store links.
    */
   hubStores?: (ids: string[]) => Promise<Array<{ id: string; storeName: string }>>;
+  /** Batch summary mail. Defaults to the development preview (sends nothing). */
+  mailer?: BatchMailer;
+  /** Explicit https Hub base URL for the private batch link; omitted → path-only directions. */
+  hubBaseUrl?: string | null;
 }
 
 export const paymentMarker = (storeId: string) => `[hub-chipply-check:${storeId}]`;
@@ -57,18 +70,38 @@ export function createChecksService(deps: ChecksDeps) {
     return { c, all };
   }
 
-  /** Source + Hub-side evaluation (no provider calls). */
-  async function evaluateSource(c: ChipplyCheckCandidate, all: ChipplyCheckCandidate[]) {
-    const { draft, holds } = buildDraft(c, deps.source.describe().accounts);
+  /**
+   * Source + Hub-side evaluation (no provider calls). Staff edits are applied
+   * on top of the source draft; the source itself is never changed.
+   */
+  async function evaluateSource(c: ChipplyCheckCandidate, all: ChipplyCheckCandidate[], overrides?: Review["overrides"]) {
+    const { draft: sourceDraft, holds } = buildDraft(c, deps.source.describe().accounts);
     holds.push(...duplicateHolds(c, all, await deps.store.listReviews()));
-    return { draft, holds, hash: draft ? draftHash(draft) : null };
+    if (!sourceDraft) {
+      if (activeOverrides(overrides).length) holds.push({ code: "override_without_source", message: "The source no longer produces a draft, so the saved edits cannot be applied." });
+      return { sourceDraft: null, draft: null, holds, hash: null };
+    }
+    holds.push(...overrideHolds(sourceDraft, overrides));
+    const draft = applyOverrides(sourceDraft, overrides);
+    return { sourceDraft, draft, holds, hash: draftHash(draft) };
   }
 
-  async function evaluateFull(c: ChipplyCheckCandidate, all: ChipplyCheckCandidate[], provider: ChecksProvider | null) {
-    const base = await evaluateSource(c, all);
+  async function evaluateFull(c: ChipplyCheckCandidate, all: ChipplyCheckCandidate[], provider: ChecksProvider | null, overrides?: Review["overrides"]) {
+    const base = await evaluateSource(c, all, overrides);
     if (!base.draft) return { ...base, findings: null };
     const findings = await providerFindings(base.draft, provider, { ownPaymentMarker: paymentMarker(c.storeId) });
     return { ...base, holds: [...base.holds, ...findings.holds], findings };
+  }
+
+  /** Full evaluation when a sandbox is connected (reads only), else source-only with a note. */
+  async function readOnlyEvaluate(c: ChipplyCheckCandidate, all: ChipplyCheckCandidate[], overrides: Review["overrides"]) {
+    const provider = deps.access.sandbox.connected ? await deps.access.provider().catch(() => null) : null;
+    try { return await evaluateFull(c, all, provider, overrides); }
+    catch {
+      const ev = { ...(await evaluateSource(c, all, overrides)), findings: null };
+      ev.holds.push({ code: "sandbox_unreadable", message: "The sandbox company could not be read; vendor, bill and payout checks did not run." });
+      return ev;
+    }
   }
 
   const event = (r: Review, by: string, action: string, detail?: string) => r.events.push({ at: ts(), by, action, ...(detail ? { detail } : {}) });
@@ -87,11 +120,12 @@ export function createChecksService(deps: ChecksDeps) {
       throw new ChecksError(409, "approval_mismatch", "This action does not match the approved draft");
     }
     const { c, all } = await loadCandidate(review.storeId);
-    const ev = await evaluateFull(c, all, provider);
+    const ev = await evaluateFull(c, all, provider, review.overrides);
     if (!ev.draft || ev.hash !== review.approvedHash) {
       review.state = "stopped_changed";
       review.holds = ev.holds;
-      review.draft = ev.draft; review.draftHash = ev.hash;
+      review.draft = ev.draft; review.draftHash = ev.hash; review.sourceDraft = ev.sourceDraft;
+      review.approvedAt = null; review.approvedBy = null; review.approvedHash = null;
       event(review, by, "stopped", "The source or sandbox details changed after approval");
       await deps.store.saveReview(review);
       throw new ChecksError(409, "draft_changed", "The approved draft changed. The workflow stopped; stage and approve it again.", ev.holds);
@@ -99,7 +133,7 @@ export function createChecksService(deps: ChecksDeps) {
     return ev;
   }
 
-  return {
+  const svcRef = {
     async overview() {
       const [candidates, reviews] = await Promise.all([deps.source.listCandidates(), deps.store.listReviews()]);
       const byStore = new Map(reviews.map(r => [r.storeId, r]));
@@ -140,12 +174,13 @@ export function createChecksService(deps: ChecksDeps) {
         }
         const { c, all } = await loadCandidate(storeId);
         if (c.label !== "check_ready") throw new ChecksError(409, "not_eligible", "Only stores manually labeled ready for a check can be staged");
-        const provider = deps.access.sandbox.connected ? await deps.access.provider().catch(() => null) : null;
-        let ev;
-        try { ev = await evaluateFull(c, all, provider); }
-        catch { ev = { ...(await evaluateSource(c, all)), findings: null }; ev.holds.push({ code: "sandbox_unreadable", message: "The sandbox company could not be read; vendor, bill and payout checks did not run." }); }
+        // Staff edits are kept across re-staging; they are re-checked against the fresh source.
+        const overrides = existing?.overrides ?? {};
+        const ev = await readOnlyEvaluate(c, all, overrides);
         const review: Review = {
           storeId, state: ev.holds.length ? "held" : "draft", draft: ev.draft, draftHash: ev.hash, holds: ev.holds,
+          sourceDraft: ev.sourceDraft, overrides, editRevision: existing?.editRevision ?? 0,
+          notes: existing?.notes ?? [], audit: existing?.audit ?? [],
           vendorPlan: ev.findings?.vendorPlan ?? { kind: "unavailable", reason: "QuickBooks sandbox is not connected" },
           stagedAt: ts(), stagedBy: by, approvedAt: null, approvedBy: null, approvedHash: null,
           vendor: null, check: null, sandboxCompany: ev.findings?.companyName ?? null,
@@ -153,6 +188,118 @@ export function createChecksService(deps: ChecksDeps) {
           events: [...(existing?.events ?? [])],
         };
         event(review, by, "staged", review.holds.length ? `${review.holds.length} hold(s)` : undefined);
+        await deps.store.saveReview(review);
+        return review;
+      });
+    },
+
+    /**
+     * Reviewer edits to THIS review draft only: payee, printed name, mailing
+     * address, amount and memo, optionally with an internal note (required for
+     * payee/address/amount). The source report, vendor records, store data and
+     * any recorded check are never changed. Every saved field change is one
+     * immutable audit entry, clears any approval and re-runs all checks (reads
+     * only). Edits are refused once a check exists or a write is unconfirmed.
+     */
+    async editDraft(storeId: string, input: EditInput, by: string) {
+      return deps.store.withStoreLock(storeId, async () => {
+        const review = await this.getReview(storeId);
+        if (review.state === "check_created" || review.check) throw new ChecksError(409, "posted", "A check already exists for this draft. Posted checks are never corrected in place.");
+        if (review.state === "uncertain") throw new ChecksError(409, "uncertain", "Reconcile the unconfirmed sandbox request before editing.");
+        const revision = review.editRevision ?? 0;
+        if (input.expectedRevision !== revision) {
+          throw new ChecksError(409, "edit_conflict", "Someone else saved changes to this draft. Reload it and make your edit again.");
+        }
+        const { c, all } = await loadCandidate(storeId);
+        const { draft: source } = buildDraft(c, deps.source.describe().accounts);
+        if (!source) throw new ChecksError(409, "no_source_draft", "The source does not produce a draft, so there is nothing to edit.");
+
+        const parsed = parseChanges(input, source);
+        const overrides: NonNullable<Review["overrides"]> = { ...(review.overrides ?? {}) };
+        const effectiveBefore = applyOverrides(source, overrides) as unknown as Record<string, unknown>;
+        const at = ts();
+        const auditId = `audit-${(review.audit?.length ?? 0) + 1}-${at}`;
+        const noteId = parsed.note ? `note-${(review.notes?.length ?? 0) + 1}-${at}` : null;
+        const changes: AuditFieldChange[] = [];
+        for (const [field, value] of parsed.changes) {
+          const current = overrides[field];
+          const before = (current?.value ?? effectiveBefore[field]) as string | Address;
+          const srcVal = (source as unknown as Record<string, unknown>)[field] as string | Address;
+          if (sameFieldValue(field, value, srcVal)) {
+            if (!current) continue;
+            delete overrides[field];
+            changes.push({ field, action: "reverted", before, after: srcVal });
+          } else {
+            if (current && sameFieldValue(field, value, current.value) && sameFieldValue(field, current.sourceValue, srcVal)) continue;
+            if (NOTE_REQUIRED.has(field) && !noteId) {
+              throw new ChecksError(400, "note_required", `Add a brief internal reason note for the ${FIELD_LABEL[field].toLowerCase()} change.`);
+            }
+            overrides[field] = { field, value, sourceValue: srcVal, noteId, auditId, by, at } satisfies DraftOverride;
+            changes.push({ field, action: "edited", before, after: value });
+          }
+        }
+        for (const field of parsed.revert) {
+          const current = overrides[field];
+          if (!current) continue;
+          delete overrides[field];
+          changes.push({ field, action: "reverted", before: current.value, after: (source as unknown as Record<string, unknown>)[field] as string | Address });
+        }
+        if (!changes.length) {
+          if (parsed.note) throw new ChecksError(400, "no_changes", "No check details changed. To record only a note, add an internal note instead.");
+          return review;
+        }
+        // Any manual change (edit or restore) needs the internal reason note.
+        if (!noteId && changes.some(x => NOTE_REQUIRED.has(x.field))) {
+          throw new ChecksError(400, "note_required", `Add a brief internal reason note for the ${FIELD_LABEL[changes[0].field].toLowerCase()} change.`);
+        }
+        if ((review.audit?.length ?? 0) >= MAX_AUDIT) throw new ChecksError(409, "audit_full", "This draft has reached its edit limit; stage a fresh review.");
+
+        const wasApproved = !!review.approvedHash;
+        const ev = await readOnlyEvaluate(c, all, overrides);
+        const entry: AuditEntry = { id: auditId, at, by, changes, noteId, clearedApproval: wasApproved };
+        review.audit = [...(review.audit ?? []), entry];
+        if (noteId) review.notes = [...(review.notes ?? []), { id: noteId, at, by, text: parsed.note!, auditId, correctsNoteId: null }];
+        review.overrides = overrides;
+        review.editRevision = revision + 1;
+        review.sourceDraft = ev.sourceDraft; review.draft = ev.draft; review.draftHash = ev.hash; review.holds = ev.holds;
+        if (ev.findings) { review.vendorPlan = ev.findings.vendorPlan; review.sandboxCompany = ev.findings.companyName; }
+        review.approvedAt = null; review.approvedBy = null; review.approvedHash = null;
+        if (review.vendor) {
+          // The vendor stays in the sandbox; it is matched again (or a new one proposed) for the edited draft.
+          event(review, by, "vendor_rematch", `Earlier sandbox vendor ${review.vendor.id} must match the edited draft again`);
+          review.vendor = null;
+        }
+        review.state = ev.holds.length ? "held" : "draft";
+        // Event detail names fields only — never note text.
+        event(review, by, "edited", `${changes.map(x => FIELD_LABEL[x.field]).join(", ")}${wasApproved ? "; approval cleared" : ""}`);
+        await deps.store.saveReview(review);
+        return review;
+      });
+    },
+
+    /**
+     * Notes-only entry (internal, reviewers only). Does not change check
+     * details, the draft hash, approval or the edit revision. A correction is
+     * a new note that names the note it corrects; nothing is overwritten.
+     */
+    async addNote(storeId: string, input: NoteInput, by: string) {
+      return deps.store.withStoreLock(storeId, async () => {
+        const review = await this.getReview(storeId);
+        const text = cleanNote(input.text);
+        if (!text) throw new ChecksError(400, "note_required", "Write the internal note first.");
+        const notes = review.notes ?? [];
+        let correctsNoteId: string | null = null;
+        if (input.correctsNoteId !== undefined && input.correctsNoteId !== null) {
+          if (typeof input.correctsNoteId !== "string" || !notes.some(n => n.id === input.correctsNoteId)) {
+            throw new ChecksError(400, "note_not_found", "The note being corrected was not found on this draft.");
+          }
+          correctsNoteId = input.correctsNoteId;
+        }
+        if (notes.length >= MAX_NOTES) throw new ChecksError(409, "notes_full", "This draft has reached its note limit.");
+        const at = ts();
+        const note: InternalNote = { id: `note-${notes.length + 1}-${at}`, at, by, text, auditId: null, correctsNoteId };
+        review.notes = [...notes, note];
+        event(review, by, correctsNoteId ? "note_correction_added" : "note_added");
         await deps.store.saveReview(review);
         return review;
       });
@@ -166,10 +313,10 @@ export function createChecksService(deps: ChecksDeps) {
         if (!review.draftHash || review.draftHash !== expectedHash) throw new ChecksError(409, "approval_mismatch", "The draft on screen is out of date; reload it");
         const provider = await requireProvider();
         const { c, all } = await loadCandidate(storeId);
-        const ev = await evaluateFull(c, all, provider);
+        const ev = await evaluateFull(c, all, provider, review.overrides);
         if (ev.hash !== expectedHash || ev.holds.length) {
           review.state = ev.holds.length ? "held" : "stopped_changed";
-          review.draft = ev.draft; review.draftHash = ev.hash; review.holds = ev.holds;
+          review.draft = ev.draft; review.draftHash = ev.hash; review.holds = ev.holds; review.sourceDraft = ev.sourceDraft;
           event(review, by, "approval_blocked");
           await deps.store.saveReview(review);
           throw new ChecksError(409, "draft_changed", "The draft changed or a hold appeared during approval", ev.holds);
@@ -192,7 +339,7 @@ export function createChecksService(deps: ChecksDeps) {
         const provider = await requireProvider();
         const ev = await assertStillApproved(review, expectedHash, provider, by);
         const d = ev.draft as PayoutDraft;
-        if (d.payeeSource !== "chipply_notes") throw new ChecksError(409, "notes_incomplete", "A vendor can only be created from complete Chipply notes");
+        if (d.payeeSource === "verified_prior_check") throw new ChecksError(409, "notes_incomplete", "A vendor can only be created from complete Chipply notes or a reviewed staff edit");
         const plan = ev.findings!.vendorPlan;
         if (plan.kind === "reuse") throw new ChecksError(409, "vendor_exists", "An exact vendor already exists; it will be reused");
         if (plan.kind !== "create" || ev.holds.length) throw new ChecksError(409, "held", "The vendor cannot be created", ev.holds);
@@ -259,6 +406,62 @@ export function createChecksService(deps: ChecksDeps) {
       });
     },
 
+    async listBatches() { return deps.store.listBatches(); },
+    async getBatch(id: string) {
+      if (!/^batch-[a-f0-9]{12}$/.test(id)) throw new ChecksError(400, "bad_batch", "Invalid batch id");
+      const b = await deps.store.getBatch(id);
+      if (!b) throw new ChecksError(404, "batch_not_found", "Batch not found");
+      return b;
+    },
+
+    /**
+     * Submits already-approved drafts to the QuickBooks sandbox as one batch,
+     * one check per store through the same guarded createCheck stage. Vendors
+     * are never created here (that stays its own approval). A repeated request
+     * id returns the existing batch: no second submission, no second email.
+     * After all results are recorded, exactly one summary email is produced.
+     */
+    async submitBatch(input: BatchInput, by: string): Promise<CheckBatch> {
+      const requestId = typeof input.requestId === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(input.requestId) ? input.requestId : null;
+      if (!requestId) throw new ChecksError(400, "request_id_required", "A batch request id is required");
+      const raw = Array.isArray(input.items) ? input.items : [];
+      if (!raw.length || raw.length > 50) throw new ChecksError(400, "bad_batch", "Choose 1–50 approved drafts");
+      const wanted = raw.map(x => {
+        const o = (x && typeof x === "object") ? x as Record<string, unknown> : {};
+        const storeId = typeof o.storeId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(o.storeId) ? o.storeId : null;
+        const approvedHash = typeof o.approvedHash === "string" && /^[a-f0-9]{64}$/.test(o.approvedHash) ? o.approvedHash : null;
+        if (!storeId || !approvedHash) throw new ChecksError(400, "bad_batch", "Each item needs a store id and its approved draft hash");
+        return { storeId, approvedHash };
+      });
+      if (new Set(wanted.map(w => w.storeId)).size !== wanted.length) throw new ChecksError(400, "bad_batch", "A store can appear only once per batch");
+
+      const id = batchIdFor(requestId);
+      const existing = await deps.store.getBatch(id);
+      if (existing) return existing;
+      await requireProvider();
+      const reviews = new Map((await deps.store.listReviews()).map(r => [r.storeId, r]));
+      const batch: CheckBatch = {
+        id, requestId, environment: "sandbox", submittedAt: ts(), submittedBy: by, completedAt: null, state: "running",
+        items: wanted.map(w => {
+          const r = reviews.get(w.storeId);
+          return { storeId: w.storeId, storeName: r?.draft?.storeName ?? w.storeId, eventId: r?.draft?.eventId ?? null, approvedHash: w.approvedHash,
+            amount: r?.draft?.amount ?? null, status: "held", checkId: null, verifiedAmount: null, detail: "Not processed yet" };
+        }),
+        notification: null,
+      };
+      const claim = await deps.store.claimBatch(batch);
+      if (!claim.claimed) return claim.batch;
+
+      for (const item of batch.items) {
+        Object.assign(item, await submitOne(item, by));
+        await deps.store.saveBatch(batch);
+      }
+      batch.state = "complete"; batch.completedAt = ts();
+      await deps.store.saveBatch(batch);
+      await notifyOnce(batch);
+      return batch;
+    },
+
     /** Read-only reconciliation of an uncertain write. Never re-sends. */
     async reconcile(storeId: string, by: string) {
       return deps.store.withStoreLock(storeId, async () => {
@@ -300,6 +503,49 @@ export function createChecksService(deps: ChecksDeps) {
       });
     },
   };
+  return svcRef;
+
+  /** One batch item through the guarded check stage, mapped to a batch status. */
+  async function submitOne(item: BatchItem, by: string): Promise<Partial<BatchItem>> {
+    const before = await deps.store.getReview(item.storeId);
+    if (!before) return { status: "held", detail: "No staged review" };
+    if (before.check) return { status: "held", detail: `Already has sandbox check ${before.check.id}; not part of this batch` };
+    if (before.state === "uncertain") return { status: "unconfirmed", detail: "An earlier request is unconfirmed; reconcile first" };
+    if (before.state !== "approved" && before.state !== "vendor_created") return { status: "held", detail: `Not approved (state: ${before.state})` };
+    if (before.approvedHash !== item.approvedHash) return { status: "held", detail: "The draft was re-approved or changed after it was selected" };
+    if (!before.vendor && before.vendorPlan.kind !== "reuse") return { status: "held", detail: "The vendor needs its own approval before a check" };
+    try {
+      const r = await svcRef.createCheck(item.storeId, item.approvedHash, by);
+      if (r.check && r.state === "check_created") return { status: "queued", checkId: r.check.id, verifiedAmount: r.check.amount, detail: "Confirmed by read-back: Print Later" };
+      return { status: "unconfirmed", detail: "No confirmed check was recorded; reconcile" };
+    } catch (e) {
+      const after = await deps.store.getReview(item.storeId);
+      if (after?.check) return { status: "queued", checkId: after.check.id, verifiedAmount: after.check.amount, detail: "Confirmed by read-back: Print Later" };
+      if (after?.state === "uncertain") return { status: "unconfirmed", detail: "QuickBooks did not confirm the result. Reconcile in the Hub; the purchase was not retried." };
+      if (e instanceof ChecksError && e.code === "provider_rejected") return { status: "failed", detail: e.message };
+      return { status: "held", detail: e instanceof ChecksError ? e.message : "Not submitted" };
+    }
+  }
+
+  /** Exactly one summary per batch: claimed before sending, never re-sent automatically. */
+  async function notifyOnce(batch: CheckBatch) {
+    if (batch.notification) return;
+    const mailer = deps.mailer ?? createPreviewMailer();
+    const message = renderBatchEmail(batch, batchLink(deps.hubBaseUrl, batch.id));
+    batch.notification = { key: `chipply-check-batch:${batch.id}`, to: CHECK_BATCH_SUMMARY_RECIPIENT, state: "claimed", mode: mailer.mode,
+      claimedAt: ts(), finishedAt: null, providerId: null, message };
+    await deps.store.saveBatch(batch);
+    try {
+      const { id } = await mailer.send(message, batch.notification.key);
+      batch.notification.state = mailer.mode === "preview" ? "previewed" : "sent";
+      batch.notification.providerId = id;
+    } catch {
+      // Acceptance unknown: record it and never resend automatically.
+      batch.notification.state = "unconfirmed";
+    }
+    batch.notification.finishedAt = ts();
+    await deps.store.saveBatch(batch);
+  }
 
   async function claim(review: Review, stage: "vendor" | "check"): Promise<Intent> {
     // Attempt number changes only after a definite rejection, so a repeat of the same attempt reuses the key.
@@ -345,5 +591,74 @@ export function createChecksService(deps: ChecksDeps) {
   }
 }
 export type ChecksService = ReturnType<typeof createChecksService>;
+
+export interface EditInput {
+  expectedRevision?: unknown;
+  changes?: unknown;
+  revert?: unknown;
+  /** Internal note saved with (and linked to) this edit. Never printed or sent. */
+  note?: unknown;
+}
+export interface NoteInput { text?: unknown; correctsNoteId?: unknown }
+export interface BatchInput { requestId?: unknown; items?: unknown }
+
+const MAX_NOTES = 500;
+const MAX_AUDIT = 500;
+/** Internal notes keep line breaks; 3–1000 characters. Error messages never echo note text. */
+function cleanNote(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "string") throw new ChecksError(400, "bad_note", "The internal note must be text.");
+  const t = v.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+  if (!t) return null;
+  if (t.length < 3 || t.length > 1000 || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(t)) throw new ChecksError(400, "bad_note", "The internal note must be 3–1000 plain characters.");
+  return t;
+}
+
+const CONTROL = /[\u0000-\u001f\u007f]/;
+function cleanText(field: EditableField, v: unknown, max: number): string {
+  if (typeof v !== "string") throw new ChecksError(400, "bad_edit", `${FIELD_LABEL[field]} must be text.`);
+  const t = v.replace(/\s+/g, " ").trim();
+  if (!t) throw new ChecksError(400, "bad_edit", `${FIELD_LABEL[field]} cannot be empty.`);
+  if (t.length > max || CONTROL.test(v.replace(/[\n\r\t]/g, " "))) throw new ChecksError(400, "bad_edit", `${FIELD_LABEL[field]} must be at most ${max} plain characters.`);
+  return t;
+}
+
+/** Validates an edit request. Only the five editable fields are accepted. */
+function parseChanges(input: EditInput, source: PayoutDraft) {
+  const raw = (input.changes && typeof input.changes === "object" && !Array.isArray(input.changes)) ? input.changes as Record<string, unknown> : {};
+  const unknown = Object.keys(raw).filter(k => !(EDITABLE_FIELDS as readonly string[]).includes(k));
+  if (unknown.length) throw new ChecksError(400, "field_not_editable", `These fields cannot be edited: ${unknown.join(", ")}`);
+  const revert = Array.isArray(input.revert) ? input.revert : [];
+  if (revert.some(f => !(EDITABLE_FIELDS as readonly string[]).includes(f))) throw new ChecksError(400, "field_not_editable", "Only editable fields can be reverted.");
+  const note = cleanNote(input.note);
+
+  const changes: Array<[EditableField, string | Address]> = [];
+  for (const field of EDITABLE_FIELDS) {
+    if (!(field in raw)) continue;
+    const v = raw[field];
+    if (field === "payeeName") changes.push([field, cleanText(field, v, 100)]);
+    else if (field === "printOnCheckName") changes.push([field, cleanText(field, v, 100)]);
+    else if (field === "memo") changes.push([field, cleanText(field, v, 500)]);
+    else if (field === "amount") {
+      const cents = typeof v === "string" ? toCents(v.replace(/[$,\s]/g, "")) : null;
+      if (cents === null || cents <= 0) throw new ChecksError(400, "bad_edit", "Check amount must be a positive dollar amount with at most two decimals.");
+      if (cents > toCents(source.fundraisingTotal)!) throw new ChecksError(400, "bad_edit", "Check amount cannot be more than the report's fundraising total.");
+      changes.push([field, fromCents(cents)]);
+    } else {
+      const a = (v && typeof v === "object") ? v as Record<string, unknown> : {};
+      const addr: Address = {
+        line1: cleanText(field, a.line1, 100),
+        line2: typeof a.line2 === "string" && a.line2.trim() ? cleanText(field, a.line2, 100) : null,
+        city: cleanText(field, a.city, 60),
+        state: cleanText(field, a.state, 2).toUpperCase(),
+        postalCode: cleanText(field, a.postalCode, 10),
+      };
+      if (!completeAddress(addr)) throw new ChecksError(400, "bad_edit", "Mailing address needs a street, city, two-letter state and ZIP code.");
+      changes.push([field, addr]);
+    }
+  }
+  if (!changes.length && !revert.length) throw new ChecksError(400, "no_changes", "No check details were sent. To record only a note, add an internal note instead.");
+  return { changes, revert: revert as EditableField[], note };
+}
 // Re-exported for tests.
 export { sameText };

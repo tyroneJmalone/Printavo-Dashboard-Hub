@@ -10,22 +10,30 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
-import { AlertTriangle, CheckCircle2, ExternalLink, FlaskConical, Inbox, Landmark, Loader2, Lock, RefreshCcw, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, FlaskConical, Inbox, Landmark, Loader2, Lock, Pencil, RefreshCcw, ShieldCheck } from "lucide-react";
 import { fmtMoney } from "./ChipplyStores";
 import { ReportBrowserPanel } from "./finance/ReportBrowserPanel";
+import { ChipplyCheckBatches } from "./finance/ChipplyCheckBatches";
+import {
+  DraftEditForm, DraftEditsSummary, FIELD_LABEL, InternalNotesPanel, useDraftEdit,
+  type AuditEntry, type DraftOverride, type EditableField, type InternalNote,
+} from "./finance/ChipplyDraftEditor";
 
 /**
  * Finance → Chipply Checks (DEVELOPMENT ONLY, admin only).
  * Draft → review → QuickBooks SANDBOX. Every sandbox write is its own
  * explicit approval; checks are Print Later only and nothing is sent.
+ * Review/edit/notes and approval/writes are separate server permissions; both
+ * are admin-only today, so this page stays admin-gated.
  */
 type Address = { line1: string; line2?: string | null; city: string; state: string; postalCode: string };
 type Hold = { code: string; message: string };
 type Draft = {
   storeId: string; eventId: string | null; storeName: string; organizationName: string; reportFinalizedAt: string | null;
   fundraisingTotal: string; orgFeesDeducted: string; cardFeesNotDeducted: string; amount: string;
-  payeeName: string; printOnCheckName: string; mailingAddress: Address; payeeSource: "chipply_notes" | "verified_prior_check";
+  payeeName: string; printOnCheckName: string; mailingAddress: Address; payeeSource: "chipply_notes" | "verified_prior_check" | "staff_override";
   bankAccountName: string; expenseAccountName: string; memo: string; sourceLinks: { label: string; url: string }[];
+  editedFields?: EditableField[]; amountAdjustment?: string;
 };
 type VendorPlan = { kind: "reuse"; vendorId: string; displayName: string } | { kind: "create" } | { kind: "unavailable"; reason: string };
 type Review = {
@@ -35,6 +43,7 @@ type Review = {
   vendor: { id: string; displayName: string; createdByHub: boolean } | null;
   check: { id: string; amount: string; printStatus: string } | null;
   sandboxCompany: string | null; events: { at: string; by: string; action: string; detail?: string }[];
+  sourceDraft?: Draft | null; overrides?: Partial<Record<EditableField, DraftOverride>>; editRevision?: number; notes?: InternalNote[]; audit?: AuditEntry[];
 };
 type Overview = {
   source: { kind: string; label: string; connected: boolean; accounts: { bankAccountName: string; expenseAccountName: string } };
@@ -99,11 +108,14 @@ function ChecksBody() {
   const { toast } = useToast();
   const [selected, setSelected] = useState<string | null>(null);
   const [pending, setPending] = useState<Action | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const overview = useQuery({ queryKey: KEY, queryFn: () => customFetch<Overview>(base), refetchOnMount: "always" });
   const intake = useQuery({ queryKey: [...KEY, "intake", "missive"], queryFn: () => customFetch<Intake>(`${base}/intake/missive`), refetchOnMount: "always" });
   const data = overview.data;
   const row = data?.candidates.find(c => c.storeId === selected) ?? null;
   const review = row?.review ?? null;
+  const canEdit = !!review?.draft && !["check_created", "uncertain"].includes(review.state) && !review.check;
+  const revert = useDraftEdit(review?.storeId ?? "", review?.editRevision ?? 0, KEY);
 
   const onError = (e: unknown) => {
     const body = (e as { data?: { error?: string } })?.data;
@@ -224,6 +236,12 @@ function ChecksBody() {
         )}
       </div>
 
+      {data && (
+        <ChipplyCheckBatches base={base} invalidateKey={KEY} canWrite={canWrite}
+          ready={data.candidates.flatMap(c => c.review && c.review.draft && c.review.approvedHash && !c.review.check
+            && (c.review.state === "vendor_created" || (c.review.state === "approved" && c.review.vendorPlan.kind === "reuse"))
+            ? [{ storeId: c.storeId, storeName: c.review.draft.storeName, amount: c.review.draft.amount, approvedHash: c.review.approvedHash }] : [])} />
+      )}
       <IntakePanel intake={intake.data} loading={intake.isLoading} error={intake.isError} />
 
       <ReportBrowserPanel />
@@ -253,6 +271,21 @@ function ChecksBody() {
                 <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2.5 space-y-1" data-testid="list-holds">
                   <p className="text-xs font-semibold text-amber-300 flex items-center gap-1.5"><AlertTriangle size={13} /> Holds — nothing can be approved or written</p>
                   {review.holds.map((h, i) => <p key={i} className="text-sm text-amber-100/90">• {h.message}</p>)}
+                </div>
+              )}
+
+              <DraftEditsSummary overrides={review.overrides ?? {}} notes={review.notes ?? []} canEdit={canEdit} busy={revert.isPending}
+                onRevert={(f, note) => revert.mutate({ revert: [f], note })} />
+
+              {review.draft && editing === review.storeId && canEdit ? (
+                <DraftEditForm key={`${review.storeId}:${review.editRevision ?? 0}`} draft={review.draft} storeId={review.storeId}
+                  revision={review.editRevision ?? 0} invalidateKey={KEY} onClose={() => setEditing(null)} />
+              ) : canEdit && (
+                <div className="flex items-center gap-3 flex-wrap">
+                  <Button variant="outline" onClick={() => setEditing(review.storeId)} className="border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white" data-testid="button-edit-draft">
+                    <Pencil size={14} className="mr-1.5" /> Edit draft
+                  </Button>
+                  <span className="text-xs text-slate-500">Payee, printed name, address, amount and printed memo. Changing these clears any approval; internal notes do not.</span>
                 </div>
               )}
 
@@ -287,6 +320,8 @@ function ChecksBody() {
                 )}
               </div>
 
+              <InternalNotesPanel storeId={review.storeId} notes={review.notes ?? []} audit={review.audit ?? []} invalidateKey={KEY} />
+
               {review.events.length > 0 && (
                 <details className="text-xs text-slate-400">
                   <summary className="cursor-pointer text-slate-300 font-semibold">Activity ({review.events.length})</summary>
@@ -310,14 +345,22 @@ function ChecksBody() {
             <AlertDialogDescription asChild>
               <div className="space-y-2 text-sm">
                 {review?.draft && pending !== "reconcile" && (
-                  <div className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-slate-200">
+                  <div className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-slate-200" data-testid="panel-final-values">
                     <div className="font-semibold">{fmtMoney(review.draft.amount)} to {review.draft.printOnCheckName}</div>
+                    {review.draft.payeeName !== review.draft.printOnCheckName && <div className="text-slate-400">Payee: {review.draft.payeeName}</div>}
                     {addressLines(review.draft.mailingAddress).map((l, i) => <div key={i}>{l}</div>)}
+                    <div className="text-slate-400 mt-1">Printed memo: {review.draft.memo}</div>
+                    {!!review.draft.editedFields?.length && (
+                      <div className="mt-2 text-xs text-sky-300">
+                        Edited from the source: {review.draft.editedFields.map(f => FIELD_LABEL[f]).join(", ")}
+                        {review.draft.amountAdjustment && ` · amount adjusted ${review.draft.amountAdjustment.startsWith("-") ? "−" : "+"}${fmtMoney(review.draft.amountAdjustment.replace("-", ""))} from ${fmtMoney(review.sourceDraft?.amount ?? null)}`}
+                      </div>
+                    )}
                   </div>
                 )}
                 <p>
                   {pending === "approve" ? "The sandbox is re-checked now. Any later change to this draft stops the workflow."
-                    : pending === "vendor" ? `Creates one vendor in ${review?.sandboxCompany ?? "the sandbox company"} from the Chipply notes, then reads it back.`
+                    : pending === "vendor" ? `Creates one vendor named “${review?.draft?.payeeName}” in ${review?.sandboxCompany ?? "the sandbox company"} from the ${review?.draft?.payeeSource === "staff_override" ? "edited draft" : "Chipply notes"}, then reads it back.`
                       : pending === "check" ? `Creates one check in ${review?.sandboxCompany ?? "the sandbox company"} marked Print Later. Nothing is printed, sent or paid.`
                         : "Looks for the earlier request's result without sending anything new."}
                 </p>
@@ -403,7 +446,7 @@ function DraftDetails({ d, review }: { d: Draft; review: Review }) {
           {field("Fundraising total", fmtMoney(d.fundraisingTotal))}
           {field("Verified org fees deducted", `− ${fmtMoney(d.orgFeesDeducted)}`)}
           {field("Card fees (not deducted)", <span className="text-slate-400">{fmtMoney(d.cardFeesNotDeducted)}</span>)}
-          {field("Check amount", <span className="text-lg font-bold text-white">{fmtMoney(d.amount)}</span>)}
+          {field("Check amount", <span className="text-lg font-bold text-white">{fmtMoney(d.amount)}{d.amountAdjustment && <span className="ml-1.5 text-xs font-semibold text-sky-300">edited</span>}</span>)}
           {field("Finalized", fmtDate(d.reportFinalizedAt))}
           {field("Event", d.eventId ? `#${d.eventId}` : "—")}
         </div>
@@ -414,7 +457,8 @@ function DraftDetails({ d, review }: { d: Draft; review: Review }) {
           {field("Payee", d.payeeName)}
           {field("Printed on check", d.printOnCheckName)}
           {field("Mailing address", <>{addressLines(d.mailingAddress).map((l, i) => <div key={i}>{l}</div>)}</>)}
-          {field("Payee source", d.payeeSource === "chipply_notes" ? "Chipply notes" : "Verified prior check")}
+          {field("Payee source", d.payeeSource === "chipply_notes" ? "Chipply notes" : d.payeeSource === "staff_override" ? "Edited by staff" : "Verified prior check")}
+          {field("Printed memo", d.memo)}
           {field("Bank account", d.bankAccountName)}
           {field("Expense account", d.expenseAccountName)}
           {field("Vendor", review.vendorPlan.kind === "reuse" ? `Reuse exact match (${review.vendorPlan.displayName})`

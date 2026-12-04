@@ -1,5 +1,6 @@
 import { pool } from "@workspace/db";
 import type { ChecksStore, Intent, Review } from "./types";
+import type { CheckBatch } from "./batch";
 
 /**
  * Development-only persistence in the existing app_settings table (no schema
@@ -9,6 +10,7 @@ import type { ChecksStore, Intent, Review } from "./types";
 export function createPgChecksStore(prefix = "chipply_checks_development"): ChecksStore {
   const reviewKey = (storeId: string) => `${prefix}_review:${storeId}`;
   const intentKey = (id: string) => `${prefix}_intent:${id}`;
+  const batchKey = (id: string) => `${prefix}_batch:${id}`;
   const upsert = (key: string, value: unknown) => pool.query(
     `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2::jsonb, now())
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [key, JSON.stringify(value)]);
@@ -36,6 +38,23 @@ export function createPgChecksStore(prefix = "chipply_checks_development"): Chec
     async getIntent(id) {
       const { rows } = await pool.query<{ value: Intent }>(`SELECT value FROM app_settings WHERE key = $1`, [intentKey(id)]);
       return rows[0]?.value ?? null;
+    },
+    async claimBatch(batch) {
+      const inserted = await pool.query(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2::jsonb, now())
+         ON CONFLICT (key) DO NOTHING RETURNING key`, [batchKey(batch.id), JSON.stringify(batch)]);
+      if (inserted.rowCount) return { claimed: true, batch };
+      return { claimed: false, batch: (await this.getBatch(batch.id)) ?? batch };
+    },
+    async saveBatch(batch) { await upsert(batchKey(batch.id), batch); },
+    async getBatch(id) {
+      const { rows } = await pool.query<{ value: CheckBatch }>(`SELECT value FROM app_settings WHERE key = $1`, [batchKey(id)]);
+      return rows[0]?.value ?? null;
+    },
+    async listBatches() {
+      const { rows } = await pool.query<{ value: CheckBatch }>(
+        `SELECT value FROM app_settings WHERE key LIKE $1 ORDER BY updated_at DESC LIMIT 50`, [`${prefix}_batch:%`]);
+      return rows.map(r => r.value);
     },
     async withStoreLock(storeId, fn) {
       // Session-level advisory lock on a dedicated connection, held across provider calls.

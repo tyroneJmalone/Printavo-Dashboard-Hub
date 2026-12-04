@@ -1,6 +1,7 @@
 import { pool } from "@workspace/db";
 import type { SmokeResult } from "./browserbase";
 import type { SignInRecord, SignInStore } from "./chipplySignIn";
+import type { PilotRecord, PilotStore } from "./chipplyReportPilot";
 
 /**
  * Development-only record of the last smoke test in the existing app_settings
@@ -34,6 +35,20 @@ export const pgSignInStore: SignInStore = {
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [SIGNIN_KEY, JSON.stringify(r)]);
   },
   async clear() { await pool.query("DELETE FROM app_settings WHERE key = $1", [SIGNIN_KEY]); },
+};
+
+/** Saved-session report test state (ids, times, consent and sanitized results — never links, cookies or keys). */
+const PILOT_KEY = "finance_report_browser_development_chipply_report_pilot";
+export const pgPilotStore: PilotStore = {
+  async load() {
+    const { rows } = await pool.query<{ value: PilotRecord }>("SELECT value FROM app_settings WHERE key = $1", [PILOT_KEY]);
+    return rows[0]?.value ?? null;
+  },
+  async save(r) {
+    await pool.query(
+      `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2::jsonb, now())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [PILOT_KEY, JSON.stringify(r)]);
+  },
 };
 
 /** Runs fn only if no other smoke test holds the lock; returns null when busy. */

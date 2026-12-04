@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
+import { ChipplyReportPilot } from "./ChipplyReportPilot";
 import { CheckCircle2, ExternalLink, Globe, Loader2, LogIn, PlugZap, Power, ShieldCheck, XCircle } from "lucide-react";
 
 /**
@@ -108,6 +109,7 @@ export function ReportBrowserPanel() {
           <ChipplySignIn s={s.chipplySignIn} />
         </div>
       )}
+      <ChipplyReportPilot />
     </div>
   );
 }
