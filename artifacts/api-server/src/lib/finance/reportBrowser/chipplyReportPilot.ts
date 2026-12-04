@@ -4,6 +4,7 @@ import {
   FETCH_SESSION_SECONDS, PILOT_ALLOWED_DOMAINS, SIGNIN_SESSION_SECONDS, SYNTHETIC_SCENARIOS,
   type PilotProvider, type SyntheticScenario,
 } from "./chipplyReportProvider";
+import type { Inspection } from "./chipplyReportPage";
 
 /**
  * Saved-session Chipply report test (DEVELOPMENT ONLY, admin only, OFF by default).
@@ -29,8 +30,8 @@ export const SAVED_PROFILE_HOURS = 24;
 export const PILOT_MAX_MINUTES_USED = FREE_PLAN.browserMinutesPerMonth - SIGNIN_SESSION_SECONDS / 60 - FETCH_SESSION_SECONDS / 60 - 8;
 
 export const PILOT_SAFEGUARDS = [
-  "Off by default; development and admins only",
-  "Synthetic data only in this build — no real Browserbase or Chipply session",
+  "Off by default; development and admins only; Live mode is chosen explicitly when turning it on",
+  "Live mode: the first read is a read-only inspection; nothing is staged until you approve what it saw",
   "One store and one exact Sales ID per consent; consent belongs to the admin who gave it",
   "Dedicated saved profile for Mint's Chipply only (manage.chipply.com); encrypted at rest by Browserbase",
   "Two separate sessions: you sign in, then a new headless session reads one report",
@@ -38,6 +39,10 @@ export const PILOT_SAFEGUARDS = [
   "No passwords, cookies or credentials are copied; the takeover link is never saved or logged",
   "Stops on sign-in/MFA/CAPTCHA, a different store, a missing or unfinalized report, an unapproved redirect, provider refusal or anything ambiguous",
   "Page text is data, not instructions; the close-email amount is never used",
+  "Only site links carrying the exact Sales ID are followed — no guessed report address, no name-only match, no Chipply setting changed",
+  "Expiry is enforced by the Hub whenever this page or its API is used (no background timer); Browserbase never expires profiles on its own",
+  "Disconnect deletes the profile at Browserbase and then checks it is gone; an unconfirmed deletion is shown and retried",
+  "Browserbase has no autofill switch: the profile starts empty and the Hub never types, so nothing is autofilled by the Hub",
   "No payment, vendor or check is created, and QuickBooks is never called",
 ];
 
@@ -48,7 +53,7 @@ export interface DraftReference {
   storeId: string;
   salesId: string;
   storeName: string;
-  source: { kind: "chipply_fundraising_report"; host: string; mode: "synthetic"; fetchedAt: string; fetchSessionRef: string };
+  source: { kind: "chipply_fundraising_report"; host: string; mode: "synthetic" | "live"; fetchedAt: string; fetchSessionRef: string; path: string | null; pathApprovedBy: string | null };
   report: { title: string; status: "finalized"; finalizedAt: string | null; fundraisingTotal: string };
   payeeNotes: ReportFacts["payeeNotes"];
   closeEmailAmountUsed: false;
@@ -60,7 +65,11 @@ export type FetchOutcome =
   | { ok: true; at: string; draft: DraftReference }
   | { ok: false; at: string; salesId: string; stop: Stop; fetchSessionRef: string | null };
 
+export interface InspectionRecord { at: string; by: string; salesId: string; fetchSessionRef: string | null; result: Inspection }
+export interface PathApproval { by: string; at: string; salesId: string; accountMarker: string; inspectionAt: string }
+
 export interface PilotRecord {
+  mode?: "synthetic" | "live";
   enabled: boolean;
   enabledBy: string | null;
   enabledAt: string | null;
@@ -68,24 +77,37 @@ export interface PilotRecord {
   context: { contextId: string; createdBy: string; createdAt: string; signedInAt: string | null; expiresAt: string; signInSessionIds: string[] } | null;
   signIn: { sessionId: string; startedBy: string; startedAt: string; expiresAt: string } | null;
   lastResult: FetchOutcome | null;
+  /** Audit trail of reads (newest first, last 10). */
+  history?: FetchOutcome[];
+  inspection?: InspectionRecord | null;
+  approval?: PathApproval | null;
+  /** Profiles whose deletion Browserbase has not yet confirmed; retried lazily. */
+  pendingDeletes?: Array<{ contextId: string; mode: "synthetic" | "live"; since: string; lastTry: string }>;
   events: Array<{ at: string; by: string; action: string }>;
 }
 
 export interface PilotStore { load(): Promise<PilotRecord | null>; save(r: PilotRecord): Promise<void> }
 
 export interface PilotDeps {
+  /** Synthetic provider (always available). */
   provider: PilotProvider;
+  /** Live provider; absent when Browserbase is not configured. */
+  live?: PilotProvider | null;
   store: PilotStore;
   stores: () => Promise<PilotStoreOption[]>;
+  /** Real Hub stores with a staff-confirmed Sales ID (live mode). */
+  liveStores?: () => Promise<PilotStoreOption[]>;
   isDeployment?: boolean;
   now?: () => Date;
   /** Receives event KINDS only — never links, notes, ids or amounts. */
   onEvent?: (kind: string) => void;
 }
 
-const empty = (): PilotRecord => ({ enabled: false, enabledBy: null, enabledAt: null, consent: null, context: null, signIn: null, lastResult: null, events: [] });
+const empty = (): PilotRecord => ({ mode: "synthetic", enabled: false, enabledBy: null, enabledAt: null, consent: null, context: null, signIn: null, lastResult: null, history: [], inspection: null, approval: null, pendingDeletes: [], events: [] });
 const ref = (id: string | null | undefined) => (id ? id.slice(-6) : null);
 const err = (code: string, message: string, status = 409) => new ReportBrowserError(code, message, status);
+const PENDING_RETRY_MS = 60_000;
+const normText = (s: string) => s.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
 
 export function createChipplyReportPilot(deps: PilotDeps) {
   const now = deps.now ?? (() => new Date());
@@ -93,20 +115,53 @@ export function createChipplyReportPilot(deps: PilotDeps) {
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(fn: () => Promise<T>): Promise<T> => { const p = chain.then(fn); chain = p.catch(() => undefined); return p; };
 
-  const log = (r: PilotRecord, by: string, action: string) => { r.events = [{ at: now().toISOString(), by, action }, ...r.events].slice(0, 20); };
+  const modeOf = (r: PilotRecord) => r.mode ?? "synthetic";
+  const providerFor = (mode: "synthetic" | "live"): PilotProvider => {
+    if (mode === "live") { if (!deps.live) throw err("live_unavailable", "Live mode is not available (Browserbase is not configured in development)"); return deps.live; }
+    return deps.provider;
+  };
+  const prov = (r: PilotRecord) => providerFor(modeOf(r));
+  const storesFor = async (r: PilotRecord) => (modeOf(r) === "live" ? (deps.liveStores ? await deps.liveStores() : []) : await deps.stores());
+
+  const log = (r: PilotRecord, by: string, action: string) => { r.events = [{ at: now().toISOString(), by, action }, ...r.events].slice(0, 30); };
   const past = (iso: string) => now().getTime() >= new Date(iso).getTime();
 
-  async function dropContext(r: PilotRecord, by: string, why: string) {
-    if (r.signIn) { try { await deps.provider.closeSignIn(r.signIn.sessionId); } catch { emit("close_failed"); } r.signIn = null; }
-    if (r.context) { try { await deps.provider.deleteContext(r.context.contextId); } catch { emit("delete_failed"); } r.context = null; log(r, by, why); }
+  async function deleteAt(r: PilotRecord, mode: "synthetic" | "live", contextId: string): Promise<boolean> {
+    let confirmed = false;
+    try { confirmed = (await providerFor(mode).deleteContext(contextId)).confirmed; } catch { confirmed = false; }
+    const rest = (r.pendingDeletes ?? []).filter(p => p.contextId !== contextId);
+    const t = now().toISOString();
+    r.pendingDeletes = confirmed ? rest : [...rest, { contextId, mode, since: (r.pendingDeletes ?? []).find(p => p.contextId === contextId)?.since ?? t, lastTry: t }];
+    if (!confirmed) emit("delete_unconfirmed");
+    return confirmed;
   }
 
-  /** Lazy expiry on every request (no background job). */
+  async function dropContext(r: PilotRecord, by: string, why: string) {
+    const p = prov(r);
+    if (r.signIn) { try { await p.closeSignIn(r.signIn.sessionId); } catch { emit("close_failed"); } r.signIn = null; }
+    if (r.context) {
+      const id = r.context.contextId; r.context = null;
+      const ok = await deleteAt(r, modeOf(r), id);
+      log(r, by, `${why} — ${ok ? "deletion confirmed at the provider" : "deletion NOT yet confirmed; the Hub will retry"}`);
+    }
+    r.approval = null;
+  }
+
+  /** Lazy expiry and cleanup on every request (no background job). */
   async function load(): Promise<PilotRecord> {
-    const r = (await deps.store.load()) ?? empty();
+    const r = { ...empty(), ...((await deps.store.load()) ?? {}) } as PilotRecord;
     let changed = false;
+    for (const pd of [...(r.pendingDeletes ?? [])]) {
+      if (now().getTime() - new Date(pd.lastTry).getTime() < PENDING_RETRY_MS) continue;
+      const ok = await deleteAt(r, pd.mode, pd.contextId);
+      if (ok) log(r, "system", "Earlier profile deletion now confirmed at the provider");
+      changed = true;
+    }
+    if (r.signIn && !past(r.signIn.expiresAt) && !prov(r).isSignInOpen(r.signIn.sessionId)) {
+      await dropContext(r, "system", "Sign-in browser connection ended (closed or Hub restarted) before Finish; saved profile deleted");
+      changed = true;
+    }
     if (r.signIn && past(r.signIn.expiresAt)) {
-      // An unfinished sign-in leaves an unverified profile; delete it rather than reuse it.
       await dropContext(r, "system", "Sign-in window ended before Finish; saved profile deleted");
       changed = true;
     }
@@ -123,27 +178,29 @@ export function createChipplyReportPilot(deps: PilotDeps) {
     if (r.consent.by !== adminId) throw err("consent_other_admin", "Consent was given by another admin; only they can use it", 403);
     return r.consent;
   }
-  async function needFreeTime() {
-    const used = await deps.provider.freeMinutesUsed();
+  async function needFreeTime(r: PilotRecord) {
+    const used = await prov(r).freeMinutesUsed();
     if (used > PILOT_MAX_MINUTES_USED) throw err("free_allocation_low", `Not enough free browser time left this month (${used} of ${FREE_PLAN.browserMinutesPerMonth} minutes used)`);
   }
   /** The consented store must still be the same store with the same Sales ID. */
   async function needSameStore(r: PilotRecord, by: string) {
     const c = r.consent!;
-    const now = (await deps.stores()).find(s => s.storeId === c.storeId);
-    if (!now || now.salesId !== c.salesId || now.storeName !== c.storeName) {
+    const cur = (await storesFor(r)).find(s => s.storeId === c.storeId);
+    if (!cur || cur.salesId !== c.salesId || cur.storeName !== c.storeName) {
       await dropContext(r, by, "Store changed since consent; saved profile deleted and consent cleared");
-      r.consent = null;
+      r.consent = null; r.inspection = null;
       await deps.store.save(r);
       throw err("changed_store", "The selected store changed since consent. Consent was cleared; start again.");
     }
   }
 
   function view(r: PilotRecord, adminId: string) {
+    const mode = modeOf(r);
+    const liveAvailable = !!deps.live && !deps.isDeployment;
     return {
-      mode: deps.provider.mode,
-      liveAvailable: false,
-      liveBlockedReason: "Live Browserbase/Chipply access is not included in this build; synthetic data only until reviewed",
+      mode,
+      liveAvailable,
+      liveBlockedReason: liveAvailable ? null : "Live mode needs BROWSERBASE_API_KEY in development Secrets",
       enabled: r.enabled, enabledBy: r.enabledBy, enabledAt: r.enabledAt,
       consent: r.consent ? { ...r.consent, yours: r.consent.by === adminId } : null,
       profile: r.context ? {
@@ -152,25 +209,38 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       } : null,
       signIn: r.signIn ? { sessionRef: ref(r.signIn.sessionId), startedAt: r.signIn.startedAt, expiresAt: r.signIn.expiresAt, startedByYou: r.signIn.startedBy === adminId } : null,
       lastResult: r.lastResult,
+      history: (r.history ?? []).slice(0, 10),
+      inspection: r.inspection ?? null,
+      approval: r.approval ?? null,
+      inspectionRequired: mode === "live" && !(r.approval && r.consent && r.approval.salesId === r.consent.salesId),
+      pendingDeletes: (r.pendingDeletes ?? []).map(p => ({ ref: ref(p.contextId), since: p.since, lastTry: p.lastTry })),
+      expiryNote: "Expiry is checked whenever this page or its API is used — there is no background timer. If nobody opens the Hub, an expired profile stays at Browserbase until the next visit or a Disconnect; Browserbase never deletes it on its own.",
       events: r.events,
       allowedDomains: [...PILOT_ALLOWED_DOMAINS],
       limits: { signInMinutes: SIGNIN_SESSION_SECONDS / 60, fetchMinutes: FETCH_SESSION_SECONDS / 60, takeoverLinkMinutes: TAKEOVER_LINK_SECONDS / 60, unusedProfileMinutes: UNUSED_PROFILE_MINUTES, savedProfileHours: SAVED_PROFILE_HOURS },
-      scenarios: deps.provider.mode === "synthetic" ? SYNTHETIC_SCENARIOS : [],
+      scenarios: mode === "synthetic" ? SYNTHETIC_SCENARIOS : [],
       safeguards: PILOT_SAFEGUARDS,
     };
   }
 
   async function status(adminId: string) {
-    return serial(async () => ({ ...view(await load(), adminId), stores: await deps.stores() }));
+    return serial(async () => { const r = await load(); return { ...view(r, adminId), stores: await storesFor(r) }; });
   }
 
-  async function setEnabled(adminId: string, enabled: boolean) {
+  async function setEnabled(adminId: string, enabled: boolean, mode: unknown = "synthetic") {
     devOnly();
     return serial(async () => {
       const r = await load();
-      if (!enabled) { await dropContext(r, adminId, "Saved profile deleted (test turned off)"); r.consent = null; r.signIn = null; }
+      if (!enabled) { await dropContext(r, adminId, "Saved profile deleted (test turned off)"); r.consent = null; r.signIn = null; r.inspection = null; }
+      else {
+        const m = mode === "live" ? "live" : "synthetic";
+        if (m === "live") providerFor("live");
+        if (r.enabled && modeOf(r) !== m) throw err("mode_locked", "Turn the test off before switching between Synthetic and Live");
+        if (modeOf(r) !== m) { r.consent = null; r.inspection = null; r.approval = null; r.lastResult = null; }
+        r.mode = m;
+      }
       r.enabled = enabled; r.enabledBy = enabled ? adminId : null; r.enabledAt = enabled ? now().toISOString() : null;
-      log(r, adminId, enabled ? "Turned the test on" : "Turned the test off");
+      log(r, adminId, enabled ? `Turned the test on (${modeOf(r) === "live" ? "Live" : "Synthetic"})` : "Turned the test off");
       await deps.store.save(r); emit(enabled ? "enabled" : "disabled");
       return view(r, adminId);
     });
@@ -184,11 +254,12 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       if (r.context || r.signIn) throw err("profile_exists", "Disconnect and delete the saved profile before changing consent");
       const storeId = typeof input.storeId === "string" ? input.storeId : "";
       const salesId = typeof input.salesId === "string" ? input.salesId.trim() : "";
-      const store = (await deps.stores()).find(s => s.storeId === storeId);
+      const store = (await storesFor(r)).find(s => s.storeId === storeId);
       if (!store) throw err("bad_store", "Select one store", 400);
       if (!/^\d{5,7}$/.test(salesId) || salesId !== store.salesId) throw err("sales_id_mismatch", "The typed Sales ID does not exactly match the selected store", 400);
+      if ((await storesFor(r)).filter(s => s.salesId === salesId).length > 1) throw err("ambiguous_store", "More than one Hub store uses this Sales ID; fix the store records first", 409);
       r.consent = { by: adminId, at: now().toISOString(), storeId, salesId, storeName: store.storeName };
-      r.lastResult = null;
+      r.lastResult = null; r.inspection = null; r.approval = null;
       log(r, adminId, `Consent recorded for Sales ID ${salesId}`);
       await deps.store.save(r); emit("consent");
       return view(r, adminId);
@@ -201,8 +272,8 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       const r = await load(); needEnabled(r); needOwner(r, adminId);
       if (r.context) throw err("profile_exists", "A saved profile already exists");
       await needSameStore(r, adminId);
-      await needFreeTime();
-      const contextId = await deps.provider.createContext();
+      await needFreeTime(r);
+      const contextId = await prov(r).createContext();
       r.context = {
         contextId, createdBy: adminId, createdAt: now().toISOString(), signedInAt: null, signInSessionIds: [],
         expiresAt: new Date(now().getTime() + UNUSED_PROFILE_MINUTES * 60_000).toISOString(),
@@ -220,11 +291,13 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       if (!r.context) throw err("profile_required", "Create the dedicated saved profile first");
       if (r.signIn) throw err("busy", "A sign-in session is already open");
       await needSameStore(r, adminId);
-      await needFreeTime();
-      const { sessionId } = await deps.provider.startSignIn(r.context.contextId);
+      await needFreeTime(r);
+      let sessionId: string;
+      try { ({ sessionId } = await prov(r).startSignIn(r.context.contextId)); }
+      catch (e) { await dropContext(r, adminId, "Sign-in could not open; saved profile deleted"); await deps.store.save(r); emit("signin_failed"); throw e; }
       const startedAt = now();
       r.signIn = { sessionId, startedBy: adminId, startedAt: startedAt.toISOString(), expiresAt: new Date(startedAt.getTime() + SIGNIN_SESSION_SECONDS * 1000).toISOString() };
-      r.context.signInSessionIds = [...r.context.signInSessionIds, sessionId].slice(-5);
+      r.context!.signInSessionIds = [...r.context!.signInSessionIds, sessionId].slice(-5);
       await deps.store.save(r);
       let takeover;
       try { takeover = await link(r, sessionId); }
@@ -236,9 +309,9 @@ export function createChipplyReportPilot(deps: PilotDeps) {
   }
 
   async function link(r: PilotRecord, sessionId: string) {
-    const url = await deps.provider.takeoverLink(sessionId, TAKEOVER_LINK_SECONDS);
+    const url = await prov(r).takeoverLink(sessionId, TAKEOVER_LINK_SECONDS);
     const expiresAt = new Date(Math.min(now().getTime() + TAKEOVER_LINK_SECONDS * 1000, new Date(r.signIn!.expiresAt).getTime())).toISOString();
-    return { url, expiresAt, synthetic: deps.provider.mode === "synthetic" };
+    return { url, expiresAt, synthetic: prov(r).mode === "synthetic" };
   }
 
   async function reissueLink(adminId: string) {
@@ -251,26 +324,29 @@ export function createChipplyReportPilot(deps: PilotDeps) {
     });
   }
 
-  /** Closes session 1. Browserbase saves the profile on close; the Hub cannot see whether sign-in succeeded — the fetch finds out. */
+  /** Closes session 1. The provider saves the profile when the session ends; the Hub cannot see whether sign-in succeeded — the read finds out. */
   async function finishSignIn(adminId: string) {
     devOnly();
     return serial(async () => {
       const r = await load();
       if (!r.signIn) throw err("not_active", "No sign-in session is open", 404);
       if (r.signIn.startedBy !== adminId) throw err("forbidden", "Only the admin who started this sign-in can finish it", 403);
-      await deps.provider.closeSignIn(r.signIn.sessionId);
+      const { ended } = await prov(r).closeSignIn(r.signIn.sessionId);
       r.signIn = null;
       const t = now();
       r.context!.signedInAt = t.toISOString();
       r.context!.expiresAt = new Date(t.getTime() + SAVED_PROFILE_HOURS * 3_600_000).toISOString();
-      log(r, adminId, "Sign-in session closed; browser state saved to the dedicated profile");
+      log(r, adminId, ended ? "Sign-in session closed; the provider confirmed it ended and saved the profile"
+        : "Sign-in session close requested; the provider has not confirmed it ended yet — the first read will show whether the sign-in was saved");
       await deps.store.save(r); emit("signin_finished");
       return view(r, adminId);
     });
   }
 
+  const record = (r: PilotRecord, o: FetchOutcome) => { r.lastResult = o; r.history = [o, ...(r.history ?? [])].slice(0, 10); };
+
   /** Session 2: a new headless session reads one exact Sales ID. No live view, no person involved. */
-  async function fetchReport(adminId: string, input: { salesId?: unknown; scenario?: unknown }) {
+  async function fetchReport(adminId: string, input: { salesId?: unknown; scenario?: unknown; mode?: unknown }) {
     devOnly();
     return serial(async () => {
       const r = await load(); needEnabled(r);
@@ -279,60 +355,118 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       if (salesId !== consent.salesId) throw err("sales_id_mismatch", "Type the consented Sales ID exactly to fetch", 400);
       if (r.signIn) throw err("signin_open", "Finish the sign-in session first; the fetch always uses a separate session");
       if (!r.context?.signedInAt) throw err("signin_required", "Sign in once and Finish before fetching");
-      const scenario = (SYNTHETIC_SCENARIOS.map(s => s.value) as string[]).includes(String(input.scenario ?? "finalized"))
-        ? (String(input.scenario ?? "finalized") as SyntheticScenario) : null;
-      if (!scenario) throw err("bad_scenario", "Unknown synthetic scenario", 400);
+      const live = modeOf(r) === "live";
+      let scenario: SyntheticScenario | null = null;
+      if (!live) {
+        scenario = (SYNTHETIC_SCENARIOS.map(s => s.value) as string[]).includes(String(input.scenario ?? "finalized"))
+          ? (String(input.scenario ?? "finalized") as SyntheticScenario) : null;
+        if (!scenario) throw err("bad_scenario", "Unknown synthetic scenario", 400);
+      }
+      const mode: "inspect" | "extract" = input.mode === "inspect" ? "inspect" : "extract";
+      const approval = r.approval && r.approval.salesId === salesId ? r.approval : null;
+      if (live && mode === "extract" && !approval) throw err("inspection_required", "Run the read-only inspection and approve what it saw before reading the report");
       await needSameStore(r, adminId);
-      await needFreeTime();
+      await needFreeTime(r);
 
       const at = now().toISOString();
-      let outcome: FetchOutcome;
       let fetchSessionId: string | null = null;
+      const fail = (stop: Stop): FetchOutcome => ({ ok: false, at, salesId, fetchSessionRef: ref(fetchSessionId), stop });
       try {
-        const { sessionId, snapshot } = await deps.provider.fetchReport(r.context.contextId, salesId, scenario);
-        fetchSessionId = sessionId;
-        if (r.context.signInSessionIds.includes(sessionId)) {
-          outcome = { ok: false, at, salesId, fetchSessionRef: ref(sessionId), stop: { code: "session_reuse", message: "The fetch did not run in a new session. Stopped." } };
-        } else {
-          const checked = checkSnapshot(snapshot, { salesId, storeName: consent.storeName });
-          if (!checked.ok) {
-            outcome = { ok: false, at, salesId, fetchSessionRef: ref(sessionId), stop: checked.stop };
-          } else {
+        const res = await prov(r).fetchReport(r.context.contextId, {
+          salesId, storeName: consent.storeName, mode, accountMarker: approval?.accountMarker ?? null, scenario,
+        });
+        fetchSessionId = res.sessionId;
+        if (r.context.signInSessionIds.includes(res.sessionId)) {
+          const o = fail({ code: "session_reuse", message: "The read did not run in a new session. Stopped." });
+          record(r, o); log(r, adminId, "Read stopped: session_reuse"); await deps.store.save(r); emit("fetch_stopped");
+          return o;
+        }
+        if (mode === "inspect") {
+          r.inspection = { at, by: adminId, salesId, fetchSessionRef: ref(res.sessionId), result: res.inspection };
+          r.approval = null;
+          if (res.inspection.stop?.code === "login_challenge") r.context.signedInAt = null;
+          log(r, adminId, res.inspection.stop ? `Inspection stopped: ${res.inspection.stop.code}` : `Read-only inspection reached the Fundraising page for Sales ID ${salesId}`);
+          await deps.store.save(r); emit(res.inspection.stop ? "inspect_stopped" : "inspect_ok");
+          return { inspected: true as const, at, salesId, inspection: r.inspection };
+        }
+        let outcome: FetchOutcome;
+        if (!res.snapshot) outcome = fail(res.inspection.stop ?? { code: "path_not_verified", message: "The Fundraising page was not reached. Stopped." });
+        else {
+          const checked = checkSnapshot(res.snapshot, { salesId, storeName: consent.storeName, requireAccount: live });
+          if (!checked.ok) outcome = fail(checked.stop);
+          else {
             const f = checked.facts;
             outcome = {
               ok: true, at,
               draft: {
                 ref: draftReference(f), storeId: consent.storeId, salesId: f.salesId, storeName: f.storeName,
-                source: { kind: "chipply_fundraising_report", host: PILOT_ALLOWED_DOMAINS[0], mode: deps.provider.mode, fetchedAt: at, fetchSessionRef: ref(sessionId)! },
+                source: {
+                  kind: "chipply_fundraising_report", host: PILOT_ALLOWED_DOMAINS[0], mode: prov(r).mode, fetchedAt: at, fetchSessionRef: ref(res.sessionId)!,
+                  path: res.inspection.steps.length ? res.inspection.steps[res.inspection.steps.length - 1].page : null,
+                  pathApprovedBy: approval ? `${approval.by} ${approval.at}` : null,
+                },
                 report: { title: f.reportTitle, status: "finalized", finalizedAt: f.finalizedAt, fundraisingTotal: f.fundraisingTotal },
                 payeeNotes: f.payeeNotes, closeEmailAmountUsed: false, staffReviewRequired: true, paymentStaged: false,
               },
             };
           }
         }
+        if (!outcome.ok && outcome.stop.code === "login_challenge") r.context.signedInAt = null; // saved state no longer works
+        record(r, outcome);
+        log(r, adminId, outcome.ok ? `Fetched Fundraising Report draft for Sales ID ${salesId}` : `Fetch stopped: ${outcome.stop.code}`);
+        await deps.store.save(r); emit(outcome.ok ? "fetch_ok" : "fetch_stopped");
+        return outcome;
       } catch (e) {
         const code = e instanceof ReportBrowserError && ["provider_policy", "plan_limit", "rate_limited", "unauthorized"].includes(e.code) ? "provider_policy" : "provider_error";
-        outcome = { ok: false, at, salesId, fetchSessionRef: ref(fetchSessionId), stop: { code, message: code === "provider_policy" ? "The browser provider refused the session (policy or limit). Stopped." : "The browser provider failed. Stopped." } };
+        const o = fail({ code, message: code === "provider_policy" ? "The browser provider refused the session (policy or limit). Stopped." : "The browser provider failed. Stopped." });
+        record(r, o);
+        log(r, adminId, `${mode === "inspect" ? "Inspection" : "Fetch"} stopped: ${code}`);
+        await deps.store.save(r); emit("fetch_stopped");
+        return o;
       }
-      if (!outcome.ok && outcome.stop.code === "login_challenge") r.context.signedInAt = null; // saved state no longer works
-      r.lastResult = outcome;
-      log(r, adminId, outcome.ok ? `Fetched Fundraising Report draft for Sales ID ${salesId}` : `Fetch stopped: ${outcome.stop.code}`);
-      await deps.store.save(r); emit(outcome.ok ? "fetch_ok" : "fetch_stopped");
-      return outcome;
     });
   }
 
-  /** Any admin may disconnect: closes any open session, deletes the profile and clears consent. */
+  /**
+   * Live mode: after reviewing the inspection, the consenting admin confirms
+   * the page is the right report for this Sales ID and names the dealer/account
+   * text shown on it. Every later read must see that text again.
+   */
+  async function approveInspection(adminId: string, input: { accountMarker?: unknown; confirmed?: unknown }) {
+    devOnly();
+    return serial(async () => {
+      const r = await load(); needEnabled(r);
+      const consent = needOwner(r, adminId);
+      const ins = r.inspection;
+      if (!ins || ins.salesId !== consent.salesId) throw err("inspection_required", "Run the read-only inspection for this Sales ID first");
+      if (input.confirmed !== true) throw err("not_confirmed", "Tick the confirmation first", 400);
+      const res = ins.result;
+      if (!res.reachedReport || res.stop) throw err("inspection_incomplete", "The inspection did not reach the Fundraising page cleanly; it cannot be approved");
+      if (!res.parsed || res.parsed.salesIds.length !== 1 || res.parsed.salesIds[0] !== consent.salesId) {
+        throw err("inspection_identity", "The inspection did not show exactly this Sales ID on the page; it cannot be approved");
+      }
+      const marker = typeof input.accountMarker === "string" ? input.accountMarker.trim() : "";
+      if (marker.length < 3 || marker.length > 80) throw err("bad_marker", "Type the dealer/account name exactly as shown on the page (3–80 characters)", 400);
+      const seen = [...res.headings, ...res.topLines].some(l => normText(l).includes(normText(marker)));
+      if (!seen) throw err("marker_not_seen", "That dealer/account text does not appear in what the inspection saw", 400);
+      r.approval = { by: adminId, at: now().toISOString(), salesId: consent.salesId, accountMarker: marker, inspectionAt: ins.at };
+      log(r, adminId, `Approved the inspected report path for Sales ID ${consent.salesId}`);
+      await deps.store.save(r); emit("inspection_approved");
+      return view(r, adminId);
+    });
+  }
+
+  /** Any admin may disconnect: closes any open session, deletes the profile (verified at the provider) and clears consent. */
   async function disconnect(adminId: string) {
     devOnly();
     return serial(async () => {
       const r = await load();
       await dropContext(r, adminId, "Disconnected; saved profile deleted");
-      if (r.consent) { r.consent = null; log(r, adminId, "Consent cleared"); }
+      if (r.consent) { r.consent = null; r.inspection = null; log(r, adminId, "Consent cleared"); }
       await deps.store.save(r); emit("disconnected");
       return view(r, adminId);
     });
   }
 
-  return { status, setEnabled, giveConsent, createProfile, startSignIn, reissueLink, finishSignIn, fetchReport, disconnect };
+  return { status, setEnabled, giveConsent, createProfile, startSignIn, reissueLink, finishSignIn, fetchReport, approveInspection, disconnect };
 }

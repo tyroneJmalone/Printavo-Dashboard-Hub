@@ -38,6 +38,8 @@ export interface SessionBody {
 }
 
 export class ReportBrowserError extends Error {
+  /** HTTP status Browserbase returned, when the error came from its API. */
+  httpStatus?: number;
   constructor(public code: string, message: string, public status = 409) { super(message); }
 }
 
@@ -150,7 +152,9 @@ export function createBrowserbaseClient(deps: BrowserbaseDeps) {
     if (!res.ok) {
       let msg = "";
       try { msg = scrub(String(((await res.json()) as { message?: unknown }).message ?? "")); } catch { /* no body */ }
-      throw new ReportBrowserError("api_error", `Browserbase returned ${res.status}${msg ? `: ${msg}` : ""}`, 502);
+      const e = new ReportBrowserError("api_error", `Browserbase returned ${res.status}${msg ? `: ${msg}` : ""}`, 502);
+      e.httpStatus = res.status;
+      throw e;
     }
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;

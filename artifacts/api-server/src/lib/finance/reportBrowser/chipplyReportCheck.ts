@@ -9,7 +9,7 @@ import { PILOT_ALLOWED_DOMAINS, type PageSnapshot } from "./chipplyReportProvide
 export interface Stop { code: StopCode; message: string }
 export type StopCode =
   | "login_challenge" | "unapproved_redirect" | "missing_report" | "changed_store" | "not_finalized"
-  | "ambiguous" | "provider_policy" | "provider_error" | "session_reuse";
+  | "ambiguous" | "provider_policy" | "provider_error" | "session_reuse" | "path_not_verified" | "wrong_account";
 
 export interface ReportFacts {
   salesId: string;
@@ -30,7 +30,7 @@ function hostAllowed(url: string): boolean {
   } catch { return false; }
 }
 
-export function checkSnapshot(s: PageSnapshot, expected: { salesId: string; storeName: string }): { ok: true; facts: ReportFacts } | { ok: false; stop: Stop } {
+export function checkSnapshot(s: PageSnapshot, expected: { salesId: string; storeName: string; requireAccount?: boolean }): { ok: true; facts: ReportFacts } | { ok: false; stop: Stop } {
   const stop = (code: StopCode, message: string) => ({ ok: false as const, stop: { code, message } });
   for (const u of [...(s.redirectChain ?? []), s.finalUrl]) {
     if (!hostAllowed(u)) return stop("unapproved_redirect", "The page went to a domain outside manage.chipply.com. Stopped without reading it.");
@@ -42,6 +42,8 @@ export function checkSnapshot(s: PageSnapshot, expected: { salesId: string; stor
   const ids = [...new Set((s.salesIds ?? []).map(x => x.trim()))];
   if (ids.length !== 1) return stop("ambiguous", `The page showed ${ids.length === 0 ? "no" : "more than one"} Sales ID. Stopped.`);
   if (ids[0] !== expected.salesId) return stop("changed_store", "The page's Sales ID does not match the confirmed Sales ID.");
+  if (s.urlEventId !== undefined && s.urlEventId !== expected.salesId) return stop("changed_store", "The page address's event id does not match the confirmed Sales ID.");
+  if (expected.requireAccount && s.accountMarkerSeen !== true) return stop("wrong_account", "The approved Mint dealer/account name was not visible on the report page. Stopped.");
   if (!s.storeName || norm(s.storeName) !== norm(expected.storeName)) return stop("changed_store", "The store name on the report does not match the selected store.");
   if (s.status !== "finalized") return stop("not_finalized", "The Fundraising Report is not finalized.");
   if (!s.fundraisingTotal || !/^\d{1,7}\.\d{2}$/.test(s.fundraisingTotal)) return stop("ambiguous", "The fundraising total could not be read unambiguously.");

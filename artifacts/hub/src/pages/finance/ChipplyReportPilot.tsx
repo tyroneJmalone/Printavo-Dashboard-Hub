@@ -3,24 +3,37 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
-import { AlertTriangle, CheckCircle2, ExternalLink, FileSearch, KeyRound, Loader2, LogIn, Power, ShieldCheck, Trash2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, Eye, FileSearch, KeyRound, Loader2, LogIn, Power, ShieldCheck, Trash2, XCircle } from "lucide-react";
 
 /**
  * Saved-session Chipply report test (development only, admin only, off by
- * default). Synthetic in this build. The takeover link lives only in this
- * component's memory: never in storage, the URL bar or the query cache.
+ * default). Synthetic or Live (chosen when turning it on). The takeover link
+ * lives only in this component's memory: never in storage, the URL bar or the
+ * query cache. Live reads start with a read-only inspection the admin approves.
  */
 type Stop = { code: string; message: string };
 type Draft = {
   ref: string; storeId: string; salesId: string; storeName: string;
-  source: { kind: string; host: string; mode: string; fetchedAt: string; fetchSessionRef: string };
+  source: { kind: string; host: string; mode: string; fetchedAt: string; fetchSessionRef: string; path: string | null; pathApprovedBy: string | null };
   report: { title: string; status: string; finalizedAt: string | null; fundraisingTotal: string };
   payeeNotes: { text: string | null; untrusted: true; instructionLike: boolean };
   closeEmailAmountUsed: false; staffReviewRequired: true; paymentStaged: false;
 };
 type Outcome = { ok: true; at: string; draft: Draft } | { ok: false; at: string; salesId: string; stop: Stop; fetchSessionRef: string | null };
+type Inspection = {
+  reachedReport: boolean; steps: Array<{ page: string; note: string }>; pageTitle: string | null; headings: string[]; topLines: string[];
+  salesIdLines: string[]; fundraisingLines: string[]; notesLines: string[]; nameOnlyLinksIgnored: number; offSiteLinksIgnored: number;
+  parsed: { salesIds: string[]; storeName: string | null; status: string | null; finalizedAt: string | null; fundraisingTotal: string | null; notesFound: boolean } | null;
+  stop: Stop | null;
+};
 type PilotStatus = {
-  mode: "synthetic"; liveAvailable: boolean; liveBlockedReason: string;
+  mode: "synthetic" | "live"; liveAvailable: boolean; liveBlockedReason: string | null;
+  history: Outcome[];
+  inspection: { at: string; by: string; salesId: string; fetchSessionRef: string | null; result: Inspection } | null;
+  approval: { by: string; at: string; salesId: string; accountMarker: string; inspectionAt: string } | null;
+  inspectionRequired: boolean;
+  pendingDeletes: Array<{ ref: string; since: string; lastTry: string }>;
+  expiryNote: string;
   enabled: boolean; enabledBy: string | null; enabledAt: string | null;
   consent: { by: string; at: string; storeId: string; salesId: string; storeName: string; yours: boolean } | null;
   profile: { ref: string; createdAt: string; createdBy: string; signedInAt: string | null; expiresAt: string; signInSessions: number } | null;
@@ -72,24 +85,29 @@ export function ChipplyReportPilot() {
   const [ack, setAck] = useState(false);
   const [fetchSalesId, setFetchSalesId] = useState("");
   const [scenario, setScenario] = useState("finalized");
+  const [mode, setMode] = useState<"synthetic" | "live">("synthetic");
+  const [marker, setMarker] = useState("");
+  const [approveAck, setApproveAck] = useState(false);
   const refresh = () => cache.invalidateQueries({ queryKey: KEY });
   const onError = (e: unknown) => { toast({ title: "Not completed", description: errText(e), variant: "destructive" }); refresh(); };
   const m = <T,>(fn: () => Promise<T>, after?: (r: T) => void) => ({ mutationFn: fn, onSuccess: (r: T) => { after?.(r); refresh(); }, onError });
 
-  const enable = useMutation(m(() => post("/enable", { enabled: !q.data?.enabled })));
+  const enable = useMutation(m(() => post("/enable", { enabled: !q.data?.enabled, mode })));
   const consent = useMutation(m(() => post("/consent", { storeId, salesId: consentSalesId, acknowledged: ack }), () => { setAck(false); }));
   const profile = useMutation(m(() => post("/profile")));
   const start = useMutation(m(() => post<{ takeover: Takeover }>("/signin/start"), (r) => setTakeover(r.takeover)));
   const relink = useMutation(m(() => post<{ takeover: Takeover }>("/signin/link"), (r) => setTakeover(r.takeover)));
   const finish = useMutation(m(() => post("/signin/finish"), () => setTakeover(null)));
   const fetchIt = useMutation(m(() => post<Outcome>("/fetch", { salesId: fetchSalesId, scenario })));
+  const inspect = useMutation(m(() => post("/fetch", { salesId: fetchSalesId, mode: "inspect" })));
+  const approve = useMutation(m(() => post("/inspection/approve", { accountMarker: marker, confirmed: approveAck }), () => setApproveAck(false)));
   const disconnect = useMutation(m(() => post("/disconnect"), () => { setTakeover(null); toast({ title: "Disconnected", description: "Any open session was closed and the saved profile deleted." }); }));
 
   const s = q.data;
   const signInLeft = useCountdown(s?.signIn?.expiresAt);
   const linkLeft = useCountdown(takeover?.expiresAt);
   const profileLeft = useCountdown(s?.profile?.expiresAt);
-  const busy = [enable, consent, profile, start, relink, finish, fetchIt, disconnect].some(x => x.isPending);
+  const busy = [enable, consent, profile, start, relink, finish, fetchIt, inspect, approve, disconnect].some(x => x.isPending);
 
   if (q.isLoading) return <div className="px-4 py-6 text-sm text-slate-400 flex items-center"><Loader2 size={14} className="animate-spin mr-2" /> Loading saved-session test…</div>;
   if (q.isError || !s) return <p className="px-4 py-6 text-sm text-red-300">Could not load the saved-session test.</p>;
@@ -105,18 +123,30 @@ export function ChipplyReportPilot() {
         <div>
           <p className="text-sm font-semibold text-white flex items-center gap-2">
             <FileSearch size={14} className="text-[#059669]" /> Saved-session report test
-            <span className="text-[10px] uppercase tracking-wide font-semibold rounded px-1.5 py-0.5 bg-amber-500/15 text-amber-300">Synthetic</span>
+            <span className={`text-[10px] uppercase tracking-wide font-semibold rounded px-1.5 py-0.5 ${s.enabled && s.mode === "live" ? "bg-red-500/15 text-red-300" : "bg-amber-500/15 text-amber-300"}`}>{s.enabled && s.mode === "live" ? "Live · dev" : "Synthetic"}</span>
             <span className={`text-[10px] uppercase tracking-wide font-semibold rounded px-1.5 py-0.5 ${s.enabled ? "bg-[#059669]/20 text-[#34d399]" : "bg-slate-800 text-slate-400"}`}>{s.enabled ? "On" : "Off"}</span>
           </p>
           <p className="text-xs text-slate-400 mt-0.5 max-w-2xl">
-            Two separate short sessions: you sign in to Chipply once and close; later a new headless session reads one confirmed Sales ID's finalized Fundraising Report and payee notes. {s.liveBlockedReason}.
+            Two separate short sessions: you sign in to Chipply once and close; later a new headless session reads one confirmed Sales ID's finalized Fundraising Report and payee notes.
+            {s.liveBlockedReason ? ` ${s.liveBlockedReason}.` : ""}
           </p>
+          {s.pendingDeletes.length > 0 && (
+            <p className="text-xs text-red-300 mt-1 flex items-center gap-1" data-testid="text-pilot-pending-delete">
+              <AlertTriangle size={12} /> {s.pendingDeletes.length} saved profile deletion{s.pendingDeletes.length > 1 ? "s" : ""} not yet confirmed by Browserbase (…{s.pendingDeletes.map(p => p.ref).join(", …")}). The Hub retries each time this page loads.
+            </p>
+          )}
         </div>
         <div className="flex gap-2">
           {(s.profile || s.consent || s.signIn) && (
             <Button size="sm" variant="destructive" disabled={busy} onClick={() => disconnect.mutate()} data-testid="button-pilot-disconnect">
               <Trash2 size={13} className="mr-1.5" /> Disconnect &amp; delete profile
             </Button>
+          )}
+          {!s.enabled && (
+            <select value={mode} onChange={e => setMode(e.target.value as "synthetic" | "live")} className="bg-slate-950 border border-slate-700 rounded-md px-2 py-1 text-xs text-white" data-testid="select-pilot-mode">
+              <option value="synthetic">Synthetic (no network)</option>
+              <option value="live" disabled={!s.liveAvailable}>Live Chipply (development)</option>
+            </select>
           )}
           <Button size="sm" variant="outline" disabled={busy} onClick={() => enable.mutate()}
             className="border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white" data-testid="button-pilot-enable">
@@ -202,19 +232,38 @@ export function ChipplyReportPilot() {
           </Step>
 
           <Step n={4} title={`Session 2 · Headless read (${s.limits.fetchMinutes} min max)`} done={!!s.lastResult?.ok}>
-            <p className="text-xs text-slate-400">A new session with no live view reads only the Fundraising Report and payee notes for the consented Sales ID.</p>
+            <p className="text-xs text-slate-400">A new session with no live view reads only the Fundraising Report and payee notes for the consented Sales ID.
+              {s.mode === "live" && " It starts at Chipply's front page and follows only links the site shows for this exact Sales ID (store → Reports → Fundraising). It never types, clicks buttons or changes settings."}</p>
             <div className="flex flex-wrap gap-2">
               <input value={fetchSalesId} onChange={e => setFetchSalesId(e.target.value)} placeholder="Type Sales ID again" inputMode="numeric"
                 className={`${input} w-40 font-mono`} data-testid="input-pilot-fetch-sales-id" />
-              <select value={scenario} onChange={e => setScenario(e.target.value)} className={`${input} flex-1 min-w-[12rem]`} data-testid="select-pilot-scenario">
-                {s.scenarios.map(o => <option key={o.value} value={o.value}>Synthetic: {o.label}</option>)}
-              </select>
-              <Button size="sm" disabled={busy || !mine || !s.profile?.signedInAt || !!s.signIn || !fetchSalesId} onClick={() => fetchIt.mutate()}
+              {s.mode === "synthetic" && (
+                <select value={scenario} onChange={e => setScenario(e.target.value)} className={`${input} flex-1 min-w-[12rem]`} data-testid="select-pilot-scenario">
+                  {s.scenarios.map(o => <option key={o.value} value={o.value}>Synthetic: {o.label}</option>)}
+                </select>
+              )}
+              {s.mode === "live" && (
+                <Button size="sm" variant="outline" disabled={busy || !mine || !s.profile?.signedInAt || !!s.signIn || !fetchSalesId} onClick={() => inspect.mutate()}
+                  className="border-slate-700 text-slate-200 hover:bg-slate-800 hover:text-white" data-testid="button-pilot-inspect">
+                  {inspect.isPending ? <Loader2 size={13} className="mr-1.5 animate-spin" /> : <Eye size={13} className="mr-1.5" />} Run read-only inspection
+                </Button>
+              )}
+              <Button size="sm" disabled={busy || !mine || !s.profile?.signedInAt || !!s.signIn || !fetchSalesId || s.inspectionRequired} onClick={() => fetchIt.mutate()}
                 className="bg-[#059669] hover:bg-[#047857] text-white" data-testid="button-pilot-fetch">
                 {fetchIt.isPending ? <Loader2 size={13} className="mr-1.5 animate-spin" /> : <FileSearch size={13} className="mr-1.5" />} Read report
               </Button>
             </div>
+            {s.mode === "live" && s.inspectionRequired && <p className="text-[11px] text-amber-300">Read report unlocks after you review and approve an inspection for this Sales ID.</p>}
+            {s.mode === "live" && s.inspection && (
+              <InspectionView ins={s.inspection} approval={s.approval} mine={mine} busy={busy}
+                marker={marker} setMarker={setMarker} ack={approveAck} setAck={setApproveAck} onApprove={() => approve.mutate()} />
+            )}
             {s.lastResult && <Result o={s.lastResult} />}
+            {s.history.length > 1 && (
+              <ul className="space-y-0.5" data-testid="list-pilot-history">
+                {s.history.slice(1).map((h, i) => <li key={i} className="text-[11px] text-slate-500">{when(h.at)} · {h.ok ? `draft ${h.draft.ref}` : `stopped: ${h.stop.code.replace(/_/g, " ")}`}</li>)}
+              </ul>
+            )}
           </Step>
         </div>
       )}
@@ -223,11 +272,14 @@ export function ChipplyReportPilot() {
         <ul className="space-y-1">
           {s.safeguards.map(g => <li key={g} className="text-xs text-slate-300 flex gap-1.5"><ShieldCheck size={12} className="text-[#059669] mt-0.5 shrink-0" />{g}</li>)}
         </ul>
-        {s.events.length > 0 && (
-          <ul className="space-y-0.5" data-testid="list-pilot-events">
-            {s.events.slice(0, 6).map((e, i) => <li key={i} className="text-[11px] text-slate-500">{when(e.at)} · {e.by} · {e.action}</li>)}
-          </ul>
-        )}
+        <div className="space-y-2">
+          <p className="text-[11px] text-slate-400" data-testid="text-pilot-expiry-note">{s.expiryNote}</p>
+          {s.events.length > 0 && (
+            <ul className="space-y-0.5" data-testid="list-pilot-events">
+              {s.events.slice(0, 8).map((e, i) => <li key={i} className="text-[11px] text-slate-500">{when(e.at)} · {e.by} · {e.action}</li>)}
+            </ul>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -254,7 +306,61 @@ function Result({ o }: { o: Outcome }) {
         <p className="text-slate-200 bg-slate-950/60 rounded px-2 py-1 mt-0.5 whitespace-pre-wrap break-words">{d.payeeNotes.text ?? "None"}</p>
         {d.payeeNotes.instructionLike && <p className="text-amber-300 flex items-center gap-1 mt-1"><AlertTriangle size={12} /> Notes contain instruction-like text. Staff must verify the payee independently.</p>}
       </div>
+      {d.source.path && <p className="text-[11px] text-slate-500">Page: <span className="font-mono">{d.source.path}</span>{d.source.pathApprovedBy ? ` · path approved by ${d.source.pathApprovedBy}` : ""}</p>}
       <p className="text-[11px] text-slate-500">Source: {d.source.host} ({d.source.mode}) · session …{d.source.fetchSessionRef} · {when(d.source.fetchedAt)} · staff review required · no payment, vendor or check staged</p>
+    </div>
+  );
+}
+
+function Lines({ label, lines }: { label: string; lines: string[] }) {
+  if (!lines.length) return null;
+  return (
+    <div>
+      <p className="text-[11px] text-slate-500">{label}</p>
+      <ul className="text-xs text-slate-200 bg-slate-950/60 rounded px-2 py-1 space-y-0.5 max-h-40 overflow-auto">{lines.map((l, i) => <li key={i} className="break-words">{l}</li>)}</ul>
+    </div>
+  );
+}
+
+function InspectionView(p: {
+  ins: NonNullable<PilotStatus["inspection"]>; approval: PilotStatus["approval"]; mine: boolean; busy: boolean;
+  marker: string; setMarker: (v: string) => void; ack: boolean; setAck: (v: boolean) => void; onApprove: () => void;
+}) {
+  const r = p.ins.result;
+  const approvable = r.reachedReport && !r.stop && r.parsed?.salesIds.length === 1 && r.parsed.salesIds[0] === p.ins.salesId;
+  return (
+    <div className="rounded-md border border-slate-700 bg-slate-900/60 px-3 py-2 space-y-2" data-testid="pilot-inspection">
+      <p className="text-sm font-semibold text-white flex items-center gap-1.5"><Eye size={14} /> Read-only inspection · {when(p.ins.at)}{p.ins.fetchSessionRef ? ` · session …${p.ins.fetchSessionRef}` : ""}</p>
+      <ol className="text-[11px] text-slate-400 list-decimal pl-4 space-y-0.5">
+        {r.steps.map((s, i) => <li key={i}><span className="font-mono text-slate-300">{s.page}</span> — {s.note}</li>)}
+      </ol>
+      <p className="text-[11px] text-slate-500">Ignored: {r.nameOnlyLinksIgnored} link(s) matching only the store name, {r.offSiteLinksIgnored} link(s) outside manage.chipply.com.</p>
+      {r.stop && <p className="text-xs text-red-300 flex items-center gap-1"><XCircle size={12} /> Stopped · {r.stop.code.replace(/_/g, " ")} — {r.stop.message}</p>}
+      {r.parsed && (
+        <p className="text-xs text-slate-300">
+          Read from page: Sales ID {r.parsed.salesIds.join(", ") || "none"} · store {r.parsed.storeName ?? "not found"} · status {r.parsed.status ?? "unknown"}{r.parsed.finalizedAt ? ` ${r.parsed.finalizedAt}` : ""} · fundraising {r.parsed.fundraisingTotal ? `$${r.parsed.fundraisingTotal}` : "not read"} · PROFIT CHECK notes {r.parsed.notesFound ? "found" : "not found"}
+        </p>
+      )}
+      <Lines label="Headings" lines={r.headings} />
+      <Lines label="Top of page" lines={r.topLines} />
+      <Lines label="Sales ID lines" lines={r.salesIdLines} />
+      <Lines label="Fundraising / status lines" lines={r.fundraisingLines} />
+      <Lines label="Notes lines" lines={r.notesLines} />
+      {p.approval ? (
+        <p className="text-xs text-[#34d399] flex items-center gap-1"><CheckCircle2 size={12} /> Approved by {p.approval.by} {when(p.approval.at)} · dealer/account text required on every read: “{p.approval.accountMarker}”</p>
+      ) : approvable && p.mine ? (
+        <div className="space-y-1.5">
+          <input value={p.marker} onChange={e => p.setMarker(e.target.value)} placeholder="Dealer/account name exactly as shown above"
+            className="bg-slate-950 border border-slate-700 rounded-md px-2 py-1 text-sm text-white w-full" data-testid="input-pilot-account-marker" />
+          <label className="flex gap-2 text-xs text-slate-300">
+            <input type="checkbox" checked={p.ack} onChange={e => p.setAck(e.target.checked)} className="mt-0.5" data-testid="checkbox-pilot-approve" />
+            This is Mint's Chipply account and the Fundraising page for exactly Sales ID {p.ins.salesId}. Later reads must see the same dealer/account text.
+          </label>
+          <Button size="sm" disabled={p.busy || !p.ack || p.marker.trim().length < 3} onClick={p.onApprove} className="bg-[#059669] hover:bg-[#047857] text-white" data-testid="button-pilot-approve">
+            Approve inspection
+          </Button>
+        </div>
+      ) : !approvable ? <p className="text-[11px] text-amber-300">This inspection cannot be approved. Nothing was staged.</p> : null}
     </div>
   );
 }

@@ -51,6 +51,18 @@ export const pgPilotStore: PilotStore = {
   },
 };
 
+/**
+ * Real Hub Chipply stores that staff already linked to a Sales ID (5–7 digit
+ * event id). Read-only; only id, Sales ID and name are returned.
+ */
+export async function liveChipplyStores(): Promise<Array<{ storeId: string; salesId: string; storeName: string }>> {
+  const { rows } = await pool.query<{ id: string; event_id: string; store_name: string }>(
+    `SELECT id, event_id, store_name FROM chipply_stores
+      WHERE archived = false AND event_id ~ '^[0-9]{5,7}$'
+      ORDER BY closed_at DESC NULLS LAST, store_name LIMIT 300`);
+  return rows.map(r => ({ storeId: r.id, salesId: r.event_id, storeName: r.store_name }));
+}
+
 /** Runs fn only if no other smoke test holds the lock; returns null when busy. */
 export async function withSmokeLock<T>(fn: () => Promise<T>): Promise<T | null> {
   const client = await pool.connect();

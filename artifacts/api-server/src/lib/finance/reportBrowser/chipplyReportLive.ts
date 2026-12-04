@@ -1,0 +1,272 @@
+import { createBrowserbaseClient, ReportBrowserError, scrub, type CdpSocket, type OpenSocket } from "./browserbase";
+import type { Stop } from "./chipplyReportCheck";
+import {
+  buildInspection, classify, countNameOnlyLinks, describeUrl, eventIdOf, onAllowedHost, parseReport, planHop, READ_PAGE_SCRIPT,
+  READY_SCRIPT, REPORT_PATH, toSnapshot, type Inspection, type PageRead, type ParsedReport,
+} from "./chipplyReportPage";
+import {
+  FETCH_SESSION_SECONDS, PILOT_SIGNIN_URL, pilotFetchSessionBody, pilotSignInSessionBody,
+  type FetchRequest, type PageSnapshot, type PilotProvider,
+} from "./chipplyReportProvider";
+
+/**
+ * LIVE provider for the saved-session Chipply report test.
+ * DEVELOPMENT ONLY; used only after an admin turns the test on in Live mode and
+ * records consent for one exact Sales ID. Every Browserbase call goes through
+ * the shared client (free-plan check, scrubbed errors, key never exposed).
+ *
+ * Session 1 (sign-in): dedicated profile with persist:true, allowlisted to
+ * manage.chipply.com. The Hub opens Chipply's front page and then sends
+ * nothing else — the person signs in (and handles any MFA) in the takeover
+ * view. The connection is held open because Browserbase ends a non-keep-alive
+ * session when it drops; "Finish" releases it, which is when Browserbase saves
+ * the profile.
+ *
+ * Session 2 (read): a NEW session on the same profile with persist:false and no
+ * live view. It opens Chipply's front page and only follows site-provided links
+ * carrying the exact Sales ID (see chipplyReportPage.ts). It reads visible text
+ * with a read-only script; it never types, clicks, submits, reads cookies,
+ * storage or field values, and it never changes a Chipply setting.
+ */
+
+const MAX_PAGES = 5;
+
+class Cdp {
+  private pending = new Map<number, (m: { error?: unknown; result?: any }) => void>();
+  private n = 0;
+  closed = false;
+  onClose: (() => void) | null = null;
+  constructor(private socket: CdpSocket) {
+    socket.onMessage((d) => {
+      try { const m = JSON.parse(d); if (typeof m.id === "number") { this.pending.get(m.id)?.(m); this.pending.delete(m.id); } } catch { /* not JSON */ }
+    });
+    socket.onError(() => {
+      if (this.closed) return;
+      this.closed = true;
+      for (const f of this.pending.values()) f({ error: {} });
+      this.pending.clear();
+      this.onClose?.();
+    });
+  }
+  call(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
+    if (this.closed) return Promise.reject(new ReportBrowserError("connect_failed", "The browser connection is closed"));
+    const id = ++this.n;
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => { this.pending.delete(id); reject(new ReportBrowserError("timeout", "Browser did not answer")); }, 20_000);
+      this.pending.set(id, (m) => { clearTimeout(t); m.error ? reject(new ReportBrowserError("cdp_error", "Browser refused a command")) : resolve(m.result ?? {}); });
+      this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+    });
+  }
+  close() { this.closed = true; try { this.socket.close(); } catch { /* closed */ } }
+}
+
+export interface LiveProviderDeps {
+  apiKey: string | undefined;
+  fetch: typeof fetch;
+  openSocket: OpenSocket;
+  isDeployment?: boolean;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotProvider {
+  const bb = createBrowserbaseClient({ apiKey: deps.apiKey, fetch: deps.fetch, openSocket: deps.openSocket, isDeployment: deps.isDeployment });
+  const sleep = deps.sleep ?? ((ms: number) => new Promise(r => setTimeout(r, ms)));
+  const signIns = new Map<string, Cdp>();
+  const guard = () => {
+    if (deps.isDeployment) throw new ReportBrowserError("unavailable", "Not available outside development", 404);
+    if (!deps.apiKey) throw new ReportBrowserError("not_configured", "BROWSERBASE_API_KEY is not set in development Secrets");
+  };
+
+  async function newSession(body: unknown) {
+    const plan = await bb.checkFreePlan();
+    const s = await bb.request<{ id?: string; connectUrl?: string; projectId?: string }>("POST", "/v1/sessions", body);
+    if (!s?.id) throw new ReportBrowserError("bad_response", "Browserbase did not create a browser", 502);
+    if (!s.connectUrl) { await bb.release(s.id).catch(() => undefined); throw new ReportBrowserError("bad_response", "Browserbase did not return a connection", 502); }
+    if (s.projectId && !plan.projectIds.includes(s.projectId)) { await bb.release(s.id).catch(() => undefined); throw new ReportBrowserError("bad_response", "Browser belongs to an unexpected project", 502); }
+    return { id: s.id, connectUrl: s.connectUrl };
+  }
+
+  async function attach(connectUrl: string) {
+    const socket = deps.openSocket(connectUrl);
+    const cdp = new Cdp(socket);
+    await socket.opened;
+    const targets = await cdp.call("Target.getTargets");
+    const page = (targets.targetInfos ?? []).find((t: { type?: string }) => t.type === "page");
+    if (!page?.targetId) { cdp.close(); throw new ReportBrowserError("cdp_error", "Browser has no tab to open"); }
+    const { sessionId: tab } = await cdp.call("Target.attachToTarget", { targetId: page.targetId, flatten: true });
+    return { cdp, tab: tab as string };
+  }
+
+  async function waitEnded(sessionId: string): Promise<boolean> {
+    for (let i = 0; i < 10; i++) {
+      try {
+        const s = await bb.request<{ status?: string }>("GET", `/v1/sessions/${encodeURIComponent(sessionId)}`);
+        if (s?.status && s.status !== "RUNNING" && s.status !== "PENDING") return s.status === "COMPLETED";
+      } catch { return false; }
+      await sleep(1000);
+    }
+    return false;
+  }
+
+  async function navigate(cdp: Cdp, tab: string, url: string) {
+    if (!onAllowedHost(url)) throw new ReportBrowserError("unapproved", "Refused to open an address outside manage.chipply.com");
+    const r = await cdp.call("Page.navigate", { url }, tab);
+    if (r?.errorText) throw new ReportBrowserError("navigation_failed", `The page did not load (${scrub(String(r.errorText)).slice(0, 60)})`);
+    let last = "";
+    for (let i = 0; i < 20; i++) {
+      await sleep(i === 0 ? 1500 : 1000);
+      const v = await cdp.call("Runtime.evaluate", { expression: READY_SCRIPT, returnByValue: true }, tab);
+      const now = String(v?.result?.value ?? "");
+      if (now.startsWith("complete|") && now === last && !now.endsWith("|0")) return;
+      last = now;
+    }
+  }
+
+  async function read(cdp: Cdp, tab: string): Promise<PageRead> {
+    const v = await cdp.call("Runtime.evaluate", { expression: READ_PAGE_SCRIPT, returnByValue: true }, tab);
+    const p = v?.result?.value as Partial<PageRead> | undefined;
+    if (!p || typeof p.url !== "string") throw new ReportBrowserError("cdp_error", "The page could not be read");
+    const arr = <T,>(x: unknown, n: number) => (Array.isArray(x) ? (x as T[]).slice(0, n) : []);
+    return {
+      url: p.url, title: String(p.title ?? "").slice(0, 150),
+      lines: arr<unknown>(p.lines, 400).map(String), headings: arr<unknown>(p.headings, 30).map(String),
+      links: arr<{ href?: unknown; text?: unknown }>(p.links, 800).map(l => ({ href: String(l?.href ?? ""), text: String(l?.text ?? "") })),
+      passwordFields: Number(p.passwordFields) || 0, challenge: p.challenge === true,
+    };
+  }
+
+  /** Walks Chipply's normal UI to the Fundraising page for one exact Sales ID. */
+  async function walk(cdp: Cdp, tab: string, req: FetchRequest) {
+    const steps: Inspection["steps"] = [];
+    const chain: string[] = [];
+    let nameOnly = 0, offSite = 0;
+    let target = PILOT_SIGNIN_URL;
+    let last: PageRead | null = null;
+    const stopWith = (stop: Stop) => ({ steps, chain, last, report: null as PageRead | null, summary: null as PageRead | null, stop, nameOnly, offSite });
+
+    for (let i = 0; i < MAX_PAGES; i++) {
+      await navigate(cdp, tab, target);
+      last = await read(cdp, tab);
+      chain.push(target, last.url);
+      const where = describeUrl(last.url, req.salesId);
+      if (!onAllowedHost(last.url)) { steps.push({ page: where, note: "Left the allowlist" }); return stopWith({ code: "unapproved_redirect", message: "The browser ended up outside manage.chipply.com. Stopped without reading it." }); }
+      const kind = classify(last);
+      if (kind !== "page") {
+        steps.push({ page: where, note: kind === "login" ? "Sign-in page" : "Challenge / verification page" });
+        return stopWith({ code: "login_challenge", message: kind === "login" ? "Chipply showed its sign-in page, so the saved sign-in did not carry over. Stopped; sign in again." : "Chipply showed a verification or challenge page. Stopped; it is never bypassed." });
+      }
+      nameOnly += countNameOnlyLinks(last, req.storeName, req.salesId);
+      const onReport = new URL(last.url).pathname.toLowerCase() === REPORT_PATH;
+      if (onReport) {
+        steps.push({ page: where, note: "Fundraising page (site link)" });
+        let summary: PageRead | null = null;
+        if (!last.lines.some(l => /profit\s*check/i.test(l))) {
+          const s = last.links.find(l => onAllowedHost(l.href) && /account\s*summary/i.test(l.text) && eventIdOf(l.href) === req.salesId);
+          if (s) {
+            const report = last;
+            await navigate(cdp, tab, s.href);
+            summary = await read(cdp, tab);
+            chain.push(s.href, summary.url);
+            steps.push({ page: describeUrl(summary.url, req.salesId), note: "Account Summary (site link, notes only)" });
+            if (!onAllowedHost(summary.url) || classify(summary) !== "page") summary = null;
+            last = report;
+          }
+        }
+        return { steps, chain, last, report: last, summary, stop: null as Stop | null, nameOnly, offSite };
+      }
+      const hop = planHop(last, req.salesId, chain);
+      offSite += hop.offSiteIgnored;
+      if (hop.kind === "stop") { steps.push({ page: where, note: "No safe next link" }); return stopWith(hop.stop); }
+      steps.push({ page: where, note: `Following ${hop.why}` });
+      target = hop.href;
+    }
+    return stopWith({ code: "path_not_verified", message: `The Fundraising page was not reached within ${MAX_PAGES} pages. Stopped.` });
+  }
+
+  return {
+    mode: "live",
+    async freeMinutesUsed() { guard(); return (await bb.checkFreePlan()).browserMinutesUsed; },
+    async createContext() {
+      guard();
+      const ctx = await bb.request<{ id?: string }>("POST", "/v1/contexts", {});
+      if (!ctx?.id) throw new ReportBrowserError("bad_response", "Browserbase did not create a browser profile", 502);
+      return ctx.id;
+    },
+    async deleteContext(contextId) {
+      guard();
+      const path = `/v1/contexts/${encodeURIComponent(contextId)}`;
+      try { await bb.request("DELETE", path); }
+      catch (e) { if (!(e instanceof ReportBrowserError && e.httpStatus === 404)) return { confirmed: false }; }
+      // Verify at the provider: the profile must now be gone.
+      try { await bb.request("GET", path); return { confirmed: false }; }
+      catch (e) { return { confirmed: e instanceof ReportBrowserError && e.httpStatus === 404 }; }
+    },
+    async startSignIn(contextId) {
+      guard();
+      const s = await newSession(pilotSignInSessionBody(contextId));
+      let cdp: Cdp | null = null;
+      try {
+        const a = await attach(s.connectUrl);
+        cdp = a.cdp;
+        const r = await cdp.call("Page.navigate", { url: PILOT_SIGNIN_URL }, a.tab);
+        if (r?.errorText) throw new ReportBrowserError("navigation_failed", "Chipply's sign-in page did not load");
+        // From here on the Hub sends nothing to this browser; it only holds the connection open.
+        const held = cdp;
+        held.onClose = () => { if (signIns.get(s.id) === held) signIns.delete(s.id); };
+        signIns.set(s.id, held);
+        return { sessionId: s.id };
+      } catch (e) {
+        cdp?.close();
+        await bb.release(s.id).catch(() => undefined);
+        throw e;
+      }
+    },
+    isSignInOpen(sessionId) { const c = signIns.get(sessionId); return !!c && !c.closed; },
+    async takeoverLink(sessionId, ttlSeconds) {
+      guard();
+      if (!signIns.has(sessionId)) throw new ReportBrowserError("not_active", "The sign-in browser is no longer open", 409);
+      const links = await bb.request<{ debuggerFullscreenUrl?: string }>("GET", `/v1/sessions/${encodeURIComponent(sessionId)}/debug?expiresIn=${ttlSeconds}`);
+      if (!links?.debuggerFullscreenUrl || !/^https:\/\//.test(links.debuggerFullscreenUrl)) throw new ReportBrowserError("bad_response", "Browserbase did not return a takeover link", 502);
+      return links.debuggerFullscreenUrl;
+    },
+    async closeSignIn(sessionId) {
+      const c = signIns.get(sessionId);
+      signIns.delete(sessionId);
+      c?.close();
+      try { await bb.release(sessionId); } catch { /* may already be over */ }
+      return { ended: await waitEnded(sessionId) };
+    },
+    async fetchReport(contextId, req) {
+      guard();
+      const s = await newSession(pilotFetchSessionBody(contextId));
+      let cdp: Cdp | null = null;
+      try {
+        const a = await attach(s.connectUrl);
+        cdp = a.cdp;
+        const run = withDeadline(walk(cdp, a.tab, req), (FETCH_SESSION_SECONDS - 15) * 1000);
+        const w = await run;
+        let parsed: ParsedReport | null = null;
+        let snapshot: PageSnapshot | null = null;
+        if (w.report) {
+          parsed = parseReport(w.report, w.summary, { storeName: req.storeName, accountMarker: req.accountMarker });
+          snapshot = toSnapshot(w.chain, w.report, parsed);
+        }
+        const inspection = buildInspection({
+          salesId: req.salesId, steps: w.steps, last: w.report ?? w.last, reached: !!w.report, parsed, stop: w.stop,
+          nameOnly: w.nameOnly, offSite: w.offSite,
+        });
+        return { sessionId: s.id, snapshot, inspection };
+      } finally {
+        cdp?.close();
+        await bb.release(s.id).catch(() => undefined);
+      }
+    },
+  };
+}
+
+async function withDeadline<T>(p: Promise<T>, ms: number): Promise<T> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([p, new Promise<never>((_, reject) => { t = setTimeout(() => reject(new ReportBrowserError("timeout", "The read session ran out of time")), ms); })]);
+  } finally { if (t) clearTimeout(t); }
+}

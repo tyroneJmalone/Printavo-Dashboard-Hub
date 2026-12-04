@@ -3,9 +3,10 @@ import { requireAdmin } from "../middlewares/requireStaff";
 import { logger } from "../lib/logger";
 import { createBrowserbaseClient, openGlobalWebSocket, ReportBrowserError, SMOKE_TIMEOUT_SECONDS, type SmokeResult } from "../lib/finance/reportBrowser/browserbase";
 import { CHIPPLY_ALLOWED_DOMAINS, createChipplySignIn, SAFEGUARDS, SIGNIN_SESSION_SECONDS, TAKEOVER_LINK_TTL_SECONDS } from "../lib/finance/reportBrowser/chipplySignIn";
-import { pgPilotStore, pgSignInStore, readLastSmoke, saveLastSmoke, withSmokeLock } from "../lib/finance/reportBrowser/store";
+import { liveChipplyStores, pgPilotStore, pgSignInStore, readLastSmoke, saveLastSmoke, withSmokeLock } from "../lib/finance/reportBrowser/store";
 import { createChipplyReportPilot } from "../lib/finance/reportBrowser/chipplyReportPilot";
 import { createSyntheticPilotProvider } from "../lib/finance/reportBrowser/chipplyReportProvider";
+import { createLiveChipplyReportProvider } from "../lib/finance/reportBrowser/chipplyReportLive";
 import { SYNTHETIC_CANDIDATES } from "../lib/finance/chipplyChecks/fixture";
 
 /**
@@ -39,23 +40,27 @@ export function defaultReportBrowserDeps(env: Record<string, string | undefined>
       apiKey: env.BROWSERBASE_API_KEY, fetch, openSocket: openGlobalWebSocket, store: pgSignInStore, isDeployment,
       onEvent: (kind) => logger.info({ kind: `chipply_signin_${kind}` }, "Chipply sign-in event"),
     }),
-    pilot: defaultPilot(isDeployment),
+    pilot: defaultPilot(isDeployment, env.BROWSERBASE_API_KEY),
   };
 }
 
 /**
- * Saved-session report test. SYNTHETIC provider only: invented stores from the
- * Chipply Checks fixture; never contacts Browserbase or Chipply.
+ * Saved-session report test. Synthetic mode uses invented stores and never
+ * contacts anything. Live mode (development only, chosen explicitly by an admin
+ * when turning the test on) uses Browserbase + manage.chipply.com and real Hub
+ * stores that have a staff-confirmed Sales ID.
  */
-function defaultPilot(isDeployment: boolean) {
+function defaultPilot(isDeployment: boolean, apiKey: string | undefined) {
   const options = SYNTHETIC_CANDIDATES.filter(c => c.eventId).map(c => ({
     storeId: c.storeId, salesId: c.eventId!, storeName: c.storeName,
     fundraisingTotal: c.report?.fundraisingTotal ?? "0.00", finalizedAt: c.report?.finalizedAt ?? null,
   }));
   return createChipplyReportPilot({
     provider: createSyntheticPilotProvider({ stores: options }),
+    live: !isDeployment && apiKey ? createLiveChipplyReportProvider({ apiKey, fetch, openSocket: openGlobalWebSocket, isDeployment }) : null,
     store: pgPilotStore, isDeployment,
     stores: async () => options.map(({ storeId, salesId, storeName }) => ({ storeId, salesId, storeName })),
+    liveStores: liveChipplyStores,
     onEvent: (kind) => logger.info({ kind }, "Chipply report test event"),
   });
 }
@@ -131,7 +136,7 @@ export function createFinanceReportBrowserRouter(deps: ReportBrowserDeps = defau
     try { res.json(await deps.pilot.status(adminId(req))); } catch (e) { fail(res, e, "chipply_report_status"); }
   });
   router.post(`${pb}/enable`, requireAdmin, async (req, res) => {
-    try { res.json(await deps.pilot.setEnabled(adminId(req), body(req).enabled === true)); } catch (e) { fail(res, e, "chipply_report_enable"); }
+    try { res.json(await deps.pilot.setEnabled(adminId(req), body(req).enabled === true, body(req).mode)); } catch (e) { fail(res, e, "chipply_report_enable"); }
   });
   router.post(`${pb}/consent`, requireAdmin, async (req, res) => {
     try { res.json(await deps.pilot.giveConsent(adminId(req), body(req))); } catch (e) { fail(res, e, "chipply_report_consent"); }
@@ -150,6 +155,9 @@ export function createFinanceReportBrowserRouter(deps: ReportBrowserDeps = defau
   });
   router.post(`${pb}/fetch`, requireAdmin, async (req, res) => {
     try { res.json(await deps.pilot.fetchReport(adminId(req), body(req))); } catch (e) { fail(res, e, "chipply_report_fetch"); }
+  });
+  router.post(`${pb}/inspection/approve`, requireAdmin, async (req, res) => {
+    try { res.json(await deps.pilot.approveInspection(adminId(req), body(req))); } catch (e) { fail(res, e, "chipply_report_approve"); }
   });
   router.post(`${pb}/disconnect`, requireAdmin, async (req, res) => {
     try { res.json(await deps.pilot.disconnect(adminId(req))); } catch (e) { fail(res, e, "chipply_report_disconnect"); }
