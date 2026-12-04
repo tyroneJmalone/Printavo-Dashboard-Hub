@@ -1,0 +1,31 @@
+import { pool } from "@workspace/db";
+import type { SmokeResult } from "./browserbase";
+
+/**
+ * Development-only record of the last smoke test in the existing app_settings
+ * table (no schema change). Holds only the sanitized result — never the key,
+ * connect URL, signing key or live-view links.
+ */
+const KEY = "finance_report_browser_development_smoke_last";
+const LOCK = 0x5242_4253; // "RBBS": one smoke test at a time across processes
+
+export async function readLastSmoke(): Promise<SmokeResult | null> {
+  const { rows } = await pool.query<{ value: SmokeResult }>("SELECT value FROM app_settings WHERE key = $1", [KEY]);
+  return rows[0]?.value ?? null;
+}
+
+export async function saveLastSmoke(result: SmokeResult): Promise<void> {
+  await pool.query(
+    `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2::jsonb, now())
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [KEY, JSON.stringify(result)]);
+}
+
+/** Runs fn only if no other smoke test holds the lock; returns null when busy. */
+export async function withSmokeLock<T>(fn: () => Promise<T>): Promise<T | null> {
+  const client = await pool.connect();
+  try {
+    const { rows } = await client.query<{ ok: boolean }>("SELECT pg_try_advisory_lock($1) AS ok", [LOCK]);
+    if (!rows[0]?.ok) return null;
+    try { return await fn(); } finally { await client.query("SELECT pg_advisory_unlock($1)", [LOCK]); }
+  } finally { client.release(); }
+}

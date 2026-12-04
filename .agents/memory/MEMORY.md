@@ -109,3 +109,4 @@
 - [Breezy artwork reporting](breezy-artwork-report.md) — proposed invoice-level attachment proxy for artwork methods; absence is not proof of another method.
 - [AutoPrint manual batches](autoprint-manual-batch.md) — same pipeline as AutoPrint; status moves only from source statuses; counts as printed; dev clicks print for real.
 - [QuickBooks sandbox boundaries](quickbooks-sandbox-boundaries.md) — dev/sandbox-only allowlist; Chipply Checks payout rules; production/writes need policy URLs, region + compliance review.
+- [Browserbase report-browser pilot](browserbase-report-browser.md) — record/log/captcha default ON in the API; always send false; free plan check first; Chipply sign-in needs consent.

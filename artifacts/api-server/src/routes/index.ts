@@ -12,6 +12,7 @@ import printavoRouter from "./printavo";
 import printavoConnectionRouter from "./printavoConnection";
 import { createQuickBooksSandboxRouter } from "./quickbooksSandbox";
 import { createFinanceChipplyChecksRouter } from "./financeChipplyChecks";
+import { createFinanceReportBrowserRouter } from "./financeReportBrowser";
 import adminUpdatesRouter from "./adminUpdates";
 import reportsRouter from "./reports";
 import orderActivityLogRouter from "./orderActivityLog";
@@ -107,6 +108,9 @@ if (process.env.REPLIT_DEPLOYMENT !== "1") router.use(createQuickBooksSandboxRou
 // Development-only Finance → Chipply Checks (admin-only per route; sandbox writes
 // need CHIPPLY_CHECKS_SANDBOX_WRITES=true). Never mounted in a published deployment.
 if (process.env.REPLIT_DEPLOYMENT !== "1") router.use(createFinanceChipplyChecksRouter());
+// Development-only Browserbase report-browser pilot (admin-only per route; isolated
+// from QuickBooks). Never mounted in a published deployment.
+if (process.env.REPLIT_DEPLOYMENT !== "1") router.use(createFinanceReportBrowserRouter());
 router.use(adminUpdatesRouter);
 router.use(reportsRouter);
 router.use(orderActivityLogRouter);

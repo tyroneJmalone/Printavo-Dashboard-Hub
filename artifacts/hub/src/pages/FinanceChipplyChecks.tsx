@@ -12,6 +12,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { AlertTriangle, CheckCircle2, ExternalLink, FlaskConical, Inbox, Landmark, Loader2, Lock, RefreshCcw, ShieldCheck } from "lucide-react";
 import { fmtMoney } from "./ChipplyStores";
+import { ReportBrowserPanel } from "./finance/ReportBrowserPanel";
 
 /**
  * Finance → Chipply Checks (DEVELOPMENT ONLY, admin only).
@@ -224,6 +225,8 @@ function ChecksBody() {
       </div>
 
       <IntakePanel intake={intake.data} loading={intake.isLoading} error={intake.isError} />
+
+      <ReportBrowserPanel />
 
       {row && (
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4" data-testid="panel-check-review">
