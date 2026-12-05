@@ -3,9 +3,9 @@ import { requireAdmin } from "../middlewares/requireStaff";
 import { logger } from "../lib/logger";
 import {
   createProductionService, readProductionConfig, QuickBooksProductionError, QB_PROD_BINDING_COOKIE, QB_PROD_CALLBACK_PATH,
-  QB_PROD_SETTINGS_PATH, QB_PROD_STORE_PREFIX, PROD_STATE_TTL_MS, type ProductionConnection, type ProductionService,
+  QB_PROD_SETTINGS_PATH, QB_PROD_STORE_PREFIX, PROD_STATE_TTL_MS, TID_HISTORY_LIMIT, type IntuitFailure, type ProductionConnection, type ProductionService,
 } from "../lib/quickbooks/production";
-import { createPgConnectionStore } from "../lib/quickbooks/sandboxStore";
+import { createPgConnectionStore, createPgIntuitTidLog } from "../lib/quickbooks/sandboxStore";
 import { readCookie } from "./quickbooksSandbox";
 
 /**
@@ -15,7 +15,8 @@ import { readCookie } from "./quickbooksSandbox";
  * When disabled, connect/verify refuse and the callback consumes nothing.
  */
 export function createQuickBooksProductionRouter(makeService: () => ProductionService = () =>
-  createProductionService({ config: readProductionConfig(), store: createPgConnectionStore<ProductionConnection>(QB_PROD_STORE_PREFIX), fetch })): IRouter {
+  createProductionService({ config: readProductionConfig(), store: createPgConnectionStore<ProductionConnection>(QB_PROD_STORE_PREFIX), fetch,
+    tidLog: createPgIntuitTidLog<IntuitFailure>(`${QB_PROD_STORE_PREFIX}_intuit_tids`, TID_HISTORY_LIMIT) })): IRouter {
   const router: IRouter = Router();
   const base = "/auth/quickbooks";
   const settingsUrl = (result: string) => `${QB_PROD_SETTINGS_PATH}&quickbooks_production=${encodeURIComponent(result)}`;

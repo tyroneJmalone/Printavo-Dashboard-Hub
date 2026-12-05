@@ -9,7 +9,7 @@ import express from "express";
 import type { AddressInfo } from "node:net";
 import {
   createProductionService, readProductionConfig, isAllowedProductionRead, PRODUCTION_CONNECTION_REVIEWED,
-  PRODUCTION_READINESS_GAPS, QB_PRODUCTION_API_BASE, QB_PRODUCTION_DISCOVERY_URL, DISCOVERY_CACHE_MS, isIntuitEndpoint, resetDiscoveryCacheForTests, QB_PROD_CALLBACK_PATH, QB_PROD_BINDING_COOKIE, QB_PROD_STORE_PREFIX,
+  PRODUCTION_READINESS_GAPS, QB_PRODUCTION_API_BASE, QB_PRODUCTION_DISCOVERY_URL, DISCOVERY_CACHE_MS, isIntuitEndpoint, resetDiscoveryCacheForTests, cleanIntuitTid, memoryIntuitTidLog, TID_HISTORY_LIMIT, QB_PROD_CALLBACK_PATH, QB_PROD_BINDING_COOKIE, QB_PROD_STORE_PREFIX,
   type ProductionConnection, type ProductionStore,
 } from "../src/lib/quickbooks/production";
 import {
@@ -407,4 +407,68 @@ test("disabled connection never fetches the discovery document", async () => {
 test("Intuit endpoint check accepts only HTTPS intuit.com hosts", () => {
   for (const ok of ["https://appcenter.intuit.com/connect/oauth2", "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer", "https://developer.api.intuit.com/v2/oauth2/tokens/revoke"]) assert.ok(isIntuitEndpoint(ok), ok);
   for (const bad of ["http://appcenter.intuit.com/x", "https://intuit.com.evil.test/x", "https://evilintuit.com/x", "https://appcenter.intuit.com:8443/x", "https://u:p@appcenter.intuit.com/x", "not a url"]) assert.ok(!isIntuitEndpoint(bad), bad);
+});
+
+// ---- intuit_tid capture ----
+test("failed Intuit responses record intuit_tid with step and status only; successes record nothing", async () => {
+  resetDiscoveryCacheForTests();
+  const tidLog = memoryIntuitTidLog();
+  const store = memoryStore<ProductionConnection>();
+  let failReads = false;
+  const { f } = fakeFetch((url) => {
+    if (url === QB_PRODUCTION_DISCOVERY_URL) return json(DISCOVERY);
+    if (url === QB_TOKEN_URL) return json(tokenBody(1));
+    if (failReads && url.includes("/companyinfo/")) return new Response(JSON.stringify({ Fault: { Error: [{ Detail: "fixture-secret-detail" }] } }), { status: 500, headers: { intuit_tid: "1-abc123-def456" } });
+    if (url.includes("/companyinfo/")) return json(companyBody);
+    if (url.includes("/query?")) return json(accountBody);
+    return json({}, 404);
+  });
+  const svc = createProductionService({ config: enabledConfig(), store: store as ProductionStore, fetch: f, tidLog });
+  const { authorizeUrl, binding } = await svc.startAuthorization("7");
+  await svc.completeAuthorization({ state: new URL(authorizeUrl).searchParams.get("state")!, code: "c", realmId: REALM, staffId: "7", binding });
+  await svc.verifyIdentity();
+  assert.deepEqual(await tidLog.recent(), [], "successful calls record nothing");
+  failReads = true;
+  await assert.rejects(svc.verifyIdentity());
+  const rec = await tidLog.recent();
+  assert.equal(rec.length, 1);
+  assert.equal(rec[0].step, "company_info");
+  assert.equal(rec[0].httpStatus, 500);
+  assert.equal(rec[0].intuitTid, "1-abc123-def456");
+  assert.deepEqual(Object.keys(rec[0]).sort(), ["at", "httpStatus", "intuitTid", "step"]);
+  const st = await svc.status();
+  assert.equal(st.intuitFailures[0].intuitTid, "1-abc123-def456");
+  const text = JSON.stringify(st);
+  for (const leak of ["fixture-secret-detail", REALM, "fixture-prod-access", "fixture-prod-refresh"]) assert.ok(!text.includes(leak), leak);
+  resetDiscoveryCacheForTests();
+});
+
+test("token and revoke failures are labeled; a broken log never breaks the action", async () => {
+  const { store } = await connectedProd();
+  resetDiscoveryCacheForTests();
+  const broken = { async record() { throw new Error("db down"); }, async recent() { throw new Error("db down"); } };
+  const { f } = fakeFetch((url) => url === QB_PRODUCTION_DISCOVERY_URL ? json(DISCOVERY)
+    : url === QB_REVOKE_URL ? new Response(null, { status: 503, headers: { intuit_tid: "rv-1" } }) : json({}, 404));
+  const svc = createProductionService({ config: enabledConfig(), store: store as ProductionStore, fetch: f, tidLog: broken });
+  assert.deepEqual(await svc.disconnect(), { removed: true, revoked: false });
+  assert.deepEqual((await svc.status()).intuitFailures, []);
+  const tidLog = memoryIntuitTidLog();
+  const { store: s2 } = await connectedProd();
+  resetDiscoveryCacheForTests();
+  const g = fakeFetch((url) => url === QB_PRODUCTION_DISCOVERY_URL ? json(DISCOVERY)
+    : url === QB_REVOKE_URL ? new Response(null, { status: 503, headers: { intuit_tid: "rv-2" } }) : json({}, 404));
+  await createProductionService({ config: enabledConfig(), store: s2 as ProductionStore, fetch: g.f, tidLog }).disconnect();
+  assert.equal((await tidLog.recent())[0].step, "revoke");
+  assert.equal((await tidLog.recent())[0].intuitTid, "rv-2");
+  resetDiscoveryCacheForTests();
+});
+
+test("intuit_tid values are sanitized and history is capped", async () => {
+  assert.equal(cleanIntuitTid("1-6543abcd-ef01"), "1-6543abcd-ef01");
+  for (const bad of [null, "", "<script>", "a b", "x".repeat(101), "tid\nInjected"]) assert.equal(cleanIntuitTid(bad as string | null), null);
+  const log = memoryIntuitTidLog();
+  for (let i = 0; i < TID_HISTORY_LIMIT + 5; i++) await log.record({ at: String(i), step: "token", httpStatus: 500, intuitTid: `t${i}` });
+  const r = await log.recent();
+  assert.equal(r.length, TID_HISTORY_LIMIT);
+  assert.equal(r[0].intuitTid, `t${TID_HISTORY_LIMIT + 4}`);
 });

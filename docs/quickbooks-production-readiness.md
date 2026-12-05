@@ -186,3 +186,16 @@ Tyler chose to add discovery support so the Intuit questionnaire answer "Yes, we
   - Disconnect still removes the local connection; revocation is then reported as not confirmed.
 - **Unchanged:** the sandbox (test) connection still uses its fixed addresses.
 - **Tests:** 21/21 production tests pass, using fake responses only. No request went to Intuit.
+
+## 11. intuit_tid capture and in-app support contact (added 2026-12-05)
+
+Tyler chose both so the Intuit questionnaire answers "Yes" are true once the Hub is published.
+- **intuit_tid:** when any production Intuit request fails (discovery, token, revoke, company info, accounts), the
+  Hub saves the response's `intuit_tid` with the time, the step and the HTTP status.
+  - The newest 10 are kept, under their own `app_settings` key. No schema change is needed.
+  - Response bodies, tokens, company data and URLs are never stored.
+  - Odd-looking ID values are dropped, and a failure to save never breaks the QuickBooks action.
+  - Admins see the list under "Recent Intuit errors" on the QuickBooks production settings card.
+- **Support contact:** the same card shows "Need help with the QuickBooks connection? Contact it@mintprintworks.com",
+  with links to /terms and /privacy.
+- **Tests:** 24/24 production tests pass, using fake responses only.

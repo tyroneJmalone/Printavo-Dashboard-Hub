@@ -164,7 +164,25 @@ function accountQueryUrl(realmId: string) {
 }
 function maskRealm(realmId: string) { return realmId.length <= 4 ? "••••" : `••••${realmId.slice(-4)}`; }
 
-export interface ProductionDeps { config: ProductionConfig; store: ProductionStore; fetch: typeof fetch; now?: () => Date }
+/**
+ * Intuit troubleshooting IDs. When an Intuit response is not OK, the value of its `intuit_tid` header is kept
+ * with the time, the step and the HTTP status, so an admin can quote it to Intuit support. Bodies, tokens,
+ * company data and URLs are never recorded. Only the newest TID_HISTORY_LIMIT entries are kept.
+ */
+export const TID_HISTORY_LIMIT = 10;
+export type IntuitStep = "discovery" | "token" | "revoke" | "company_info" | "accounts";
+export type IntuitFailure = { at: string; step: IntuitStep; httpStatus: number; intuitTid: string | null };
+export interface IntuitTidLog { record(entry: IntuitFailure): Promise<void>; recent(): Promise<IntuitFailure[]> }
+/** Accepts only plain ID characters so a header can never inject text into the screen or storage. */
+export function cleanIntuitTid(raw: string | null): string | null {
+  return raw && /^[A-Za-z0-9._-]{1,100}$/.test(raw) ? raw : null;
+}
+export function memoryIntuitTidLog(): IntuitTidLog {
+  let list: IntuitFailure[] = [];
+  return { async record(e) { list = [e, ...list].slice(0, TID_HISTORY_LIMIT); }, async recent() { return list; } };
+}
+
+export interface ProductionDeps { config: ProductionConfig; store: ProductionStore; fetch: typeof fetch; now?: () => Date; tidLog?: IntuitTidLog }
 
 let localChain: Promise<unknown> = Promise.resolve();
 function serialize<T>(fn: () => Promise<T>): Promise<T> {
@@ -176,6 +194,15 @@ function serialize<T>(fn: () => Promise<T>): Promise<T> {
 export function createProductionService(deps: ProductionDeps) {
   const { config, store } = deps;
   const now = deps.now ?? (() => new Date());
+  const tidLog = deps.tidLog ?? memoryIntuitTidLog();
+  /** Records the intuit_tid of a failed Intuit response. Never blocks or breaks the action itself. */
+  const noteFailure = async (step: IntuitStep, res: Response) => {
+    if (res.ok) return;
+    try { await tidLog.record({ at: now().toISOString(), step, httpStatus: res.status, intuitTid: cleanIntuitTid(res.headers.get("intuit_tid")) }); }
+    catch { /* diagnostics must never affect the QuickBooks action */ }
+  };
+  const stepFor = (url: string, oauth?: OAuthEndpoints): IntuitStep =>
+    oauth && url === oauth.revoke ? "revoke" : oauth && url === oauth.token ? "token" : url.includes("/companyinfo/") ? "company_info" : "accounts";
   const aad = (realmId: string) => `quickbooks-production:${realmId}`;
   const requireEnabled = () => { if (!config.enabled) throw new QuickBooksProductionError("disabled", "The QuickBooks production connection is disabled"); };
   const basic = () => `Basic ${Buffer.from(`${config.clientId}:${config.clientSecret}`).toString("base64")}`;
@@ -185,6 +212,7 @@ export function createProductionService(deps: ProductionDeps) {
     let body: unknown = null;
     try {
       const res = await deps.fetch(QB_PRODUCTION_DISCOVERY_URL, { method: "GET", headers: { Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
+      await noteFailure("discovery", res);
       if (res.ok) body = await res.json().catch(() => null);
     } catch { body = null; }
     const d = DiscoveryDocument.safeParse(body);
@@ -202,7 +230,8 @@ export function createProductionService(deps: ProductionDeps) {
     if (!isOAuth && !(realmId && isAllowedProductionRead(init.method ?? "GET", url, realmId))) {
       throw new QuickBooksProductionError("request_not_allowed", "That QuickBooks request is not permitted");
     }
-    return deps.fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
+    return deps.fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) })
+      .then(async res => { await noteFailure(stepFor(url, isOAuth ? oauth : undefined), res); return res; });
   };
 
   async function exchange(body: URLSearchParams) {
@@ -273,6 +302,7 @@ export function createProductionService(deps: ProductionDeps) {
         realm: c ? maskRealm(c.realmId) : null, connectedAt: c?.connectedAt ?? null, connectedBy: c?.connectedBy ?? null,
         renewedAt: c?.renewedAt ?? null, accessExpiresAt: c?.accessExpiresAt ?? null, refreshExpiresAt: c?.refreshExpiresAt ?? null,
         readinessGaps: PRODUCTION_READINESS_GAPS, writeCapability: false as const,
+        intuitFailures: await tidLog.recent().catch(() => [] as IntuitFailure[]),
       };
     },
     async startAuthorization(staffId: string) {

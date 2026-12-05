@@ -18,6 +18,11 @@ fixed in the code. At Tyler's choice, the production connection now reads them f
 document, cached for a day, and stops safely if the document looks wrong. This becomes true for the live site once
 the change is published.
 
+**Later answers:** no OAuth Playground or offline tools; Accounting API only; calls are "only on-demand"; no webhooks
+and no CDC. For "Do you capture intuit_tid?" and "Do you offer in-app support?", the honest answer was No. At
+Tyler's choice, the Hub now records Intuit's error IDs (the last 10, shown to admins) and shows an
+it@mintprintworks.com support line on the QuickBooks settings card. Both answers become true once published.
+
 ### Dec 5 — QuickBooks legal pages approved and built (not yet published)
 Tyler approved the license agreement and privacy policy. He decided:
 - the public policy covers **only QuickBooks**;

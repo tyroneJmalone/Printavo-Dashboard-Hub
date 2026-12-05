@@ -22,6 +22,11 @@ type Status = {
   refreshExpiresAt: string | null;
   readinessGaps: Gap[];
   writeCapability: false;
+  intuitFailures: { at: string; step: string; httpStatus: number; intuitTid: string | null }[];
+};
+const STEP_LABEL: Record<string, string> = {
+  discovery: "Reading Intuit's sign-in settings", token: "Connecting / renewing", revoke: "Revoking access",
+  company_info: "Reading company info", accounts: "Reading accounts",
 };
 type Verify = {
   environment: "production";
@@ -61,7 +66,9 @@ export function QuickBooksProductionCard() {
   const connect = useMutation({
     mutationFn: () => customFetch<{ authorizeUrl: string }>(`${base}/connect`, { method: "POST" }),
     onSuccess: ({ authorizeUrl }) => {
-      if (new URL(authorizeUrl).origin !== "https://appcenter.intuit.com") {
+      // The address comes from Intuit's discovery document; accept only HTTPS on intuit.com.
+      const u = new URL(authorizeUrl);
+      if (u.protocol !== "https:" || u.port !== "" || !(u.hostname === "intuit.com" || u.hostname.endsWith(".intuit.com"))) {
         toast({ title: "Could not start authorization", description: "Unexpected authorization address", variant: "destructive" });
         return;
       }
@@ -139,6 +146,21 @@ export function QuickBooksProductionCard() {
       <p className="font-medium text-amber-200">Not yet confirmed</p>
       <ul className="mt-2 space-y-1 text-slate-300">{s.readinessGaps.map(g => <li key={g.id}><span className="text-amber-300">Unknown</span> · {g.label}<span className="text-slate-500"> — {g.note}</span></li>)}</ul>
     </div>
+    <div className="rounded-lg border border-slate-700 bg-slate-900/40 p-4 text-sm" data-testid="list-qb-prod-intuit-tids">
+      <p className="font-medium text-slate-200">Recent Intuit errors</p>
+      <p className="mt-1 text-xs text-slate-400">When an Intuit request fails, its Intuit transaction ID (intuit_tid) is kept here so you can give it to Intuit support. Only the last 10 are kept, and nothing else from the response is saved.</p>
+      {(s.intuitFailures ?? []).length === 0
+        ? <p className="mt-2 text-slate-500">None recorded.</p>
+        : <ul className="mt-2 space-y-1 text-slate-300">{s.intuitFailures.map((e, i) => <li key={`${e.at}-${i}`}>
+            {when(e.at)} · {STEP_LABEL[e.step] ?? e.step} · HTTP {e.httpStatus} · <span className="font-mono text-slate-100 select-all" data-testid={`text-intuit-tid-${i}`}>{e.intuitTid ?? "no ID returned"}</span>
+          </li>)}</ul>}
+    </div>
+
+    <p className="text-sm text-slate-300" data-testid="text-qb-prod-support">
+      Need help with the QuickBooks connection? Contact <a className="text-emerald-300 underline" href="mailto:it@mintprintworks.com">it@mintprintworks.com</a>.
+      {" "}<a className="text-slate-400 underline" href={`${import.meta.env.BASE_URL}terms`} target="_blank" rel="noreferrer">License agreement</a>
+      {" · "}<a className="text-slate-400 underline" href={`${import.meta.env.BASE_URL}privacy`} target="_blank" rel="noreferrer">Privacy policy</a>
+    </p>
     <p className="text-xs text-slate-400">Admins only. Proposed Intuit redirect URI: <code className="break-all text-slate-300">{s.redirectUri ?? "not configured"}</code></p>
   </section>;
 }

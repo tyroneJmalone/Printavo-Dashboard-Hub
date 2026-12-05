@@ -64,3 +64,25 @@ export function createPgConnectionStore<C>(prefix: string): ConnectionStore<C> {
     },
   };
 }
+
+/**
+ * Newest-first list of Intuit failure IDs (intuit_tid) in app_settings, capped in SQL so concurrent
+ * writers cannot grow it. Holds only time, step, HTTP status and the ID.
+ */
+export function createPgIntuitTidLog<E>(key: string, limit: number) {
+  return {
+    async record(entry: E) {
+      await pool.query(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, jsonb_build_array($2::jsonb), now())
+         ON CONFLICT (key) DO UPDATE SET updated_at = now(), value = (
+           SELECT COALESCE(jsonb_agg(e ORDER BY i), '[]'::jsonb) FROM (
+             SELECT e, i FROM jsonb_array_elements(jsonb_build_array($2::jsonb) || app_settings.value) WITH ORDINALITY AS t(e, i)
+             ORDER BY i LIMIT $3) x)`,
+        [key, JSON.stringify(entry), limit]);
+    },
+    async recent(): Promise<E[]> {
+      const { rows } = await pool.query<{ value: E[] }>(`SELECT value FROM app_settings WHERE key = $1`, [key]);
+      return Array.isArray(rows[0]?.value) ? rows[0].value : [];
+    },
+  };
+}
