@@ -1,6 +1,7 @@
-// DRAFT legal preview checks (synthetic only; no database, providers or credentials).
+// Legal pages checks (synthetic only; no database, providers or credentials).
 // Phase 1: unit/route tests. Phase 2: builds the Hub front end in production mode into a
-// temporary folder and proves no draft text, route or menu entry is in the shippable bundle.
+// temporary folder and proves the admin checklist screen is NOT in the shippable bundle
+// while the approved public /terms and /privacy pages ARE.
 // Pass --skip-build to run phase 1 only.
 import { build } from "esbuild";
 import { spawnSync } from "node:child_process";
@@ -11,7 +12,7 @@ const dir = path.join(here, ".legal-drafts-test");
 mkdirSync(dir, { recursive: true });
 let failed = false;
 try {
-  await build({ entryPoints: ["tests/legalDrafts.test.ts"], absWorkingDir: here,
+  await build({ entryPoints: ["tests/legalDrafts.test.ts"], absWorkingDir: here, alias: { "@": path.resolve(here, "../hub/src") },
     outfile: `${dir}/test.mjs`, bundle: true, platform: "node", format: "esm", packages: "external",
     define: { "import.meta.dirname": JSON.stringify(path.join(here, "tests")) },
     plugins: [{ name: "no-live-side-effects", setup(b) {
@@ -36,8 +37,9 @@ try {
       const files = [];
       const walk = d => { for (const f of readdirSync(d)) { const p = path.join(d, f); statSync(p).isDirectory() ? walk(p) : files.push(p); } };
       walk(out);
-      const markers = ["legal-drafts", "LegalDraftsPreview", "Legal drafts (preview)", "NOT PUBLISHED", "it@mintprintworks.com",
-        "End-User License Agreement", "Mint Hub Privacy Policy", "Admin review checklist"];
+      // Admin-only review screen and checklist must never ship.
+      const markers = ["legal-drafts", "LegalDraftsPreview", "Legal pages (review)", "Admin review checklist", "Approved · not published",
+        "Decision needed", "hosting-region", "provider-retention"];
       const hits = [];
       for (const f of files.filter(f => /\.(js|html|css|map)$/.test(f))) {
         const t = readFileSync(f, "utf8");
@@ -46,8 +48,11 @@ try {
       // Sanity: the build is real and still contains the ordinary settings screen.
       const all = files.filter(f => f.endsWith(".js")).map(f => readFileSync(f, "utf8")).join("\n");
       if (!all.includes("Updates & Planned Features")) { console.error("sanity check failed: settings screen not found in bundle"); failed = true; }
+      // The approved public pages must ship.
+      for (const must of ["Mint Hub End-User License Agreement", "Mint Hub Privacy Policy", "it@mintprintworks.com", "does not sell or share"])
+        if (!all.includes(must)) { console.error(`public page text missing from bundle: ${must}`); failed = true; }
       if (hits.length) { console.error("DRAFT CONTENT FOUND IN PRODUCTION BUNDLE:\n" + hits.join("\n")); failed = true; }
-      else console.log(`production bundle check: ${files.length} files scanned, 0 draft markers found`);
+      else console.log(`production bundle check: ${files.length} files scanned, 0 review-screen markers, public pages present`);
     }
   }
 } finally { if (!process.env.KEEP) rmSync(dir, { recursive: true, force: true }); }

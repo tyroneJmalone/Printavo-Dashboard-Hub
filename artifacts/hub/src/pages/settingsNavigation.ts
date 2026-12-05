@@ -29,7 +29,7 @@ export const settingsSections: readonly SettingsSection[] = [
   { id: "updates-plans", label: "Updates & Planned Features", group: "general", adminOnly: true },
   // Draft legal preview: compiled out of the published build entirely, not just hidden.
   ...(import.meta.env?.DEV === true
-    ? [{ id: "legal-drafts", label: "Legal drafts (preview)", group: "general", adminOnly: true, devOnly: true } as const]
+    ? [{ id: "legal-drafts", label: "Legal pages (review)", group: "general", adminOnly: true, devOnly: true } as const]
     : []),
 ];
 

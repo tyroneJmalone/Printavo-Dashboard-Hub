@@ -50,6 +50,8 @@ import GarmentPantones from "./pages/GarmentPantones";
 import ChipplyStores from "./pages/ChipplyStores";
 import ChipplyStoreDetail from "./pages/ChipplyStoreDetail";
 import FinanceChipplyChecks from "./pages/FinanceChipplyChecks";
+import PublicPolicy from "./pages/PublicPolicy";
+import { PRIVACY, TERMS } from "./legal/publicPolicies";
 import PrintScopeApp from "./pages/printscope/PrintScopeApp";
 import ReorderRequests from "./pages/ReorderRequests";
 import ResourceLibrary from "./pages/ResourceLibrary";
@@ -281,6 +283,9 @@ function AppRoutes() {
           OAuth sub-paths. Not /sign-in, not /sign-in/*, not /sign-in/:rest*. */}
       <Route path="/sign-in/*?" component={SignInPage} />
       <Route path="/sign-up/*?" component={SignUpPage} />
+      {/* Public QuickBooks legal pages: open to everyone, signed in or not. */}
+      <Route path="/terms">{() => <PublicPolicy doc={TERMS} />}</Route>
+      <Route path="/privacy">{() => <PublicPolicy doc={PRIVACY} />}</Route>
       <Route>
         {/* Signed-out visitors see the public landing on every path —
             never an auto-redirect to sign-in. */}

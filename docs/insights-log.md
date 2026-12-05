@@ -6,6 +6,25 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 5 — QuickBooks legal pages approved and built (not yet published)
+Tyler approved the license agreement and privacy policy. He decided:
+- the public policy covers **only QuickBooks**;
+- Mint Printworks **does not sell or share data**.
+
+What changed as a result:
+- The privacy page no longer mentions the Chipply browser pilot. It now includes a "Selling and sharing" section.
+- Both pages now exist at /terms and /privacy, open to anyone without signing in.
+- They become reachable on the real site only after the next publish, which is still a separate decision.
+
+Still open:
+- the effective date;
+- governing law, warranties and liability;
+- the hosting region;
+- backups and provider retention;
+- the Intuit forms.
+
+The admin-only checklist stays out of the published site.
+
 ### Dec 5 — Draft EULA and privacy policy for Intuit review (development only, not published)
 **Drafts only. Not published, and not visible to anyone signed out.** Tyler asked for private, admin-only previews of Mint Hub's end-user license agreement and privacy policy for Mint Printworks LLC, with it@mintprintworks.com as the contact. The plan is for them to live at /terms and /privacy on the Hub's real domain once approved. Both drafts state only practices the code actually follows:
 - role-based access;

@@ -21,3 +21,4 @@ Production lives beside the sandbox, never inside it: separate routes, cookie, s
 Public legal text may state only code-verified practices. Unverified items (region, provider retention, backups, whole-Hub scope, legal terms) stay in the admin checklist. Contact is it@; batch summaries stay info@. Drafts are dev/admin-only and compiled out of the published bundle.
 **Why:** Tyler forbade invented compliance facts and placeholder policies.
 **How to apply:** re-run the production-bundle marker check after touching the preview, and never add /terms or /privacy public routes without approval.
+Update 2026-12-05: Tyler approved the pages. Scope is QuickBooks ONLY (no Browserbase/Chipply pilot or other Hub services). "We do not sell or share data" is an approved statement. The public text lives in the hub front end; the review checklist stays dev/admin-only. Legal terms and the effective date are still undecided.

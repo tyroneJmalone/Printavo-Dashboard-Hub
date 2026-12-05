@@ -111,8 +111,8 @@ enforced by this code, not by Intuit. Any future write path (checks, vendors) ne
 
 | Item | State |
 |---|---|
-| Privacy policy URL | **Unknown.** None exists; no text drafted or published. |
-| End-user license agreement / terms URL | **Unknown.** None exists. |
+| Privacy policy URL | Built at `/privacy` (approved 2026-12-05); live only after publishing. |
+| End-user license agreement / terms URL | Built at `/terms` (approved 2026-12-05); live only after publishing. |
 | Hosting / data region | **Unknown.** Not visible to the agent. Check the Publishing tool (Advanced). The region is fixed at first publish. |
 | Intuit compliance questionnaire answers | **Unknown.** Not drafted or submitted. |
 | Intuit production app keys | **Unknown.** Not set anywhere. |
@@ -145,3 +145,28 @@ and still loaded in development.
   - The draft text does exist in the server's compiled code, but no route serves it in production.
 - **Planned final URLs:** `/terms` and `/privacy` on the published Hub domain. Neither route exists. Making them real
   needs approval, public (signed-out) pages, an effective date and publishing.
+
+## 9. Public pages approved and built (2026-12-05, not published)
+
+Tyler approved the pages and made two decisions:
+- The public policy covers **QuickBooks only**. The Browserbase/Chipply pilot and other Hub services are left out.
+- Mint Printworks **does not sell or share data**. The privacy page states this for QuickBooks data.
+
+- **Text:** `artifacts/hub/src/legal/publicPolicies.ts` is the single source for both the public pages and the admin
+  review screen.
+- **Public pages:** `/terms` and `/privacy` in the Hub front end. They sit outside the sign-in gate, make no API
+  calls, and show no draft marking. The effective date is not set, so no date is shown.
+- **Live URLs once published:** https://MintHub.replit.app/terms and https://MintHub.replit.app/privacy. They are
+  **not live yet**, because the Hub hasn't been published since the change.
+- **Admin review screen:** Settings → General → "Legal pages (review)", development only. The admin checklist comes
+  from a dev-only admin API, and none of it is in the published bundle.
+- **Check:** `node artifacts/api-server/test-legal-drafts.mjs` runs 11 synthetic tests, then builds the Hub in
+  production mode. It confirms the public pages ship and the review screen and checklist do not.
+- **Still open** (in the checklist):
+  - effective date;
+  - governing law, warranties and liability;
+  - hosting region;
+  - provider retention and backups;
+  - retention period;
+  - publishing;
+  - Intuit forms.
