@@ -24,7 +24,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { z } from "zod/v4";
-import { openSecret, QB_AUTHORIZE_URL, QB_REVOKE_URL, QB_SCOPE, QB_TOKEN_URL, safeEqual, sealSecret, sha256, type PendingState } from "./sandbox";
+import { openSecret, QB_SCOPE, safeEqual, sealSecret, sha256, type PendingState } from "./sandbox";
 import type { ConnectionStore } from "./sandboxStore";
 
 /** Flip only in a reviewed code change after Tyler's explicit approval. */
@@ -39,6 +39,30 @@ export const QB_PROD_STORE_PREFIX = "quickbooks_production";
 export const PROD_STATE_TTL_MS = 10 * 60_000;
 const ACCESS_RENEW_MARGIN_MS = 5 * 60_000;
 const HTTP_TIMEOUT_MS = 15_000;
+
+/**
+ * Intuit's OpenID discovery document (production). The OAuth sign-in, token and revoke
+ * addresses come from it rather than being typed into the code. It is public (no keys).
+ * Fetched only when the connection is enabled, cached for 24 hours, and fails closed:
+ * if it can't be read or holds a non-Intuit address, the action stops with an error.
+ */
+export const QB_PRODUCTION_DISCOVERY_URL = "https://developer.api.intuit.com/.well-known/openid_configuration";
+export const DISCOVERY_CACHE_MS = 24 * 60 * 60 * 1000;
+export type OAuthEndpoints = { authorize: string; token: string; revoke: string };
+const DiscoveryDocument = z.object({
+  authorization_endpoint: z.string(),
+  token_endpoint: z.string(),
+  revocation_endpoint: z.string(),
+});
+/** HTTPS, default port, no credentials, and a host on intuit.com itself. */
+export function isIntuitEndpoint(raw: string): boolean {
+  let u: URL;
+  try { u = new URL(raw); } catch { return false; }
+  return u.protocol === "https:" && u.port === "" && !u.username && !u.password && !u.hash &&
+    (u.hostname === "intuit.com" || u.hostname.endsWith(".intuit.com"));
+}
+let discoveryCache: { endpoints: OAuthEndpoints; fetchedAt: number } | null = null;
+export function resetDiscoveryCacheForTests() { discoveryCache = null; }
 const SEAL_CONTEXT = "hub-quickbooks-production";
 const MINOR_VERSION = "75";
 
@@ -47,8 +71,8 @@ const MINOR_VERSION = "75";
  * "unknown" until Tyler supplies confirmed facts; nothing here is a placeholder policy.
  */
 export const PRODUCTION_READINESS_GAPS = [
-  { id: "privacy-policy-url", label: "Privacy policy URL", state: "unknown", note: "No approved privacy policy exists or is published." },
-  { id: "terms-url", label: "End-user license agreement / terms URL", state: "unknown", note: "No approved terms exist or are published." },
+  { id: "privacy-policy-url", label: "Privacy policy URL", state: "unknown", note: "Approved and built at /privacy (2026-12-05); live only after the Hub is published." },
+  { id: "terms-url", label: "End-user license agreement / terms URL", state: "unknown", note: "Approved and built at /terms (2026-12-05); live only after the Hub is published." },
   { id: "hosting-region", label: "Hosting / data region", state: "unknown", note: "Not visible to the agent; confirm in the Publishing tool (Advanced) before answering Intuit." },
   { id: "compliance-questionnaire", label: "Intuit compliance questionnaire answers", state: "unknown", note: "Not drafted or submitted; answers need confirmed facts." },
   { id: "production-keys", label: "Intuit production app keys", state: "unknown", note: "Not set in any environment." },
@@ -110,7 +134,7 @@ export type ProductionStore = ConnectionStore<ProductionConnection>;
 
 export class QuickBooksProductionError extends Error {
   constructor(public code: "disabled" | "state_invalid" | "denied" | "exchange_failed" | "not_connected" |
-    "reauthorization_required" | "renewal_failed" | "read_failed" | "request_not_allowed", message: string) { super(message); }
+    "reauthorization_required" | "renewal_failed" | "read_failed" | "request_not_allowed" | "discovery_failed", message: string) { super(message); }
 }
 
 const TokenResponse = z.object({
@@ -155,10 +179,27 @@ export function createProductionService(deps: ProductionDeps) {
   const aad = (realmId: string) => `quickbooks-production:${realmId}`;
   const requireEnabled = () => { if (!config.enabled) throw new QuickBooksProductionError("disabled", "The QuickBooks production connection is disabled"); };
   const basic = () => `Basic ${Buffer.from(`${config.clientId}:${config.clientSecret}`).toString("base64")}`;
-  /** Every outbound request passes here: Intuit OAuth endpoints or the two allowlisted reads. */
-  const send = (url: string, init: RequestInit, realmId?: string) => {
-    const oauth = init.method === "POST" && (url === QB_TOKEN_URL || url === QB_REVOKE_URL);
-    if (!oauth && !(realmId && isAllowedProductionRead(init.method ?? "GET", url, realmId))) {
+  /** Latest OAuth endpoints from Intuit's discovery document (cached 24h; never guessed). */
+  async function endpoints(): Promise<OAuthEndpoints> {
+    if (discoveryCache && now().getTime() - discoveryCache.fetchedAt < DISCOVERY_CACHE_MS) return discoveryCache.endpoints;
+    let body: unknown = null;
+    try {
+      const res = await deps.fetch(QB_PRODUCTION_DISCOVERY_URL, { method: "GET", headers: { Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
+      if (res.ok) body = await res.json().catch(() => null);
+    } catch { body = null; }
+    const d = DiscoveryDocument.safeParse(body);
+    if (!d.success) throw new QuickBooksProductionError("discovery_failed", "Could not read Intuit's OAuth discovery document; try again later");
+    const e = { authorize: d.data.authorization_endpoint, token: d.data.token_endpoint, revoke: d.data.revocation_endpoint };
+    if (![e.authorize, e.token, e.revoke].every(isIntuitEndpoint)) {
+      throw new QuickBooksProductionError("discovery_failed", "Intuit's discovery document listed an unexpected address; nothing was sent");
+    }
+    discoveryCache = { endpoints: e, fetchedAt: now().getTime() };
+    return e;
+  }
+  /** Every outbound request passes here: discovered Intuit OAuth endpoints or the two allowlisted reads. */
+  const send = (url: string, init: RequestInit, realmId?: string, oauth?: OAuthEndpoints) => {
+    const isOAuth = init.method === "POST" && !!oauth && (url === oauth.token || url === oauth.revoke);
+    if (!isOAuth && !(realmId && isAllowedProductionRead(init.method ?? "GET", url, realmId))) {
       throw new QuickBooksProductionError("request_not_allowed", "That QuickBooks request is not permitted");
     }
     return deps.fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
@@ -167,7 +208,8 @@ export function createProductionService(deps: ProductionDeps) {
   async function exchange(body: URLSearchParams) {
     let res: Response;
     try {
-      res = await send(QB_TOKEN_URL, { method: "POST", body, headers: { Authorization: basic(), Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" } });
+      const ep = await endpoints();
+      res = await send(ep.token, { method: "POST", body, headers: { Authorization: basic(), Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" } }, undefined, ep);
     } catch { return { ok: false as const, invalidGrant: false }; }
     if (!res.ok) {
       const err = await res.json().catch(() => null) as { error?: string } | null;
@@ -235,10 +277,11 @@ export function createProductionService(deps: ProductionDeps) {
     },
     async startAuthorization(staffId: string) {
       requireEnabled();
+      const ep = await endpoints(); // before any state is stored, so a discovery failure consumes nothing
       const state = randomBytes(32).toString("base64url");
       const binding = randomBytes(32).toString("base64url");
       await store.putState({ stateHash: sha256(state), bindingHash: sha256(binding), staffId, expiresAt: new Date(now().getTime() + PROD_STATE_TTL_MS).toISOString() } satisfies PendingState);
-      const url = new URL(QB_AUTHORIZE_URL);
+      const url = new URL(ep.authorize);
       url.search = new URLSearchParams({ client_id: config.clientId, response_type: "code", scope: QB_SCOPE, redirect_uri: config.redirectUri!, state }).toString();
       return { authorizeUrl: url.toString(), binding };
     },
@@ -281,7 +324,8 @@ export function createProductionService(deps: ProductionDeps) {
         if (config.enabled) {
           try {
             const { refreshToken } = tokensOf(current);
-            const res = await send(QB_REVOKE_URL, { method: "POST", headers: { Authorization: basic(), Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify({ token: refreshToken }) });
+            const ep = await endpoints();
+            const res = await send(ep.revoke, { method: "POST", headers: { Authorization: basic(), Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify({ token: refreshToken }) }, undefined, ep);
             revoked = res.ok;
           } catch { revoked = false; }
         }

@@ -6,6 +6,18 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 5 — Intuit questionnaire answers, and discovery-document support added
+Tyler filled in Intuit's app questionnaire with these answers:
+- **Generative AI:** No. The QuickBooks integration uses no AI, and no QuickBooks data reaches AI features.
+- **How the app was built:** "App Scratch" plus "App Team Building" (built on Replit).
+- **Other platforms:** Yes. Chipply totals feed the check drafts. QuickBooks data goes nowhere else.
+- **Host and URLs:** minthub.replit.app, lowercase and without www. "www." made the URL fields fail.
+
+**Discovery document:** Intuit asked whether the app reads its discovery document. It didn't: the three addresses were
+fixed in the code. At Tyler's choice, the production connection now reads them from Intuit's public discovery
+document, cached for a day, and stops safely if the document looks wrong. This becomes true for the live site once
+the change is published.
+
 ### Dec 5 — QuickBooks legal pages approved and built (not yet published)
 Tyler approved the license agreement and privacy policy. He decided:
 - the public policy covers **only QuickBooks**;

@@ -170,3 +170,19 @@ Tyler approved the pages and made two decisions:
   - retention period;
   - publishing;
   - Intuit forms.
+
+## 10. OAuth discovery document (added 2026-12-05)
+
+Tyler chose to add discovery support so the Intuit questionnaire answer "Yes, we use the discovery document" is true.
+- **What it does:** the **production** connection now reads Intuit's public discovery document,
+  `https://developer.api.intuit.com/.well-known/openid_configuration`. It takes the sign-in, token and revoke addresses
+  from that document instead of from addresses typed into the code.
+- **When it runs:** only when the connection is enabled. The current disabled state never fetches it. It runs before
+  any sign-in state is stored.
+- **Caching:** the document is cached for 24 hours.
+- **Fails closed:**
+  - If the document can't be read, connect stops with "discovery_failed".
+  - If any address isn't plain HTTPS on intuit.com, connect stops the same way and nothing is sent.
+  - Disconnect still removes the local connection; revocation is then reported as not confirmed.
+- **Unchanged:** the sandbox (test) connection still uses its fixed addresses.
+- **Tests:** 21/21 production tests pass, using fake responses only. No request went to Intuit.

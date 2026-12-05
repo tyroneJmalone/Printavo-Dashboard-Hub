@@ -9,7 +9,7 @@ import express from "express";
 import type { AddressInfo } from "node:net";
 import {
   createProductionService, readProductionConfig, isAllowedProductionRead, PRODUCTION_CONNECTION_REVIEWED,
-  PRODUCTION_READINESS_GAPS, QB_PRODUCTION_API_BASE, QB_PROD_CALLBACK_PATH, QB_PROD_BINDING_COOKIE, QB_PROD_STORE_PREFIX,
+  PRODUCTION_READINESS_GAPS, QB_PRODUCTION_API_BASE, QB_PRODUCTION_DISCOVERY_URL, DISCOVERY_CACHE_MS, isIntuitEndpoint, resetDiscoveryCacheForTests, QB_PROD_CALLBACK_PATH, QB_PROD_BINDING_COOKIE, QB_PROD_STORE_PREFIX,
   type ProductionConnection, type ProductionStore,
 } from "../src/lib/quickbooks/production";
 import {
@@ -71,7 +71,10 @@ const accountBody = { QueryResponse: { Account: [
   { Id: "35", Name: "Checking", AccountType: "Bank", AccountSubType: "Checking", Classification: "Asset", Active: true, CurrentBalance: 12345.67, AcctNum: "9999" },
   { Id: "7", Name: "Advertising", AccountType: "Expense", AccountSubType: "AdvertisingPromotional", Classification: "Expense", Active: true, CurrentBalance: 0 },
 ] } };
+const DISCOVERY = { issuer: "https://oauth.platform.intuit.com/op/v1", authorization_endpoint: "https://appcenter.intuit.com/connect/oauth2",
+  token_endpoint: QB_TOKEN_URL, revocation_endpoint: QB_REVOKE_URL, userinfo_endpoint: "https://accounts.platform.intuit.com/v1/openid_connect/userinfo" };
 function providerHandler(url: string) {
+  if (url === QB_PRODUCTION_DISCOVERY_URL) return json(DISCOVERY);
   if (url === QB_TOKEN_URL) return json(tokenBody(1));
   if (url === QB_REVOKE_URL) return new Response(null, { status: 200 });
   if (url.includes("/companyinfo/")) return json(companyBody);
@@ -330,4 +333,78 @@ test("sandbox routes are unchanged and remain separate from production routes", 
     assert.equal((await fetch(`${base}/api/auth/quickbooks/status`, { headers: admin })).status, 404);
   });
   assert.equal(calls.length, 0);
+});
+
+// ---- Intuit OAuth discovery document ----
+test("OAuth endpoints come from Intuit's discovery document, fetched once and cached for 24 hours", async () => {
+  resetDiscoveryCacheForTests();
+  let t = new Date("2026-12-05T12:00:00Z");
+  const custom = { ...DISCOVERY, authorization_endpoint: "https://appcenter.intuit.com/connect/oauth2-next",
+    token_endpoint: "https://oauth.platform.intuit.com/oauth2/v2/tokens/bearer", revocation_endpoint: "https://developer.api.intuit.com/v3/oauth2/tokens/revoke" };
+  const { f, calls } = fakeFetch((url) => {
+    if (url === QB_PRODUCTION_DISCOVERY_URL) return json(custom);
+    if (url === custom.token_endpoint) return json(tokenBody(1));
+    if (url === custom.revocation_endpoint) return new Response(null, { status: 200 });
+    return json({}, 404);
+  });
+  const store = memoryStore<ProductionConnection>();
+  const svc = createProductionService({ config: enabledConfig(), store: store as ProductionStore, fetch: f, now: () => t });
+  const { authorizeUrl, binding } = await svc.startAuthorization("7");
+  assert.ok(authorizeUrl.startsWith("https://appcenter.intuit.com/connect/oauth2-next?"));
+  const state = new URL(authorizeUrl).searchParams.get("state")!;
+  await svc.completeAuthorization({ state, code: "c", realmId: REALM, staffId: "7", binding });
+  assert.ok(calls.some(c => c.url === custom.token_endpoint), "token exchange used the discovered address");
+  assert.ok(!calls.some(c => c.url === QB_TOKEN_URL), "never used the old hard-coded token address");
+  assert.equal(calls.filter(c => c.url === QB_PRODUCTION_DISCOVERY_URL).length, 1, "cached within 24 hours");
+  t = new Date(t.getTime() + DISCOVERY_CACHE_MS + 1);
+  const r = await svc.disconnect();
+  assert.deepEqual(r, { removed: true, revoked: true });
+  assert.equal(calls.filter(c => c.url === QB_PRODUCTION_DISCOVERY_URL).length, 2, "refetched after 24 hours");
+  assert.ok(calls.some(c => c.url === custom.revocation_endpoint));
+  resetDiscoveryCacheForTests();
+});
+
+test("discovery fails closed: unreachable or non-Intuit addresses stop connect before any state is stored", async () => {
+  for (const bad of [
+    () => json({}, 503),
+    () => json({ ...DISCOVERY, token_endpoint: "https://evil.example.com/token" }),
+    () => json({ ...DISCOVERY, authorization_endpoint: "http://appcenter.intuit.com/connect/oauth2" }),
+    () => json({ ...DISCOVERY, revocation_endpoint: "https://developer.api.intuit.com.evil.test/revoke" }),
+    () => json({ authorization_endpoint: "https://appcenter.intuit.com/connect/oauth2" }),
+  ]) {
+    resetDiscoveryCacheForTests();
+    const { f, calls } = fakeFetch((url) => url === QB_PRODUCTION_DISCOVERY_URL ? bad() : json({}, 404));
+    const store = memoryStore<ProductionConnection>();
+    const svc = createProductionService({ config: enabledConfig(), store: store as ProductionStore, fetch: f });
+    await assert.rejects(svc.startAuthorization("7"), (e: Error & { code?: string }) => e.code === "discovery_failed");
+    assert.equal(await store.takeState(), null, "no pending authorization stored");
+    assert.deepEqual(calls.map(c => c.url), [QB_PRODUCTION_DISCOVERY_URL], "nothing but the discovery read was sent");
+  }
+  resetDiscoveryCacheForTests();
+});
+
+test("disconnect still removes the local connection when discovery is unavailable", async () => {
+  const { store } = await connectedProd();
+  resetDiscoveryCacheForTests();
+  const { f, calls } = fakeFetch(() => json({}, 503));
+  const svc = createProductionService({ config: enabledConfig(), store: store as ProductionStore, fetch: f });
+  assert.deepEqual(await svc.disconnect(), { removed: true, revoked: false });
+  assert.equal(await store.read(), null);
+  assert.ok(calls.every(c => c.url === QB_PRODUCTION_DISCOVERY_URL));
+  resetDiscoveryCacheForTests();
+});
+
+test("disabled connection never fetches the discovery document", async () => {
+  resetDiscoveryCacheForTests();
+  const { f, calls } = fakeFetch(() => json(DISCOVERY));
+  const store = memoryStore<ProductionConnection>();
+  const svc = createProductionService({ config: readProductionConfig(PROD_ENV), store: store as ProductionStore, fetch: f });
+  await assert.rejects(svc.startAuthorization("7"));
+  await svc.status();
+  assert.equal(calls.length, 0);
+});
+
+test("Intuit endpoint check accepts only HTTPS intuit.com hosts", () => {
+  for (const ok of ["https://appcenter.intuit.com/connect/oauth2", "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer", "https://developer.api.intuit.com/v2/oauth2/tokens/revoke"]) assert.ok(isIntuitEndpoint(ok), ok);
+  for (const bad of ["http://appcenter.intuit.com/x", "https://intuit.com.evil.test/x", "https://evilintuit.com/x", "https://appcenter.intuit.com:8443/x", "https://u:p@appcenter.intuit.com/x", "not a url"]) assert.ok(!isIntuitEndpoint(bad), bad);
 });
