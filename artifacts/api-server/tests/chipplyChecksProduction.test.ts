@@ -1,0 +1,466 @@
+/**
+ * Finance → Chipply Checks on the LIVE QuickBooks company — synthetic fixtures only.
+ * No network, no database, no Intuit credentials: QuickBooks is an in-memory fake
+ * reached through the real production connection code via an injected fetch.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  createProductionService, readProductionConfig, isAllowedProductionChecksRequest,
+  type ProductionConnection, type ProductionStore,
+} from "../src/lib/quickbooks/production";
+import { QB_TOKEN_URL, QB_REVOKE_URL, type PendingState } from "../src/lib/quickbooks/sandbox";
+import { QB_PRODUCTION_DISCOVERY_URL, resetDiscoveryCacheForTests } from "../src/lib/quickbooks/production";
+import { candidateFromStore, parseCheckNotes, parseMailTo, type HubStoreRow } from "../src/lib/finance/chipplyChecks/hubSource";
+import { buildDraft } from "../src/lib/finance/chipplyChecks/engine";
+import { createChecksService, paymentMarker, type ProviderAccess } from "../src/lib/finance/chipplyChecks/service";
+import { productionBatchesEnabled, productionCeiling, productionWritesSwitch, type ProductionCheckSettings, type SettingsStore } from "../src/lib/finance/chipplyChecks/productionSettings";
+import { productionChecksService, productionSettingsApi } from "../src/routes/financeChipplyChecks";
+import type { ChecksProvider, ChecksStore, Intent, Review } from "../src/lib/finance/chipplyChecks/types";
+import type { CheckBatch } from "../src/lib/finance/chipplyChecks/batch";
+
+const PROD_KEY = "fixture-production-token-key-0123456789abcdef";
+const PROD_ENV: Record<string, string | undefined> = {
+  REPLIT_DEPLOYMENT: "1",
+  QUICKBOOKS_PRODUCTION_ENABLED: "true",
+  QUICKBOOKS_PRODUCTION_CLIENT_ID: "fixture-prod-client-id",
+  QUICKBOOKS_PRODUCTION_CLIENT_SECRET: "fixture-prod-client-secret",
+  QUICKBOOKS_PRODUCTION_TOKEN_ENCRYPTION_KEY: PROD_KEY,
+  QUICKBOOKS_PRODUCTION_REDIRECT_URI: "https://hub.example.test/api/auth/quickbooks/callback",
+  SESSION_SECRET: "fixture-session-secret",
+};
+const WRITES_ENV = { ...PROD_ENV, CHIPPLY_CHECKS_PRODUCTION_WRITES: "true" };
+const REALM = "9341450000000001";
+const NOW = new Date("2026-12-05T15:00:00Z");
+
+// ---------------- fakes ----------------
+function connStore() {
+  let chain: Promise<unknown> = Promise.resolve();
+  const s = {
+    conn: null as ProductionConnection | null, state: null as PendingState | null,
+    async putState(p: PendingState) { s.state = p; },
+    async takeState() { const p = s.state; s.state = null; return p; },
+    async read() { return s.conn; },
+    withConnectionLock<T>(fn: (c: ProductionConnection | null, tx: { save(n: ProductionConnection): Promise<void>; remove(): Promise<void> }) => Promise<T>): Promise<T> {
+      const run = chain.then(async () => {
+        let pending = s.conn; let touched = false;
+        const r = await fn(s.conn, { async save(n) { pending = n; touched = true; }, async remove() { pending = null; touched = true; } });
+        if (touched) s.conn = pending;
+        return r;
+      });
+      chain = run.catch(() => undefined);
+      return run;
+    },
+  };
+  return s;
+}
+function checksStore(): ChecksStore & { reviews: Map<string, Review>; intents: Map<string, Intent> } {
+  const reviews = new Map<string, Review>(); const intents = new Map<string, Intent>(); const batches = new Map<string, CheckBatch>();
+  let chain: Promise<unknown> = Promise.resolve();
+  return {
+    reviews, intents,
+    async claimBatch(b) { if (batches.has(b.id)) return { claimed: false, batch: structuredClone(batches.get(b.id)!) }; batches.set(b.id, structuredClone(b)); return { claimed: true, batch: b }; },
+    async saveBatch(b) { batches.set(b.id, structuredClone(b)); },
+    async getBatch(id) { return structuredClone(batches.get(id) ?? null); },
+    async listBatches() { return [...batches.values()]; },
+    async getReview(id) { return structuredClone(reviews.get(id) ?? null); },
+    async listReviews() { return [...reviews.values()].map(r => structuredClone(r)); },
+    async saveReview(r) { reviews.set(r.storeId, structuredClone(r)); },
+    async claimIntent(i) { if (intents.has(i.id)) return { claimed: false, intent: structuredClone(intents.get(i.id)!) }; intents.set(i.id, structuredClone(i)); return { claimed: true, intent: i }; },
+    async saveIntent(i) { intents.set(i.id, structuredClone(i)); },
+    async getIntent(id) { return structuredClone(intents.get(id) ?? null); },
+    withStoreLock(_id, fn) { const run = chain.then(fn); chain = run.catch(() => undefined); return run; },
+  };
+}
+const json = (body: unknown, status = 200, tid = "fixture-tid-1") =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", intuit_tid: tid } });
+
+/** In-memory live company reached through production.ts. */
+function fakeQbo() {
+  const q = {
+    vendors: [] as any[], purchases: [] as any[], posts: [] as Array<{ url: string; body: any }>, calls: [] as string[],
+    accounts: [
+      { Id: "35", Name: "Checking", AccountType: "Bank", Classification: "Asset", Active: true, CurrentBalance: 999 },
+      { Id: "60", Name: "Miscellaneous", AccountType: "Expense", Classification: "Expense", Active: true },
+      { Id: "61", Name: "Advertising", AccountType: "Expense", Classification: "Expense", Active: true },
+    ],
+    failNextPost: null as null | "500" | "network" | "500_but_created",
+    /** Entities whose query returns a 200 with a broken body: "truncated" (unparseable) or "shape" (wrong type). */
+    malformed: new Map<string, "truncated" | "shape" | "no_envelope">(),
+    next: 500, tid: 0,
+  };
+  const handler = (url: string, init: RequestInit): Response => {
+    q.calls.push(`${init.method ?? "GET"} ${url}`);
+    if (url === QB_PRODUCTION_DISCOVERY_URL) return json({ issuer: "https://oauth.platform.intuit.com/op/v1", authorization_endpoint: "https://appcenter.intuit.com/connect/oauth2",
+      token_endpoint: QB_TOKEN_URL, revocation_endpoint: QB_REVOKE_URL, userinfo_endpoint: "https://accounts.platform.intuit.com/v1/openid_connect/userinfo" });
+    if (url === QB_TOKEN_URL) return json({ access_token: "fixture-prod-access-1", refresh_token: "fixture-prod-refresh-1", expires_in: 3600, x_refresh_token_expires_in: 8_640_000 });
+    if (url.includes("/companyinfo/")) return json({ CompanyInfo: { CompanyName: "Fixture Printworks", LegalName: "Fixture Printworks LLC", Country: "US" } });
+    const u = new URL(url);
+    const path = u.pathname.replace(`/v3/company/${REALM}`, "");
+    if ((init.method ?? "GET") === "POST") {
+      const body = JSON.parse(String(init.body));
+      q.posts.push({ url, body });
+      const mode = q.failNextPost; q.failNextPost = null;
+      if (mode === "network") throw new Error("socket hang up (fixture)");
+      if (mode === "500") return json({}, 500, `fixture-tid-${++q.tid}`);
+      const id = String(q.next++);
+      if (path === "/vendor") q.vendors.push({ Id: id, ...body, Active: true });
+      else q.purchases.push({ Id: id, ...body, TotalAmt: body.Line[0].Amount, TxnDate: "2026-12-05" });
+      if (mode === "500_but_created") return json({}, 500, `fixture-tid-${++q.tid}`);
+      return json(path === "/vendor" ? { Vendor: { Id: id } } : { Purchase: { Id: id } }, 200, `fixture-tid-${++q.tid}`);
+    }
+    if (path === "/query") {
+      const sql = u.searchParams.get("query")!;
+      const entity = /from (\w+)/i.exec(sql)?.[1] ?? "";
+      const bad = q.malformed.get(entity);
+      if (bad === "truncated") return new Response('{"QueryResponse":{"Bi', { status: 200, headers: { "content-type": "application/json" } });
+      if (bad === "shape") return json({ QueryResponse: { [entity]: { Id: "1" } } });
+      if (bad === "no_envelope") return json({ time: "2026-12-05" });
+      const eq = /= '((?:[^'\\]|\\.)*)'/.exec(sql)?.[1]?.replace(/\\'/g, "'");
+      if (/from Vendor/i.test(sql)) return json({ QueryResponse: { Vendor: q.vendors.filter(v => v.DisplayName === eq) } });
+      if (/from Account/i.test(sql)) return json({ QueryResponse: { Account: eq === undefined ? q.accounts : q.accounts.filter(a => a.Name === eq) } });
+      if (/from Bill /i.test(sql)) return json({ QueryResponse: {} });
+      if (/from BillPayment/i.test(sql)) return json({ QueryResponse: {} });
+      if (/from Purchase/i.test(sql)) return json({ QueryResponse: { Purchase: q.purchases } });
+    }
+    const vm = /^\/vendor\/(\d+)$/.exec(path);
+    if (vm) { const v = q.vendors.find(x => x.Id === vm[1]); return v ? json({ Vendor: v }) : json({}, 404); }
+    const pm = /^\/purchase\/(\d+)$/.exec(path);
+    if (pm) { const p = q.purchases.find(x => x.Id === pm[1]); return p ? json({ Purchase: p }) : json({}, 404); }
+    return json({}, 404);
+  };
+  const f = (async (url: string, init: RequestInit) => handler(url, init)) as unknown as typeof fetch;
+  return { q, f };
+}
+
+async function connectedQb(env = PROD_ENV) {
+  resetDiscoveryCacheForTests();
+  const store = connStore();
+  const { q, f } = fakeQbo();
+  const qb = createProductionService({ config: readProductionConfig(env, true), store: store as ProductionStore, fetch: f, now: () => NOW });
+  const { authorizeUrl, binding } = await qb.startAuthorization("7");
+  const state = new URL(authorizeUrl).searchParams.get("state")!;
+  await qb.completeAuthorization({ state, code: "fixture-code", realmId: REALM, staffId: "7", binding });
+  q.calls.length = 0;
+  return { qb, q };
+}
+
+const ROW: HubStoreRow = {
+  id: "8b1e2c1a-0000-4000-8000-000000000001", event_id: "123456", store_name: "Lincoln Spirit Wear", organization_name: "Lincoln PTO", org_contact: null,
+  closed_at: "2026-11-30", fundraising: "1000.00", org_fee: "50.00", cc_processing_fee: "30.00", order_total: "5000.00", pv_customer_id: "c-1",
+  notes: ["Check status: ready", "Check payee: Lincoln PTO", "Mail check to: 1 Main St, Concord, NH 03301", "Report finalized: 2026-12-01", "Org fee verified: $50.00"].join("\n"),
+};
+const SETTINGS: ProductionCheckSettings = { bankAccountId: "35", bankAccountName: "Checking", expenseAccountId: "60", expenseAccountName: "Miscellaneous", setBy: "admin@x", setAt: NOW.toISOString() };
+const memSettings = (s: ProductionCheckSettings | null = SETTINGS): SettingsStore & { s: ProductionCheckSettings | null } => {
+  const m = { s, async read() { return m.s; }, async save(n: ProductionCheckSettings) { m.s = n; } };
+  return m;
+};
+
+async function prodService(opts: { env?: Record<string, string | undefined>; rows?: HubStoreRow[]; settings?: ProductionCheckSettings | null } = {}) {
+  const env = opts.env ?? WRITES_ENV;
+  const { qb, q } = await connectedQb(env);
+  const store = checksStore();
+  const svc = await productionChecksService(env, { qb, settings: memSettings(opts.settings === undefined ? SETTINGS : opts.settings), store,
+    rows: async () => structuredClone(opts.rows ?? [ROW]), hubStores: async (ids) => ids.map(id => ({ id, storeName: ROW.store_name })) as any });
+  return { svc, q, store, qb };
+}
+async function toApproved(svc: Awaited<ReturnType<typeof prodService>>["svc"], id = ROW.id) {
+  const staged = await svc.stage(id, "admin@x");
+  assert.deepEqual(staged.holds, [], JSON.stringify(staged.holds));
+  return svc.approve(id, staged.draftHash!, "admin@x");
+}
+
+// ---------------- source ----------------
+test("hub source: labeled Notes lines are read exactly; conflicts and bad addresses become missing", () => {
+  const n = parseCheckNotes("Check payee: A\ncheck  PAYEE : B\nPrint on check: Lincoln Parent Teacher Org");
+  assert.equal(n.payee, undefined, "two different payee lines → missing");
+  assert.equal(n.printOn, "Lincoln Parent Teacher Org");
+  assert.deepEqual(parseMailTo("1 Main St, Suite 2, Concord, nh 03301"), { line1: "1 Main St", line2: "Suite 2", city: "Concord", state: "NH", postalCode: "03301" });
+  assert.equal(parseMailTo("1 Main St Concord NH 03301"), null);
+  assert.equal(parseMailTo("1 Main St, Concord, New Hampshire"), null);
+});
+
+test("hub source: email-only store (no sales report) holds; close-email amount is never a payout", () => {
+  const c = candidateFromStore({ ...ROW, order_total: null }, []);
+  assert.equal(c.report, null);
+  assert.ok(buildDraft(c, { bankAccountName: "Checking", expenseAccountName: "Miscellaneous" }).holds.some(h => h.code === "report_missing"));
+  assert.equal(c.chipplyStoreId, ROW.id, "linked by exact Hub store id");
+});
+
+test("hub source: org fee is verified only when the Notes line matches the report exactly; card fees never deducted", () => {
+  const ok = candidateFromStore(ROW, []);
+  const { draft, holds } = buildDraft(ok, { bankAccountName: "Checking", expenseAccountName: "Miscellaneous" });
+  assert.deepEqual(holds, []);
+  assert.equal(draft!.amount, "950.00");
+  assert.equal(draft!.cardFeesNotDeducted, "30.00");
+  const wrong = candidateFromStore({ ...ROW, notes: ROW.notes!.replace("$50.00", "45.00") }, []);
+  assert.ok(buildDraft(wrong, { bankAccountName: "Checking", expenseAccountName: "Miscellaneous" }).holds.some(h => h.code === "org_fee_unverified"));
+  const unlabeled = candidateFromStore({ ...ROW, notes: ROW.notes!.replace("Check status: ready", "") }, []);
+  assert.equal(unlabeled.label, null);
+  const draftReport = candidateFromStore({ ...ROW, notes: ROW.notes!.replace("Report finalized: 2026-12-01", "") }, []);
+  assert.ok(buildDraft(draftReport, { bankAccountName: "Checking", expenseAccountName: "Miscellaneous" }).holds.some(h => h.code === "report_not_finalized"));
+});
+
+// ---------------- switches & environment ----------------
+test("switches: writes only in the published Hub with their own flag; ceiling and batches default safe", () => {
+  assert.equal(productionWritesSwitch({}).enabled, false);
+  assert.equal(productionWritesSwitch({ CHIPPLY_CHECKS_PRODUCTION_WRITES: "true" }).enabled, false, "development never");
+  assert.equal(productionWritesSwitch({ REPLIT_DEPLOYMENT: "1" }).enabled, false, "off by default");
+  assert.equal(productionWritesSwitch({ REPLIT_DEPLOYMENT: "1", CHIPPLY_CHECKS_PRODUCTION_WRITES: "1" }).enabled, false);
+  assert.equal(productionWritesSwitch({ REPLIT_DEPLOYMENT: "1", CHIPPLY_CHECKS_PRODUCTION_WRITES: "true" }).enabled, true);
+  assert.equal(productionCeiling({}), "2500.00");
+  assert.equal(productionCeiling({ CHIPPLY_CHECKS_PRODUCTION_MAX_CHECK: "abc" }), "2500.00");
+  assert.equal(productionCeiling({ CHIPPLY_CHECKS_PRODUCTION_MAX_CHECK: "$1,000" }), "1000.00");
+  assert.equal(productionBatchesEnabled({}), false);
+});
+
+test("development never gets the production provider or service", async () => {
+  const { REPLIT_DEPLOYMENT: _d, ...devEnv } = WRITES_ENV;
+  await assert.rejects(productionChecksService(devEnv), { code: "live_unavailable" });
+  // Even an injected live connection reports disabled outside the published Hub.
+  assert.equal(readProductionConfig(devEnv, true).enabled, false);
+  // A production-mode service refuses a sandbox provider, and vice versa.
+  const sandboxLike = { mode: "sandbox" } as ChecksProvider;
+  const access: ProviderAccess = { writesEnabled: true, writesDisabledReason: null,
+    sandbox: { enabled: true, connected: false, reauthorizationRequired: false, disabledReasons: [] }, async provider() { return sandboxLike; } };
+  const svc = createChecksService({ environment: "production", source: { describe: () => ({ kind: "hub_chipply_stores", label: "", connected: true, accounts: { bankAccountName: "Checking", expenseAccountName: "Miscellaneous" } }),
+    listCandidates: async () => [candidateFromStore(ROW, [])] }, store: checksStore(), access, now: () => NOW });
+  const staged = await svc.stage(ROW.id, "a");
+  await assert.rejects(svc.approve(ROW.id, staged.draftHash!, "a"), { code: "live_unavailable" });
+  const devSettings = productionSettingsApi(devEnv);
+  await assert.rejects(devSettings.save({ bankAccountId: "35", expenseAccountId: "60" }, "a"), { code: "not_in_development" });
+});
+
+test("writes switch off: drafts stay visible, nothing is written, no POST leaves the Hub", async () => {
+  const { svc, q } = await prodService({ env: PROD_ENV });
+  const ov = await svc.overview();
+  assert.equal(ov.environment, "production");
+  assert.equal(ov.writesEnabled, false);
+  assert.equal(ov.candidates.length, 1);
+  assert.equal(ov.candidates[0].amount, "950.00");
+  const staged = await svc.stage(ROW.id, "admin@x");
+  await assert.rejects(svc.approve(ROW.id, staged.draftHash!, "admin@x"), { code: "writes_disabled" });
+  assert.equal(q.posts.length, 0);
+});
+
+test("missing account settings keep writes off", async () => {
+  const { svc } = await prodService({ settings: null });
+  const ov = await svc.overview();
+  assert.equal(ov.writesEnabled, false);
+  assert.match(String(ov.writesDisabledReason), /accounts/);
+});
+
+test("allowlist: production refuses every POST with writes off and anything outside create vendor / Print Later check", () => {
+  const body = { DisplayName: "X" };
+  assert.equal(isAllowedProductionChecksRequest("POST", "/vendor?requestid=abcdefgh12", body, false), false);
+  assert.equal(isAllowedProductionChecksRequest("POST", "/vendor?requestid=abcdefgh12", body, true), true);
+  assert.equal(isAllowedProductionChecksRequest("POST", "/vendor?requestid=abcdefgh12", { ...body, Id: "1", SyncToken: "0" }, true), false, "no updates");
+  assert.equal(isAllowedProductionChecksRequest("POST", "/purchase?requestid=abcdefgh12", { PaymentType: "Check", PrintStatus: "PrintComplete" }, true), false);
+  assert.equal(isAllowedProductionChecksRequest("POST", "/purchase?requestid=abcdefgh12", { PaymentType: "CreditCard", PrintStatus: "NeedToPrint" }, true), false);
+  assert.equal(isAllowedProductionChecksRequest("POST", "/billpayment?requestid=abcdefgh12", {}, true), false);
+  assert.equal(isAllowedProductionChecksRequest("POST", "/purchase?operation=delete", { Id: "1" }, true), false);
+  assert.equal(isAllowedProductionChecksRequest("DELETE", "/vendor/1", undefined, true), false);
+  assert.equal(isAllowedProductionChecksRequest("GET", `/query?query=${encodeURIComponent("select * from Customer")}`, undefined, true), false);
+  assert.equal(isAllowedProductionChecksRequest("GET", `/query?query=${encodeURIComponent("select * from Vendor where DisplayName = 'x'")}`, undefined, false), true);
+});
+
+test("production client: refused requests never reach QuickBooks; intuit_tid is captured", async () => {
+  const { qb, q } = await connectedQb();
+  const off = qb.checksAccounting({ writesEnabled: false });
+  await assert.rejects(off.request("POST", "/vendor?requestid=abcdefgh12", { DisplayName: "X" }), { code: "request_not_allowed" });
+  await assert.rejects(off.request("GET", "/companyinfo/1"), { code: "request_not_allowed" });
+  assert.equal(q.calls.length, 0);
+  const on = qb.checksAccounting({ writesEnabled: true });
+  const r = await on.request("POST", "/vendor?requestid=abcdefgh12", { DisplayName: "X", BillAddr: {} });
+  assert.equal(r.status, 200);
+  assert.match(String(r.intuitTid), /^fixture-tid-/);
+  q.failNextPost = "network";
+  await assert.rejects(on.request("POST", "/vendor?requestid=abcdefgh13", { DisplayName: "Y" }), { code: "write_uncertain" });
+  q.failNextPost = "500";
+  await assert.rejects(on.request("POST", "/vendor?requestid=abcdefgh14", { DisplayName: "Z" }), (e: any) => e.code === "write_uncertain" && /^fixture-tid-/.test(e.intuitTid));
+  assert.equal(q.posts.length, 3, "each POST sent once; no automatic resend");
+});
+
+// ---------------- end-to-end on the fake live company ----------------
+test("full flow: second confirmation names company, payee, amount, accounts; records confirmer, intuit_tid and ids", async () => {
+  const { svc, q, store } = await prodService();
+  const approved = await toApproved(svc);
+  assert.equal(approved.vendorPlan.kind, "create");
+  await assert.rejects(svc.createVendor(ROW.id, approved.approvedHash!, "admin@x"), { code: "confirmation_required" });
+  assert.equal(q.posts.length, 0);
+  const { confirmation: cv } = await svc.confirmWrite(ROW.id, "vendor", approved.approvedHash!, "admin@x");
+  assert.deepEqual(cv.summary, { companyName: "Fixture Printworks", payeeName: "Lincoln PTO", printOnCheckName: "Lincoln PTO", amount: "950.00",
+    bankAccountName: "Checking", expenseAccountName: "Miscellaneous" });
+  const v = await svc.createVendor(ROW.id, approved.approvedHash!, "confirmer@x", cv.id);
+  assert.equal(v.state, "vendor_created");
+  assert.match(String(v.vendor!.intuitTid), /^fixture-tid-/);
+  // A used confirmation cannot be replayed for the check stage.
+  await assert.rejects(svc.createCheck(ROW.id, approved.approvedHash!, "confirmer@x", cv.id), { code: "confirmation_required" });
+  const { confirmation: cc } = await svc.confirmWrite(ROW.id, "check", approved.approvedHash!, "admin@x");
+  const c = await svc.createCheck(ROW.id, approved.approvedHash!, "confirmer@x", cc.id);
+  assert.equal(c.state, "check_created");
+  assert.equal(c.check!.amount, "950.00");
+  assert.equal(c.check!.printStatus, "NeedToPrint");
+  assert.equal(q.posts.length, 2);
+  const purchase = q.posts[1].body;
+  assert.equal(purchase.AccountRef.value, "35");
+  assert.equal(purchase.Line[0].AccountBasedExpenseLineDetail.AccountRef.value, "60");
+  assert.ok(purchase.PrivateNote.includes(paymentMarker(ROW.id)));
+  const log = store.reviews.get(ROW.id)!.writeLog!;
+  assert.deepEqual(log.map(l => [l.stage, l.outcome, l.approvedBy, l.confirmedBy, l.companyName]),
+    [["vendor", "created", "admin@x", "confirmer@x", "Fixture Printworks"], ["check", "created", "admin@x", "confirmer@x", "Fixture Printworks"]]);
+  assert.ok(log.every(l => l.intuitTid && l.resultId));
+});
+
+test("confirmation expires quickly and is bound to the approved hash", async () => {
+  const { qb } = await connectedQb(WRITES_ENV);
+  let clock = NOW.getTime();
+  const store = checksStore();
+  const base = await productionChecksService(WRITES_ENV, { qb, settings: memSettings(), store, rows: async () => [structuredClone(ROW)] });
+  void base;
+  // Rebuild with a movable clock through the generic service (same policy as production).
+  const access: ProviderAccess = { writesEnabled: true, writesDisabledReason: null, sandbox: { enabled: true, connected: true, reauthorizationRequired: false, disabledReasons: [] },
+    async provider() { const { createQuickBooksProductionProvider } = await import("../src/lib/finance/chipplyChecks/productionProvider"); return createQuickBooksProductionProvider(qb, { writesEnabled: true }); } };
+  const { createHubChipplySource } = await import("../src/lib/finance/chipplyChecks/hubSource");
+  const svc = createChecksService({ environment: "production", store, access, now: () => new Date(clock),
+    source: createHubChipplySource({ accounts: () => ({ bankAccountName: "Checking", expenseAccountName: "Miscellaneous" }), reviews: () => store.listReviews(), rows: async () => [structuredClone(ROW)] }),
+    policy: { amountCeiling: "2500.00", batchesEnabled: false, requireWriteConfirmation: true, pinnedAccounts: () => ({ bankAccountId: "35", expenseAccountId: "60" }) } });
+  const staged = await svc.stage(ROW.id, "a"); const ap = await svc.approve(ROW.id, staged.draftHash!, "a");
+  const { confirmation } = await svc.confirmWrite(ROW.id, "vendor", ap.approvedHash!, "a");
+  await assert.rejects(svc.createVendor(ROW.id, "f".repeat(64), "a", confirmation.id), { code: "approval_mismatch" });
+  clock += 2 * 60_000 + 1;
+  await assert.rejects(svc.createVendor(ROW.id, ap.approvedHash!, "a", confirmation.id), { code: "confirmation_expired" });
+  await assert.rejects(svc.createVendor(ROW.id, ap.approvedHash!, "a", confirmation.id), { code: "confirmation_required" }, "single use even when expired");
+});
+
+test("ceiling: a check above the limit is held and cannot be approved", async () => {
+  const { svc } = await prodService({ rows: [{ ...ROW, fundraising: "2600.00" }] });
+  const staged = await svc.stage(ROW.id, "a");
+  assert.ok(staged.holds.some(h => h.code === "over_ceiling"));
+  await assert.rejects(svc.approve(ROW.id, staged.draftHash!, "a"), { code: "not_approvable" });
+});
+
+test("accounts are pinned by id: a different account with the chosen name holds the draft", async () => {
+  const { svc, q } = await prodService();
+  q.accounts[0].Id = "99"; // "Checking" now resolves to a different account
+  const staged = await svc.stage(ROW.id, "a");
+  assert.ok(staged.holds.some(h => h.code === "account_changed"));
+});
+
+test("batches are disabled in production by default", async () => {
+  const { svc } = await prodService();
+  const ov = await svc.overview();
+  assert.equal(ov.policy.batchesEnabled, false);
+  await assert.rejects(svc.submitBatch({ requestId: "batch-request-0001", items: [] } as any, "a"), (e: any) => ["batches_disabled", "bad_request", "bad_batch"].includes(e.code));
+});
+
+test("concurrent approvals produce exactly one check", async () => {
+  const { svc, q } = await prodService();
+  const ap = await toApproved(svc);
+  const { confirmation: cv } = await svc.confirmWrite(ROW.id, "vendor", ap.approvedHash!, "a");
+  await svc.createVendor(ROW.id, ap.approvedHash!, "a", cv.id);
+  const { confirmation: cc } = await svc.confirmWrite(ROW.id, "check", ap.approvedHash!, "a");
+  const results = await Promise.allSettled([1, 2, 3, 4].map(() => svc.createCheck(ROW.id, ap.approvedHash!, "a", cc.id)));
+  assert.ok(results.some(r => r.status === "fulfilled"));
+  assert.equal(q.posts.filter(p => p.url.includes("/purchase")).length, 1);
+  assert.equal(q.purchases.length, 1);
+});
+
+test("a Hub-marked check already in QuickBooks blocks a new check before any write", async () => {
+  const { svc, q } = await prodService();
+  const ap = await toApproved(svc);
+  const { confirmation: cv } = await svc.confirmWrite(ROW.id, "vendor", ap.approvedHash!, "a");
+  await svc.createVendor(ROW.id, ap.approvedHash!, "a", cv.id);
+  const vendorId = q.vendors[0].Id;
+  q.purchases.push({ Id: "777", PaymentType: "Check", EntityRef: { value: vendorId }, TotalAmt: 950, TxnDate: "2026-12-05", PrivateNote: `x ${paymentMarker(ROW.id)}` });
+  const before = q.posts.length;
+  await assert.rejects(svc.confirmWrite(ROW.id, "check", ap.approvedHash!, "a"));
+  await assert.rejects(svc.createCheck(ROW.id, ap.approvedHash!, "a", null));
+  assert.equal(q.posts.length, before);
+});
+
+test("uncertain check result locks the workflow; it is cleared only by reading, never by resending", async () => {
+  const { svc, q, store } = await prodService();
+  const ap = await toApproved(svc);
+  const { confirmation: cv } = await svc.confirmWrite(ROW.id, "vendor", ap.approvedHash!, "a");
+  await svc.createVendor(ROW.id, ap.approvedHash!, "a", cv.id);
+  const { confirmation: cc } = await svc.confirmWrite(ROW.id, "check", ap.approvedHash!, "a");
+  q.failNextPost = "500_but_created";
+  await assert.rejects(svc.createCheck(ROW.id, ap.approvedHash!, "a", cc.id), { code: "write_uncertain" });
+  assert.equal(store.reviews.get(ROW.id)!.state, "uncertain");
+  const posts = q.posts.length;
+  await assert.rejects(svc.confirmWrite(ROW.id, "check", ap.approvedHash!, "a"));
+  await assert.rejects(svc.createCheck(ROW.id, ap.approvedHash!, "a", cc.id));
+  assert.equal(q.posts.length, posts, "no resend");
+  const r = await svc.reconcile(ROW.id, "a");
+  assert.equal(r.state, "check_created");
+  assert.equal(q.posts.length, posts, "reconcile only reads");
+  assert.equal(q.purchases.length, 1);
+  const unconfirmed = store.reviews.get(ROW.id)!.writeLog!.find(l => l.outcome === "unconfirmed")!;
+  assert.match(String(unconfirmed.intuitTid), /^fixture-tid-/);
+});
+
+test("settings: accounts must come from the live list; non-bank / inactive / unknown ids are refused", async () => {
+  const { qb } = await connectedQb();
+  const settings = memSettings(null);
+  const api = productionSettingsApi(PROD_ENV, { qb, settings, now: () => NOW });
+  const view = await api.read() as any;
+  assert.deepEqual(view.bankAccounts.map((a: any) => a.id), ["35"]);
+  assert.deepEqual(view.expenseAccounts.map((a: any) => a.id).sort(), ["60", "61"]);
+  assert.ok(!JSON.stringify(view).includes("999"), "balances never returned");
+  await assert.rejects(api.save({ bankAccountId: "60", expenseAccountId: "35" }, "a"), { code: "accounts_not_found" });
+  await assert.rejects(api.save({ bankAccountId: "12345", expenseAccountId: "60" }, "a"), { code: "accounts_not_found" });
+  await assert.rejects(api.save({ bankAccountId: "Checking", expenseAccountId: "60" }, "a"), { code: "bad_accounts" });
+  await api.save({ bankAccountId: "35", expenseAccountId: "61" }, "a");
+  assert.equal(settings.s!.expenseAccountName, "Advertising");
+});
+
+test("no credentials, tokens or bank details appear in logs", async () => {
+  const { svc, q } = await prodService();
+  const ap = await toApproved(svc);
+  const { confirmation: cv } = await svc.confirmWrite(ROW.id, "vendor", ap.approvedHash!, "a");
+  q.failNextPost = "500";
+  await assert.rejects(svc.createVendor(ROW.id, ap.approvedHash!, "a", cv.id));
+  const logs = JSON.stringify((globalThis as any).__qbLogs ?? []);
+  for (const s of ["fixture-prod-client-secret", PROD_KEY, "fixture-prod-access-1", "fixture-prod-refresh-1", "fixture-session-secret", "1 Main St", "CurrentBalance"]) {
+    assert.ok(!logs.includes(s), s);
+  }
+});
+
+// ---------------- fail-closed financial data ----------------
+test("missing, unreadable or negative organization fees hold the draft; only an explicit 0 means no fee", () => {
+  const A = { bankAccountName: "Checking", expenseAccountName: "Miscellaneous" };
+  for (const fee of [null, "", "abc", "-5.00"]) {
+    const { draft, holds } = buildDraft(candidateFromStore({ ...ROW, org_fee: fee }, []), A);
+    assert.ok(holds.some(h => h.code === "org_fee_invalid"), String(fee));
+    assert.notEqual(draft?.amount, "1000.00", "never the gross amount silently");
+  }
+  const zero = buildDraft(candidateFromStore({ ...ROW, org_fee: "0.00", notes: ROW.notes!.replace("Org fee verified: $50.00", "") }, []), A);
+  assert.deepEqual(zero.holds, []);
+  assert.equal(zero.draft!.amount, "1000.00");
+});
+
+test("a null organization fee can never be approved for the gross amount", async () => {
+  const { svc, q } = await prodService({ rows: [{ ...ROW, org_fee: null }] });
+  const staged = await svc.stage(ROW.id, "a");
+  assert.ok(staged.holds.some(h => h.code === "org_fee_invalid"));
+  await assert.rejects(svc.approve(ROW.id, staged.draftHash!, "a"), { code: "not_approvable" });
+  assert.equal(q.posts.length, 0);
+});
+
+for (const entity of ["Bill", "Purchase", "BillPayment"]) {
+  for (const kind of ["truncated", "shape", "no_envelope"] as const) {
+    test(`malformed 200 (${kind}) during the ${entity} safety lookup blocks the check with no POST`, async () => {
+      const { svc, q } = await prodService();
+      const ap = await toApproved(svc);
+      const { confirmation: cv } = await svc.confirmWrite(ROW.id, "vendor", ap.approvedHash!, "a");
+      await svc.createVendor(ROW.id, ap.approvedHash!, "a", cv.id);
+      const before = q.posts.length;
+      q.malformed.set(entity, kind);
+      await assert.rejects(svc.confirmWrite(ROW.id, "check", ap.approvedHash!, "a"));
+      await assert.rejects(svc.createCheck(ROW.id, ap.approvedHash!, "a", null));
+      assert.equal(q.posts.length, before);
+      assert.equal(q.purchases.length, 0);
+    });
+  }
+}

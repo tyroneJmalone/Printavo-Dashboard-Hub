@@ -25,3 +25,8 @@ Public legal text may state only code-verified practices. Unverified items (regi
 **Why:** Tyler forbade invented compliance facts and placeholder policies.
 **How to apply:** re-run the production-bundle marker check after touching the preview, and never add /terms or /privacy public routes without approval.
 Update 2026-12-05: Tyler approved the pages. Scope is QuickBooks ONLY (no Browserbase/Chipply pilot or other Hub services). "We do not sell or share data" is an approved statement. The public text lives in the hub front end; the review checklist stays dev/admin-only. Legal terms are still undecided; the effective date is December 5, 2026.
+
+## Chipply Checks on the real file (approved 2026-12-05)
+Tyler authorized real-file Chipply checks (admins only, $2,500 per-check ceiling, batches off, accounts chosen from the live list) behind a separate published-only writes switch, but did NOT authorize turning that switch on. Writes are limited to vendor create + Print Later check create, each with a second, expiring confirmation; unclear results are reconciled by reading only. Unknown money data (missing fees, malformed QuickBooks reads) must hold, never default to zero/absent.
+**Why:** the submitted Intuit answers describe a read-only integration, and a wrong check is real money.
+**How to apply:** never set the writes switch yourself; revise the Intuit answers first. Link stores by exact id only; a close-email amount is never a payout.

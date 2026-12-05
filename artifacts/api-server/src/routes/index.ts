@@ -113,9 +113,10 @@ if (process.env.REPLIT_DEPLOYMENT !== "1") router.use(createQuickBooksSandboxRou
 router.use(createQuickBooksProductionRouter());
 // DRAFT legal documents preview (admin-only, development-only). Never the public /terms or /privacy.
 if (shouldMountLegalDraftPreview()) router.use(createLegalDraftsRouter());
-// Development-only Finance → Chipply Checks (admin-only per route; sandbox writes
-// need CHIPPLY_CHECKS_SANDBOX_WRITES=true). Never mounted in a published deployment.
-if (process.env.REPLIT_DEPLOYMENT !== "1") router.use(createFinanceChipplyChecksRouter());
+// Finance → Chipply Checks (admin-only per route). Development: synthetic fixture + QuickBooks
+// sandbox (writes need CHIPPLY_CHECKS_SANDBOX_WRITES=true). Published Hub: real Hub stores + the
+// connected live company; writes need CHIPPLY_CHECKS_PRODUCTION_WRITES=true (off by default).
+router.use(createFinanceChipplyChecksRouter());
 // Development-only Browserbase report-browser pilot (admin-only per route; isolated
 // from QuickBooks). Never mounted in a published deployment.
 if (process.env.REPLIT_DEPLOYMENT !== "1") router.use(createFinanceReportBrowserRouter());

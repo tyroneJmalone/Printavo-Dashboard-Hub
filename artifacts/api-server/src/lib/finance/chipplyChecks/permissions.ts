@@ -27,6 +27,7 @@ export const CHECK_ACTION_PERMISSION = {
   edit: "review",
   notes: "review",
   approve: "approval",
+  confirm: "approval",
   vendor: "approval",
   check: "approval",
   reconcile: "approval",

@@ -1,7 +1,17 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { logger } from "../lib/logger";
 import { createSandboxService, readSandboxConfig, QuickBooksSandboxError } from "../lib/quickbooks/sandbox";
-import { createPgSandboxStore } from "../lib/quickbooks/sandboxStore";
+import { createPgConnectionStore, createPgIntuitTidLog, createPgSandboxStore } from "../lib/quickbooks/sandboxStore";
+import {
+  createProductionService, readProductionConfig, QuickBooksProductionError, QB_PROD_STORE_PREFIX, TID_HISTORY_LIMIT,
+  type IntuitFailure, type ProductionConnection, type ProductionService,
+} from "../lib/quickbooks/production";
+import { createQuickBooksProductionProvider } from "../lib/finance/chipplyChecks/productionProvider";
+import { createHubChipplySource, CHECK_NOTES_FORMAT } from "../lib/finance/chipplyChecks/hubSource";
+import {
+  createPgSettingsStore, isBankAccount, isExpenseAccount, productionBatchesEnabled, productionCeiling, productionWritesSwitch,
+  PRODUCTION_STORE_PREFIX, type LiveAccount, type SettingsStore,
+} from "../lib/finance/chipplyChecks/productionSettings";
 import { createSyntheticSource } from "../lib/finance/chipplyChecks/fixture";
 import { createPgChecksStore } from "../lib/finance/chipplyChecks/store";
 import { createQuickBooksSandboxProvider } from "../lib/finance/chipplyChecks/quickbooksProvider";
@@ -11,14 +21,62 @@ import { CHECK_ACTION_PERMISSION, CHECK_BATCH_PERMISSION, requireCheckPermission
 import { ChecksError, createChecksService, type ChecksService, type ProviderAccess } from "../lib/finance/chipplyChecks/service";
 
 /**
- * Finance → Chipply Checks — DEVELOPMENT ONLY. Review/edit/notes need the
- * check-review permission; approval and sandbox writes need the separate
- * approval permission (both admin-only today — see permissions.ts).
- * Mounted only outside published deployments (routes/index.ts). Sandbox writes
- * additionally require CHIPPLY_CHECKS_SANDBOX_WRITES=true and a connected
- * QuickBooks sandbox company. There is no live mode.
+ * Finance → Chipply Checks. Review/edit/notes need the check-review permission;
+ * approval and QuickBooks writes need the separate approval permission (both
+ * admin-only today — see permissions.ts).
+ *
+ *  - Development workspace: synthetic fixture + QuickBooks SANDBOX only (writes need
+ *    CHIPPLY_CHECKS_SANDBOX_WRITES=true). The production provider is never built here.
+ *  - Published Hub (REPLIT_DEPLOYMENT=1): real Hub Chipply stores + the connected live
+ *    company. Writes need CHIPPLY_CHECKS_PRODUCTION_WRITES=true (off by default), accounts
+ *    chosen in settings, a per-check ceiling, and a second confirmation per write.
  */
 export async function defaultChecksService(env: Record<string, string | undefined> = process.env): Promise<ChecksService> {
+  if (env.REPLIT_DEPLOYMENT === "1") return productionChecksService(env);
+  return sandboxChecksService(env);
+}
+
+export const defaultProductionService = (env: Record<string, string | undefined> = process.env): ProductionService =>
+  createProductionService({ config: readProductionConfig(env), store: createPgConnectionStore<ProductionConnection>(QB_PROD_STORE_PREFIX), fetch,
+    tidLog: createPgIntuitTidLog<IntuitFailure>(`${QB_PROD_STORE_PREFIX}_intuit_tids`, TID_HISTORY_LIMIT) });
+
+/** Published Hub only. Exported for tests (with fakes). */
+export async function productionChecksService(env: Record<string, string | undefined>, deps: {
+  qb?: ProductionService; settings?: SettingsStore; store?: ReturnType<typeof createPgChecksStore>; rows?: Parameters<typeof createHubChipplySource>[0]["rows"];
+  hubStores?: typeof hubStoresById;
+} = {}): Promise<ChecksService> {
+  if (env.REPLIT_DEPLOYMENT !== "1") throw new ChecksError(409, "live_unavailable", "Live QuickBooks is available only in the published Hub");
+  const qb = deps.qb ?? defaultProductionService(env);
+  const settingsStore = deps.settings ?? createPgSettingsStore();
+  const store = deps.store ?? createPgChecksStore(PRODUCTION_STORE_PREFIX);
+  const [status, settings] = await Promise.all([qb.status(), settingsStore.read()]);
+  const usable = status.enabled && status.connected && !status.reauthorizationRequired;
+  const sw = productionWritesSwitch(env);
+  const access: ProviderAccess = {
+    writesEnabled: sw.enabled,
+    writesDisabledReason: sw.reason ?? (settings ? null : "Choose the bank and expense accounts in Chipply Checks settings first"),
+    sandbox: { enabled: status.enabled, connected: status.connected, reauthorizationRequired: status.reauthorizationRequired, disabledReasons: status.disabledReasons },
+    async provider() { return usable ? createQuickBooksProductionProvider(qb, { writesEnabled: sw.enabled }) : null; },
+  };
+  if (!settings) access.writesEnabled = false;
+  return createChecksService({
+    environment: "production",
+    source: createHubChipplySource({
+      accounts: () => ({ bankAccountName: settings?.bankAccountName ?? "", expenseAccountName: settings?.expenseAccountName ?? "" }),
+      reviews: () => store.listReviews(),
+      rows: deps.rows,
+    }),
+    store, access, hubStores: deps.hubStores ?? hubStoresById,
+    policy: {
+      amountCeiling: productionCeiling(env),
+      batchesEnabled: productionBatchesEnabled(env),
+      requireWriteConfirmation: true,
+      pinnedAccounts: () => settings ? { bankAccountId: settings.bankAccountId, expenseAccountId: settings.expenseAccountId } : null,
+    },
+  });
+}
+
+async function sandboxChecksService(env: Record<string, string | undefined>): Promise<ChecksService> {
   const sandboxService = createSandboxService({ config: readSandboxConfig(env), store: createPgSandboxStore(), fetch });
   const status = await sandboxService.status();
   const usable = status.enabled && status.connected && !status.reauthorizationRequired;
@@ -32,17 +90,64 @@ export async function defaultChecksService(env: Record<string, string | undefine
   return createChecksService({ source: createSyntheticSource(env), store: createPgChecksStore(), access, hubStores: hubStoresById });
 }
 
+export interface ChecksSettingsApi {
+  environment: "sandbox" | "production";
+  read(): Promise<unknown>;
+  save(input: Record<string, unknown>, by: string): Promise<unknown>;
+}
+
+/** Account settings: production reads the live list; the development workspace has nothing to choose. */
+export function productionSettingsApi(env: Record<string, string | undefined> = process.env,
+  deps: { qb?: ProductionService; settings?: SettingsStore; now?: () => Date } = {}): ChecksSettingsApi {
+  const isProd = env.REPLIT_DEPLOYMENT === "1";
+  const settingsStore = () => deps.settings ?? createPgSettingsStore();
+  const live = async (): Promise<LiveAccount[]> => {
+    const qb = deps.qb ?? defaultProductionService(env);
+    return (await qb.verifyIdentity()).accounts.map(a => ({ id: a.id, name: a.name, type: a.type, classification: a.classification, active: a.active }));
+  };
+  return {
+    environment: isProd ? "production" : "sandbox",
+    async read() {
+      if (!isProd) return { environment: "sandbox", settings: null, notesFormat: CHECK_NOTES_FORMAT, note: "The development workspace uses the sandbox account names from its environment settings." };
+      const [settings, accounts] = await Promise.all([settingsStore().read(), live()]);
+      return {
+        environment: "production", settings, notesFormat: CHECK_NOTES_FORMAT,
+        amountCeiling: productionCeiling(env), batchesEnabled: productionBatchesEnabled(env), writes: productionWritesSwitch(env),
+        bankAccounts: accounts.filter(isBankAccount).map(a => ({ id: a.id, name: a.name })),
+        expenseAccounts: accounts.filter(isExpenseAccount).map(a => ({ id: a.id, name: a.name, type: a.type })),
+      };
+    },
+    async save(input, by) {
+      if (!isProd) throw new ChecksError(409, "not_in_development", "Account settings apply only to the published Hub");
+      const bankId = typeof input.bankAccountId === "string" ? input.bankAccountId : "";
+      const expenseId = typeof input.expenseAccountId === "string" ? input.expenseAccountId : "";
+      if (!/^\d{1,20}$/.test(bankId) || !/^\d{1,20}$/.test(expenseId)) throw new ChecksError(400, "bad_accounts", "Choose a bank account and an expense account");
+      const accounts = await live();
+      const bank = accounts.find(a => a.id === bankId && isBankAccount(a));
+      const expense = accounts.find(a => a.id === expenseId && isExpenseAccount(a));
+      if (!bank || !expense) throw new ChecksError(409, "accounts_not_found", "Those accounts are not active bank/expense accounts in the connected company");
+      const dupNames = (name: string) => accounts.filter(a => a.active !== false && a.name.trim() === name.trim()).length > 1;
+      if (dupNames(bank.name) || dupNames(expense.name)) throw new ChecksError(409, "account_name_ambiguous", "Another active account has the same name; rename one in QuickBooks first");
+      const saved = { bankAccountId: bank.id, bankAccountName: bank.name, expenseAccountId: expense.id, expenseAccountName: expense.name,
+        setBy: by, setAt: (deps.now ?? (() => new Date()))().toISOString() };
+      await settingsStore().save(saved);
+      return { settings: saved };
+    },
+  };
+}
+
 export function createFinanceChipplyChecksRouter(
   makeService: () => Promise<ChecksService> = () => defaultChecksService(),
   closeEmails: (staff: StaffUser) => Promise<CloseEmailIntake[]> = listChipplyCloseEmails,
+  settingsApi: () => ChecksSettingsApi = () => productionSettingsApi(),
 ): IRouter {
   const router: IRouter = Router();
   const base = "/finance/chipply-checks";
   const by = (req: Request) => String(req.staff?.email ?? req.staff?.id ?? "unknown");
   const fail = (res: Response, error: unknown) => {
     if (error instanceof ChecksError) { res.status(error.status).json({ error: error.message, code: error.code, holds: error.holds }); return; }
-    if (error instanceof QuickBooksSandboxError) {
-      res.status(error.code === "read_failed" ? 502 : 409).json({ error: error.message, code: error.code }); return;
+    if (error instanceof QuickBooksSandboxError || error instanceof QuickBooksProductionError) {
+      res.status(error.code === "read_failed" ? 502 : error.code === "request_not_allowed" ? 403 : 409).json({ error: error.message, code: error.code }); return;
     }
     // Never log the error object: provider errors may carry request details.
     logger.error({ kind: error instanceof Error ? error.name : typeof error }, "Chipply checks request failed");
@@ -59,6 +164,10 @@ export function createFinanceChipplyChecksRouter(
     return id;
   };
   const body = (req: Request) => (req.body ?? {}) as Record<string, unknown>;
+  const confirmationOf = (req: Request) => {
+    const c = body(req).confirmationId;
+    return typeof c === "string" && /^[a-f0-9]{32}$/.test(c) ? c : null;
+  };
   router.use(base, (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
 
   const review = requireCheckPermission("review");
@@ -87,6 +196,13 @@ export function createFinanceChipplyChecksRouter(
   router.post(`${base}/batches`, requireCheckPermission(CHECK_BATCH_PERMISSION.submit), async (req, res) => {
     try { res.json(await (await makeService()).submitBatch(body(req), by(req))); } catch (e) { fail(res, e); }
   });
+  // Account settings (registered before "/:storeId"). Choosing accounts is an approval action.
+  router.get(`${base}/settings`, review, async (_req, res) => {
+    try { res.json(await settingsApi().read()); } catch (e) { fail(res, e); }
+  });
+  router.put(`${base}/settings`, requireCheckPermission("approval"), async (req, res) => {
+    try { res.json(await settingsApi().save(body(req), by(req))); } catch (e) { fail(res, e); }
+  });
   router.get(`${base}/:storeId`, review, async (req, res) => {
     try { res.json(await (await makeService()).getReview(storeId(req))); } catch (e) { fail(res, e); }
   });
@@ -95,8 +211,9 @@ export function createFinanceChipplyChecksRouter(
     edit: (svc, req) => svc.editDraft(storeId(req), body(req), by(req)),
     notes: (svc, req) => svc.addNote(storeId(req), body(req), by(req)),
     approve: (svc, req) => svc.approve(storeId(req), hashOf(req), by(req)),
-    vendor: (svc, req) => svc.createVendor(storeId(req), hashOf(req), by(req)),
-    check: (svc, req) => svc.createCheck(storeId(req), hashOf(req), by(req)),
+    confirm: (svc, req) => svc.confirmWrite(storeId(req), body(req).stage, hashOf(req), by(req)),
+    vendor: (svc, req) => svc.createVendor(storeId(req), hashOf(req), by(req), confirmationOf(req)),
+    check: (svc, req) => svc.createCheck(storeId(req), hashOf(req), by(req), confirmationOf(req)),
     reconcile: (svc, req) => svc.reconcile(storeId(req), by(req)),
   };
   for (const action of Object.keys(CHECK_ACTION_PERMISSION) as CheckAction[]) {

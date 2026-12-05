@@ -17,6 +17,7 @@
     "test:auto-print-retry": "node ./test-auto-print-retry.mjs",
     "test:quickbooks-sandbox": "node ./test-quickbooks-sandbox.mjs",
     "test:chipply-checks": "node ./test-chipply-checks.mjs",
+    "test:chipply-checks-production": "node ./test-chipply-checks-production.mjs",
     "test:report-browser": "node ./test-report-browser.mjs",
     "test:auto-print-schedule": "node ./test-auto-print-schedule.mjs",
     "test:auto-print-attachments": "node ./test-auto-print-attachments.mjs",

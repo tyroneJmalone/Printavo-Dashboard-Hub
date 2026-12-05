@@ -13,6 +13,15 @@ Tyler finished Intuit's questionnaire and received the production keys, then app
 - **Development:** the workspace still can't touch the real books.
 - **Legal pages:** /terms and /privacy now show "Effective December 5, 2026".
 - **Not included:** creating checks or vendors in real QuickBooks is a separate step that needs its own approval.
+- **Update (same day): Chipply Checks built for the real file, writes still OFF.** Tyler approved the defaults: admins
+  only, a $2,500 limit per check, batches off, and accounts picked from the live list. After publishing, admins see
+  real Chipply stores as check drafts. Payee and mailing details come from labeled lines in each store's Notes
+  (for example "Check payee:" and "Mail check to:"); anything missing becomes a hold. Writing to QuickBooks needs a
+  separate switch (off), saved accounts, an approval, and a second confirmation per write that names the company,
+  payee and amount and expires after two minutes. Before each check, the Hub re-reads QuickBooks so the same store
+  can't get two checks; an unclear result is only ever checked by reading, never resent. Several Intuit questionnaire
+  answers (mainly "read-only") need updating before the switch is turned on. The step-by-step first-check list is in
+  the QuickBooks readiness document, section 13.
 
 ### Dec 5 — Intuit questionnaire answers, and discovery-document support added
 Tyler filled in Intuit's app questionnaire with these answers:

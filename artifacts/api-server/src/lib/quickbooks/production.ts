@@ -15,16 +15,22 @@
  *    token blob can never be opened as a production one (or vice versa);
  *  - the only accounting host is quickbooks.api.intuit.com; the sandbox host is never called here.
  *
- * Read-only by construction: this module has exactly two accounting calls, both GET —
+ * The connect/verify path is read-only by construction: exactly two accounting calls, both GET —
  * CompanyInfo and the Account list (metadata only; balances are dropped before returning).
- * There is no POST/update/delete helper. Note: Intuit's OAuth scope
- * (com.intuit.quickbooks.accounting) itself permits writes; read-only is enforced by this code.
+ * Note: Intuit's OAuth scope (com.intuit.quickbooks.accounting) itself permits writes; read-only
+ * is enforced by this code.
+ *
+ * The ONLY write path is `checksAccounting()` for Finance → Chipply Checks (reviewed 2026-12-05).
+ * It is separate from the verify path, uses the same fixed allowlist as the sandbox (vendor /
+ * account / bill / purchase / bill-payment reads; create vendor; create Print Later check — never
+ * an update, delete, void, send or bill payment), and refuses every POST unless the caller passes
+ * the Chipply Checks production-writes switch (CHIPPLY_CHECKS_PRODUCTION_WRITES, off by default).
  *
  * Tokens and provider responses are never logged or returned to the browser.
  */
 import { randomBytes } from "node:crypto";
 import { z } from "zod/v4";
-import { openSecret, QB_SCOPE, safeEqual, sealSecret, sha256, type PendingState } from "./sandbox";
+import { isAllowedAccountingRequest, openSecret, QB_SCOPE, safeEqual, sealSecret, sha256, type PendingState } from "./sandbox";
 import type { ConnectionStore } from "./sandboxStore";
 
 /** Approved by Tyler for go-live on 2026-12-05 (read-only connect, verify, disconnect). */
@@ -130,7 +136,8 @@ export type ProductionStore = ConnectionStore<ProductionConnection>;
 
 export class QuickBooksProductionError extends Error {
   constructor(public code: "disabled" | "state_invalid" | "denied" | "exchange_failed" | "not_connected" |
-    "reauthorization_required" | "renewal_failed" | "read_failed" | "request_not_allowed" | "discovery_failed", message: string) { super(message); }
+    "reauthorization_required" | "renewal_failed" | "read_failed" | "request_not_allowed" | "discovery_failed" | "write_uncertain",
+    message: string, public intuitTid: string | null = null) { super(message); }
 }
 
 const TokenResponse = z.object({
@@ -158,6 +165,14 @@ export function isAllowedProductionRead(method: string, url: string, realmId: st
 function accountQueryUrl(realmId: string) {
   return `${QB_PRODUCTION_API_BASE}/v3/company/${realmId}/query?query=${encodeURIComponent("select * from Account startposition 1 maxresults 1000")}&minorversion=${MINOR_VERSION}`;
 }
+/**
+ * Chipply Checks allowlist on the production host: the same fixed list as the sandbox, and
+ * no POST at all unless the production-writes switch is on.
+ */
+export function isAllowedProductionChecksRequest(method: string, path: string, body: unknown, writesEnabled: boolean): boolean {
+  if (method === "POST" && !writesEnabled) return false;
+  return isAllowedAccountingRequest(method, path, body);
+}
 function maskRealm(realmId: string) { return realmId.length <= 4 ? "••••" : `••••${realmId.slice(-4)}`; }
 
 /**
@@ -166,7 +181,7 @@ function maskRealm(realmId: string) { return realmId.length <= 4 ? "••••
  * company data and URLs are never recorded. Only the newest TID_HISTORY_LIMIT entries are kept.
  */
 export const TID_HISTORY_LIMIT = 10;
-export type IntuitStep = "discovery" | "token" | "revoke" | "company_info" | "accounts";
+export type IntuitStep = "discovery" | "token" | "revoke" | "company_info" | "accounts" | "chipply_checks";
 export type IntuitFailure = { at: string; step: IntuitStep; httpStatus: number; intuitTid: string | null };
 export interface IntuitTidLog { record(entry: IntuitFailure): Promise<void>; recent(): Promise<IntuitFailure[]> }
 /** Accepts only plain ID characters so a header can never inject text into the screen or storage. */
@@ -341,6 +356,54 @@ export function createProductionService(deps: ProductionDeps) {
       return { environment: "production" as const, checkedAt: now().toISOString(),
         company: { name: c.CompanyName, legalName: c.LegalName ?? null, country: c.Country ?? null },
         accounts, accountCount: accounts.length, writeCapability: false as const };
+    },
+    /**
+     * Finance → Chipply Checks accounting client (published Hub only). Separate from the
+     * read-only verify path. Creates carry a requestid (Intuit's idempotency key) and never
+     * Id/SyncToken. A create whose outcome is unknown throws `write_uncertain`; callers must
+     * reconcile by reading, never by resending. Every response's intuit_tid is returned.
+     */
+    checksAccounting(opts: { writesEnabled: boolean }) {
+      return {
+        async request(method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; body: unknown; intuitTid: string | null }> {
+          requireEnabled();
+          if (!isAllowedProductionChecksRequest(method, path, body, opts.writesEnabled)) {
+            throw new QuickBooksProductionError("request_not_allowed", "That QuickBooks request is not permitted");
+          }
+          const go = async (force: boolean) => {
+            const { token, realmId } = await accessToken(force);
+            const sep = path.includes("?") ? "&" : "?";
+            const url = `${QB_PRODUCTION_API_BASE}/v3/company/${encodeURIComponent(realmId)}${path}${sep}minorversion=${MINOR_VERSION}`;
+            return deps.fetch(url, { method, redirect: "error", signal: AbortSignal.timeout(HTTP_TIMEOUT_MS), headers: {
+              Authorization: `Bearer ${token}`, Accept: "application/json",
+              ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+            }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+          };
+          let res: Response;
+          try {
+            res = await go(false);
+            // 401 means the request was not processed, so one renewal + resend is safe.
+            if (res.status === 401) res = await go(true);
+          } catch (e) {
+            if (e instanceof QuickBooksProductionError) throw e;
+            if (method === "POST") throw new QuickBooksProductionError("write_uncertain", "QuickBooks did not confirm the result");
+            throw new QuickBooksProductionError("read_failed", "Could not reach QuickBooks");
+          }
+          await noteFailure("chipply_checks", res);
+          const intuitTid = cleanIntuitTid(res.headers.get("intuit_tid"));
+          if (method === "POST" && res.status >= 500) throw new QuickBooksProductionError("write_uncertain", "QuickBooks did not confirm the result", intuitTid);
+          const parsed = await res.json().catch(() => null);
+          if (method === "POST" && res.ok && parsed === null) throw new QuickBooksProductionError("write_uncertain", "QuickBooks did not confirm the result", intuitTid);
+          return { status: res.status, body: parsed, intuitTid };
+        },
+        /** The connected company's name (same CompanyInfo read as verify). */
+        async companyName(): Promise<string> {
+          requireEnabled();
+          const info = CompanyInfoResponse.safeParse(await readJson(r => `${QB_PRODUCTION_API_BASE}/v3/company/${r}/companyinfo/${r}?minorversion=${MINOR_VERSION}`));
+          if (!info.success) throw new QuickBooksProductionError("read_failed", "Unexpected QuickBooks company response");
+          return info.data.CompanyInfo.CompanyName;
+        },
+      };
     },
     /** Revocation is best effort; the local production connection is always removed. Never touches the sandbox. */
     async disconnect() {

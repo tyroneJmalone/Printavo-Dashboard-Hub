@@ -216,7 +216,7 @@ function HubRoutes() {
       <Route path="/pipeline" component={Pipeline} />
       <Route path="/status-activity" component={StatusActivity} />
       <Route path="/payments" component={Payments} />
-      {import.meta.env.DEV && <Route path="/finance/chipply-checks" component={FinanceChipplyChecks} />}
+      <Route path="/finance/chipply-checks" component={FinanceChipplyChecks} />
       <Route path="/ask" component={AskAI} />
       <Route path="/ai-quotes/:id" component={AiQuoteDetail} />
       <Route path="/ai-quotes" component={AiQuotesList} />

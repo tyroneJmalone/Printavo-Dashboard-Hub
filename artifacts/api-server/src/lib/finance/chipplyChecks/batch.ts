@@ -43,7 +43,7 @@ export interface BatchNotification {
 export interface CheckBatch {
   id: string;
   requestId: string;
-  environment: "sandbox";
+  environment: "sandbox" | "production";
   submittedAt: string;
   submittedBy: string;
   completedAt: string | null;
@@ -98,7 +98,7 @@ export function renderBatchEmail(b: CheckBatch, link: string | null): BatchEmail
   const lines = [
     `Chipply checks batch ${b.id}`,
     `Submitted: ${date} Eastern`,
-    `Environment: QuickBooks sandbox (development)`,
+    b.environment === "production" ? `Environment: QuickBooks (live company)` : `Environment: QuickBooks sandbox (development)`,
     "",
     `Queued in QuickBooks (confirmed): ${t.queued} check${t.queued === 1 ? "" : "s"}, total ${money(t.queuedTotalCents)}`,
     `Held (not submitted): ${t.held}`,

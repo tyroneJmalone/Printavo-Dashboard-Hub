@@ -93,8 +93,8 @@ const NAV_GROUPS: NavGroup[] = [
   {
     heading: "Finance",
     items: [
-      // Development-only sandbox workflow; admin-only on both page and API.
-      { id: "chipply-checks", label: "Chipply Checks", href: "/finance/chipply-checks", icon: Landmark, adminOnly: true, devOnly: true },
+      // Admin-only on both page and API. Development = sandbox; published Hub = live company (own writes switch).
+      { id: "chipply-checks", label: "Chipply Checks", href: "/finance/chipply-checks", icon: Landmark, adminOnly: true },
     ],
   },
   {

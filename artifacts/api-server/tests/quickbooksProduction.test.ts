@@ -237,9 +237,14 @@ test("the request allowlist permits only the two reads; writes, other entities a
   ] as const) assert.equal(isAllowedProductionRead(m, u, REALM), false, `${m} ${u}`);
 });
 
-test("the production service exposes no write or generic request method", async () => {
-  const { svc } = await connectedProd();
-  assert.deepEqual(Object.keys(svc).sort(), ["completeAuthorization", "disconnect", "startAuthorization", "status", "verifyIdentity"]);
+test("the production service exposes no generic request method; the only write door is the gated Chipply checks client", async () => {
+  const { svc, calls } = await connectedProd();
+  assert.deepEqual(Object.keys(svc).sort(), ["checksAccounting", "completeAuthorization", "disconnect", "startAuthorization", "status", "verifyIdentity"]);
+  calls.length = 0;
+  const off = svc.checksAccounting({ writesEnabled: false });
+  await assert.rejects(off.request("POST", "/vendor?requestid=abcdefgh12", { DisplayName: "X" }), { code: "request_not_allowed" });
+  await assert.rejects(off.request("POST", "/invoice?requestid=abcdefgh12", {}), { code: "request_not_allowed" });
+  assert.equal(calls.length, 0);
 });
 
 test("tokens are sealed at rest and never appear in status", async () => {

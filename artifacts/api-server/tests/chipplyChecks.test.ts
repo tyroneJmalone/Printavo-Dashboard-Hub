@@ -297,13 +297,14 @@ test("QuickBooks provider sends Print Later checks through the allowlist and map
       calls.push({ method, path, body });
       if (mode === "uncertain") throw new QuickBooksSandboxError("write_uncertain", "unknown");
       if (mode === "fault") return { status: 400, body: { Fault: { Error: [{ Message: "Invalid account" }] } } };
+      if (path.startsWith("/query")) return { status: 200, body: { QueryResponse: {} } };
       return { status: 200, body: { Purchase: { Id: "555" } } };
     },
   } as unknown as SandboxService;
   const p = createQuickBooksSandboxProvider(service);
   const input = { vendorId: "7", bankAccountId: "35", expenseAccountId: "60", amount: "1175.00", memo: "m", privateNote: "n",
     remitTo: { line1: "100 Example Way", city: "Concord", state: "NH", postalCode: "03301" } };
-  assert.deepEqual(await p.createCheck(input, "abcdef1234567890"), { id: "555" });
+  assert.deepEqual(await p.createCheck(input, "abcdef1234567890"), { id: "555", intuitTid: null });
   const sent = calls[0];
   assert.equal(sent.path, "/purchase?requestid=abcdef1234567890");
   assert.equal(sent.body.PaymentType, "Check");
@@ -680,7 +681,7 @@ test("permissions: review/edit/notes and approval/writes are separate; nobody ne
   }
   assert.equal(canReviewChecks(undefined), false); assert.equal(canApproveChecks(null), false);
   assert.equal(canReviewChecks({ role: "admin" }), true); assert.equal(canApproveChecks({ role: "admin" }), true);
-  assert.deepEqual(CHECK_ACTION_PERMISSION, { stage: "review", edit: "review", notes: "review", approve: "approval", vendor: "approval", check: "approval", reconcile: "approval" });
+  assert.deepEqual(CHECK_ACTION_PERMISSION, { stage: "review", edit: "review", notes: "review", approve: "approval", confirm: "approval", vendor: "approval", check: "approval", reconcile: "approval" });
 });
 
 test("permissions: a reviewer-only role could edit and note but never approve or write", () => {

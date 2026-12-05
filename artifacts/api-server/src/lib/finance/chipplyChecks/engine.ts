@@ -66,13 +66,15 @@ export function buildDraft(c: ChipplyCheckCandidate, accounts: SourceDescription
   else if (r.status !== "finalized" || !r.finalizedAt) holds.push(hold("report_not_finalized", "The Chipply fundraising report is not finalized."));
   if (r) {
     const gross = toCents(r.fundraisingTotal);
+    let feeUnknown = false;
     for (const fee of r.orgFees) {
       const cents = toCents(fee.amount);
-      if (cents === null || cents < 0) holds.push(hold("org_fee_invalid", `Organization fee "${fee.description}" is not a valid amount.`));
+      if (cents === null || cents < 0) { feeUnknown = true; holds.push(hold("org_fee_invalid", `Organization fee "${fee.description}" is not a valid amount.`)); }
       else if (!fee.verified) holds.push(hold("org_fee_unverified", `Organization fee "${fee.description}" is not verified, so it cannot be deducted.`));
       else feeCents += cents;
     }
     if (gross === null) holds.push(hold("amount_invalid", "The fundraising total is not a valid amount."));
+    else if (feeUnknown) { /* unknown fee: no payout amount is computed, never the gross */ }
     else {
       amountCents = gross - feeCents;
       if (amountCents <= 0) holds.push(hold("amount_not_positive", "The payout after verified organization fees is not positive."));
@@ -150,8 +152,10 @@ export function vendorMatches(v: ProviderVendor, d: PayoutDraft): boolean {
 }
 
 /** Provider lookups: vendor reuse/creation, accounts, open bills and recorded payouts. Reads only. */
-export async function providerFindings(draft: PayoutDraft, provider: ChecksProvider | null, opts: { ownPaymentMarker?: string } = {}): Promise<ProviderFindings> {
-  const out: ProviderFindings = { vendorPlan: { kind: "unavailable", reason: "QuickBooks sandbox is not connected" }, bankAccountId: null, expenseAccountId: null, companyName: null, holds: [] };
+export async function providerFindings(draft: PayoutDraft, provider: ChecksProvider | null,
+  opts: { ownPaymentMarker?: string; pinnedAccounts?: { bankAccountId: string; expenseAccountId: string } | null } = {}): Promise<ProviderFindings> {
+  const where = provider?.mode === "production" ? "QuickBooks company" : "sandbox company";
+  const out: ProviderFindings = { vendorPlan: { kind: "unavailable", reason: provider ? "" : "QuickBooks is not connected" }, bankAccountId: null, expenseAccountId: null, companyName: null, holds: [] };
   if (!provider) return out;
   out.companyName = await provider.companyName();
 
@@ -160,25 +164,32 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
     const typed = found.filter(a => (a.accountType === "Bank") === wantBank);
     if (typed.length === 1) return typed[0].id;
     out.holds.push(hold(typed.length ? "account_ambiguous" : "account_missing",
-      `${wantBank ? "Bank" : "Expense"} account "${name}" ${typed.length ? "matches more than one account" : "was not found"} in the sandbox company.`));
+      `${wantBank ? "Bank" : "Expense"} account "${name}" ${typed.length ? "matches more than one account" : "was not found"} in the ${where}.`));
     return null;
   };
   out.bankAccountId = await accounts(draft.bankAccountName, true);
   out.expenseAccountId = await accounts(draft.expenseAccountName, false);
+  // Production: the accounts chosen in settings are pinned by id, so a renamed or
+  // re-created account with the same name can never be used silently.
+  const pin = opts.pinnedAccounts;
+  if (pin && ((out.bankAccountId && out.bankAccountId !== pin.bankAccountId) || (out.expenseAccountId && out.expenseAccountId !== pin.expenseAccountId))) {
+    out.holds.push(hold("account_changed", "The bank or expense account in QuickBooks no longer matches the one chosen in settings. Choose the accounts again."));
+    out.bankAccountId = null; out.expenseAccountId = null;
+  }
 
   const vendors = (await provider.findVendorsByDisplayName(draft.payeeName)).filter(v => v.active);
   if (vendors.length > 1) {
-    out.holds.push(hold("vendor_ambiguous", `More than one sandbox vendor is named "${draft.payeeName}".`));
+    out.holds.push(hold("vendor_ambiguous", `More than one ${provider.mode === "production" ? "QuickBooks" : "sandbox"} vendor is named "${draft.payeeName}".`));
     out.vendorPlan = { kind: "unavailable", reason: "Ambiguous vendor" };
   } else if (vendors.length === 1) {
     const v = vendors[0];
     if (!vendorMatches(v, draft)) {
-      out.holds.push(hold("vendor_mismatch", `Sandbox vendor "${v.displayName}" has a different printed name or address than the draft.`));
+      out.holds.push(hold("vendor_mismatch", `${provider.mode === "production" ? "QuickBooks" : "Sandbox"} vendor "${v.displayName}" has a different printed name or address than the draft.`));
       out.vendorPlan = { kind: "unavailable", reason: "Vendor details differ" };
     } else {
       out.vendorPlan = { kind: "reuse", vendorId: v.id, displayName: v.displayName };
       const bills = await provider.findOpenBills(v.id);
-      if (bills.length) out.holds.push(hold("open_bill", `Vendor has ${bills.length} open bill(s) in the sandbox company.`));
+      if (bills.length) out.holds.push(hold("open_bill", `Vendor has ${bills.length} open bill(s) in the ${where}.`));
       const since = draft.reportFinalizedAt?.slice(0, 10) ?? "2000-01-01";
       const payments = (await provider.findPaymentsToVendorSince(v.id, since))
         .filter(p => !opts.ownPaymentMarker || !(p.privateNote ?? "").includes(opts.ownPaymentMarker));
@@ -187,7 +198,7 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
   } else if (draft.payeeSource === "chipply_notes" || draft.payeeSource === "staff_override") {
     out.vendorPlan = { kind: "create" };
   } else {
-    out.holds.push(hold("prior_check_vendor_missing", "The payee came from a prior check, but no matching sandbox vendor exists. Complete the Chipply notes first."));
+    out.holds.push(hold("prior_check_vendor_missing", `The payee came from a prior check, but no matching ${provider.mode === "production" ? "QuickBooks" : "sandbox"} vendor exists. Complete the Chipply notes first.`));
     out.vendorPlan = { kind: "unavailable", reason: "Vendor missing and notes incomplete" };
   }
   return out;

@@ -62,10 +62,11 @@ export interface ChipplyCheckCandidate {
 }
 
 export interface SourceDescription {
-  kind: "synthetic_fixture";
+  /** synthetic_fixture: development only. hub_chipply_stores: the published Hub's real source. */
+  kind: "synthetic_fixture" | "hub_chipply_stores";
   label: string;
-  /** Always false for the fixture: no real Chipply source is connected. */
-  connected: false;
+  /** False for the fixture; true for the real Hub store source. */
+  connected: boolean;
   accounts: { bankAccountName: string; expenseAccountName: string };
 }
 
@@ -194,21 +195,29 @@ export interface CheckInput {
   privateNote: string;
 }
 
-export class ProviderUncertainError extends Error { readonly uncertain = true }
-export class ProviderRejectedError extends Error { readonly rejected = true }
+/** Intuit troubleshooting id carried by a provider error, when QuickBooks returned one. */
+export class ProviderUncertainError extends Error { readonly uncertain = true; constructor(message: string, public intuitTid: string | null = null) { super(message); } }
+export class ProviderRejectedError extends Error { readonly rejected = true; constructor(message: string, public intuitTid: string | null = null) { super(message); } }
 
-/** Accounting provider. Only a QuickBooks SANDBOX implementation exists; live mode does not. */
+export type ChecksEnvironment = "sandbox" | "production";
+/** Result of a create call: the new id plus Intuit's troubleshooting id for the request. */
+export interface CreateResult { id: string; intuitTid?: string | null }
+
+/**
+ * Accounting provider. "sandbox" = QuickBooks sandbox (development only);
+ * "production" = the connected live company (published Hub only, own switch).
+ */
 export interface ChecksProvider {
-  readonly mode: "sandbox";
+  readonly mode: ChecksEnvironment;
   /** Throws unless a sandbox company is connected; returns its name for display. */
   companyName(): Promise<string>;
   findVendorsByDisplayName(name: string): Promise<ProviderVendor[]>;
   getVendor(id: string): Promise<ProviderVendor | null>;
-  createVendor(input: { displayName: string; printOnCheckName: string; billAddr: Address }, requestId: string): Promise<{ id: string }>;
+  createVendor(input: { displayName: string; printOnCheckName: string; billAddr: Address }, requestId: string): Promise<CreateResult>;
   findAccountsByName(name: string): Promise<ProviderAccount[]>;
   findOpenBills(vendorId: string): Promise<Array<{ id: string; balance: string }>>;
   findPaymentsToVendorSince(vendorId: string, since: string): Promise<ProviderPayment[]>;
-  createCheck(input: CheckInput, requestId: string): Promise<{ id: string }>;
+  createCheck(input: CheckInput, requestId: string): Promise<CreateResult>;
   getCheck(id: string): Promise<ProviderCheck | null>;
 }
 
@@ -229,8 +238,8 @@ export interface Review {
   approvedAt: string | null;
   approvedBy: string | null;
   approvedHash: string | null;
-  vendor: { id: string; displayName: string; createdByHub: boolean; verifiedAt: string } | null;
-  check: { id: string; amount: string; printStatus: string; verifiedAt: string } | null;
+  vendor: { id: string; displayName: string; createdByHub: boolean; verifiedAt: string; intuitTid?: string | null; confirmedBy?: string | null } | null;
+  check: { id: string; amount: string; printStatus: string; verifiedAt: string; intuitTid?: string | null; confirmedBy?: string | null } | null;
   sandboxCompany: string | null;
   attempts: { vendor: number; check: number };
   uncertain: { stage: "vendor" | "check"; intentId: string; at: string } | null;
@@ -244,6 +253,43 @@ export interface Review {
   notes?: InternalNote[];
   /** Append-only audit of saved edits. */
   audit?: AuditEntry[];
+  /** Which QuickBooks environment this review writes to (absent on older sandbox records). */
+  environment?: ChecksEnvironment;
+  /**
+   * Production only: the pending second confirmation for the next write. Bound
+   * to the approved hash and the exact values shown; single use; expires quickly.
+   */
+  pendingConfirmation?: WriteConfirmation | null;
+  /** Append-only record of every production write attempt (who confirmed, intuit_tid, result). */
+  writeLog?: WriteLogEntry[];
+}
+
+export interface ConfirmationSummary {
+  companyName: string;
+  payeeName: string;
+  printOnCheckName: string;
+  amount: string;
+  bankAccountName: string;
+  expenseAccountName: string;
+}
+export interface WriteConfirmation {
+  id: string;
+  stage: "vendor" | "check";
+  approvedHash: string;
+  summary: ConfirmationSummary;
+  issuedBy: string;
+  issuedAt: string;
+  expiresAt: string;
+}
+export interface WriteLogEntry {
+  at: string;
+  stage: "vendor" | "check";
+  approvedBy: string | null;
+  confirmedBy: string;
+  companyName: string;
+  outcome: "created" | "rejected" | "unconfirmed";
+  resultId: string | null;
+  intuitTid: string | null;
 }
 
 export interface Intent {

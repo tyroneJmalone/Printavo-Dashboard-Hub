@@ -220,3 +220,66 @@ Tyler finished Intuit's questionnaire, received the production keys and approved
   3. Connect and verify as an admin on the live Hub.
 
 Sections 1–3 and 6 above describe the earlier "off" state and are kept as history.
+
+## 13. Chipply Checks on the real QuickBooks file (built 2026-12-05, writes OFF)
+
+Tyler approved making Finance → Chipply Checks work against the real company with these defaults: admins only, a
+$2,500 per-check limit, batches off, accounts picked from the live list, and a list of the Intuit answers this changes.
+
+**What is live after publishing (read-only until the switch is turned on):**
+- Finance → Chipply Checks appears in the published Hub for admins only.
+- Candidates come from Sales → Chipply Stores, linked by exact store id. A close-email amount is never a payout.
+  Missing information is a hold. The synthetic test stores stay in the development workspace only.
+- Each store's Notes field supplies the check details, one labeled line each:
+  `Check status: ready`, `Check payee:`, `Print on check:` (optional), `Mail check to: street, [unit,] city, ST ZIP`,
+  `Report finalized: <date>`, `Org fee verified: <amount>`. Two different values for the same label count as missing.
+  The only fallback is a verified prior Hub check for the same Printavo customer.
+- Organization fees are deducted only when the "Org fee verified" amount matches the store's fee exactly. Card fees
+  are never deducted. A missing, unreadable or negative organization fee holds the draft (no amount is shown); only an
+  explicit 0 means "no fee".
+- If QuickBooks answers a safety lookup (vendor, open bills, checks, bill payments) with a damaged or incomplete
+  response, the Hub treats it as a failed read and writes nothing.
+
+**What a write needs (all of these, every time):**
+1. The published Hub (`REPLIT_DEPLOYMENT=1`) **and** `CHIPPLY_CHECKS_PRODUCTION_WRITES=true`. This is a separate
+   switch from the read-only connection, and it is **OFF**. Development can never write to the real books.
+2. A bank and expense account chosen on the page from the company's live account list. The Hub stores both by
+   QuickBooks id; if either later resolves to a different account, the draft is held.
+3. An amount at or under the limit (`CHIPPLY_CHECKS_PRODUCTION_MAX_CHECK`, default 2500.00). Larger payouts are held.
+4. An admin approval tied to the exact draft, then a **second confirmation** for each write (vendor, then check).
+   The confirmation names the company, payee, amount and accounts, works once, and expires after 2 minutes.
+5. A fresh read of QuickBooks just before the check is written. If a check carrying this store's Hub marker already
+   exists, nothing is written.
+
+**What the Hub can send to QuickBooks:** create a vendor, and create a Print Later check. Nothing else: no updates,
+voids, deletes, bill payments, printing or sending. Every other request is refused before it leaves the Hub. Any
+result the Hub cannot confirm (timeout, server error) locks that store; it is cleared only by reading QuickBooks
+("Reconcile"), never by sending again. Each write records who approved, who confirmed, the company, the result id and
+Intuit's intuit_tid. Batches stay off (`CHIPPLY_CHECKS_PRODUCTION_BATCHES` unset).
+
+**Tests:** fake QuickBooks only (`pnpm --filter @workspace/api-server run test:chipply-checks-production`, 30 tests),
+plus the existing Chipply Checks (42) and QuickBooks production (25) suites.
+
+### First live check (checklist for Tyler)
+1. Publish. Sign in as an admin, open Finance → Chipply Checks and confirm the page shows the real company name and
+   "QuickBooks writes: off".
+2. Under Check settings, choose the checking account and the fundraiser-payout expense account. Save.
+3. Pick one small, already-closed store. In Sales → Chipply Stores, add the labeled Notes lines above. Confirm the
+   draft shows the expected amount with no holds.
+4. Only then set `CHIPPLY_CHECKS_PRODUCTION_WRITES=true` in the **published** app's settings and republish/restart.
+5. Approve the draft, create the vendor (second confirmation), then create the check (second confirmation).
+6. In QuickBooks, open the check from the Hub link. Confirm the payee, amount, accounts, address and "Print later",
+   then print it from QuickBooks as you normally would.
+7. Set `CHIPPLY_CHECKS_PRODUCTION_WRITES` back to off (or remove it) until you are ready for regular use.
+
+### Intuit questionnaire answers this may change
+These answers were given when the integration was read-only. They should be reviewed with Intuit before writes are
+switched on:
+- **What the app does / scopes used:** it now creates vendors and checks (write access in the Accounting scope), not
+  only reads company and account information.
+- **Data written to QuickBooks:** payee name, mailing address, amount, the two chosen accounts, and a memo/private note
+  with the Chipply store reference.
+- **Other platforms:** unchanged in direction (Chipply totals feed the drafts; QuickBooks data goes nowhere else), but
+  the Chipply data now comes from the Hub's Chipply Stores records.
+- **On-demand calls only / no webhooks / no CDC / no AI:** still true. Every write is started by an admin click.
+- **Who sees QuickBooks data:** still admins only.
