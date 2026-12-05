@@ -176,7 +176,7 @@ export function searchBlocker(d: SearchDiagnostics): { code: "ambiguous" | "sear
 export type SearchResultPlan =
   | { kind: "hop"; href: string; why: string; otherResults: number }
   | { kind: "wait"; otherResults: number }
-  | { kind: "stop"; stop: Stop; otherResults: number };
+  | { kind: "stop"; stop: Stop; otherResults: number; idShownAsText?: true };
 
 /**
  * After the Sales ID digits were typed into the search field: only a single
@@ -199,7 +199,7 @@ export function planSearchResult(p: PageRead, salesId: string): SearchResultPlan
   if (exact.size === 1) return { kind: "hop", otherResults, href: [...exact.keys()][0], why: "the single search result carrying this exact Sales ID" };
   const idAsText = new RegExp(`(^|\\D)${salesId}(\\D|$)`);
   if (p.lines.some(l => idAsText.test(l))) {
-    return { kind: "stop", otherResults, stop: { code: "search_not_verified", message: "The Sales ID appears in the search results, but not as a link carrying it. The Hub does not click other controls; stopped (unknown layout)." } };
+    return { kind: "stop", otherResults, idShownAsText: true, stop: { code: "search_not_verified", message: "The Sales ID appears in the search results, but not as a link carrying it. The Hub does not click other controls; stopped (unknown layout)." } };
   }
   return { kind: "wait", otherResults };
 }
@@ -306,6 +306,166 @@ export const FOCUS_SEARCH_SCRIPT = `(() => {
   return d;
 })()`;
 
+// ── No-click diagnostic for a search result shown as text (not as a link carrying the Sales ID) ──
+
+/** Fixed vocabularies for the result-row diagnostic (anything else is dropped). */
+export const RESULT_ROW_KINDS = ["listbox-option", "menu-item", "table-row", "list-item", "link", "button", "plain-text", "other"] as const;
+export const RESULT_CONTAINERS = ["listbox", "menu", "grid-or-table", "list", "none"] as const;
+export const RESULT_CONTROL_KINDS = [
+  "link-same-site-with-id", "link-same-site-other-id", "link-same-site-no-id", "link-off-site", "link-script-or-hash",
+  "button", "role-button", "role-link", "role-option", "role-menuitem", "click-handler-attr", "focusable-tabindex",
+] as const;
+/** Control kinds that could never back a future selection step (wrong store, off-site, or a script/hash target). */
+const UNSUPPORTED_RESULT_CONTROLS: ReadonlySet<string> = new Set(["link-same-site-other-id", "link-off-site", "link-script-or-hash"]);
+
+/** Sanitized structure of the row showing the Sales ID — counts and fixed categories only. Never text, markup, ids or addresses. */
+export interface ResultRowDiagnostics {
+  /** Visible rows whose own text carries the Sales ID as a whole number (5534981 does not count for 553498). */
+  rowsWithId: number;
+  hiddenRowsWithId: number;
+  /** Other 5–7 digit numbers inside the verified row (another store's ID sharing the row = ambiguous). */
+  otherIdsInRow: number;
+  /** Visible sibling rows in the same result list carrying other IDs (counted, never read). */
+  otherRowsInList: number;
+  rowKind: (typeof RESULT_ROW_KINDS)[number] | null;
+  container: (typeof RESULT_CONTAINERS)[number] | null;
+  /** Row sits in a list the search box points at (aria-controls / aria-owns / active descendant). */
+  linkedToSearchControl: boolean;
+  /** Row sits inside the isolated "Find A Store Or Batch" card. */
+  insideSearchCard: boolean;
+  /** Row sits inside "Find An Order" or "Edit Your Account". */
+  insideForeignCard: boolean;
+  /** Distinct actionable elements on the row (the row itself, its near ancestors up to the list, and its descendants). */
+  actionableCount: number;
+  controlKinds: Array<(typeof RESULT_CONTROL_KINDS)[number]>;
+}
+
+export function sanitizeResultDiagnostics(x: unknown): ResultRowDiagnostics {
+  const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+  const num = (v: unknown) => Math.max(0, Math.min(99, Math.floor(Number(v) || 0)));
+  const pick = <T extends string>(v: unknown, list: readonly T[]): T | null => ((list as readonly unknown[]).includes(v) ? (v as T) : null);
+  const kinds = Array.isArray(o.controlKinds) ? o.controlKinds.filter((v): v is (typeof RESULT_CONTROL_KINDS)[number] => (RESULT_CONTROL_KINDS as readonly unknown[]).includes(v)) : [];
+  return {
+    rowsWithId: num(o.rowsWithId), hiddenRowsWithId: num(o.hiddenRowsWithId), otherIdsInRow: num(o.otherIdsInRow), otherRowsInList: num(o.otherRowsInList),
+    rowKind: pick(o.rowKind, RESULT_ROW_KINDS), container: pick(o.container, RESULT_CONTAINERS),
+    linkedToSearchControl: o.linkedToSearchControl === true, insideSearchCard: o.insideSearchCard === true, insideForeignCard: o.insideForeignCard === true,
+    actionableCount: num(o.actionableCount), controlKinds: [...new Set(kinds)],
+  };
+}
+
+/**
+ * Whether the verified row would be a candidate for a FUTURE one-result
+ * selection step. Advisory only: nothing here clicks or selects. Any real
+ * selection needs its own code, its own admin permission and Tyler's approval.
+ */
+export function resultSelectionVerdict(d: ResultRowDiagnostics): { candidate: boolean; reason: string } {
+  if (d.rowsWithId === 0) return { candidate: false, reason: "No visible row carries this exact Sales ID as a whole number." };
+  if (d.rowsWithId > 1) return { candidate: false, reason: `${d.rowsWithId} visible rows carry this Sales ID; ambiguous.` };
+  if (d.otherIdsInRow > 0) return { candidate: false, reason: "The row also shows another 5–7 digit number; ambiguous." };
+  if (d.insideForeignCard) return { candidate: false, reason: "The row is inside \"Find An Order\" or \"Edit Your Account\"." };
+  if (!d.linkedToSearchControl && !d.insideSearchCard) return { candidate: false, reason: "The row could not be tied to the \"Find A Store Or Batch\" search." };
+  if (d.actionableCount === 0) return { candidate: false, reason: "The row has no actionable control (plain text)." };
+  if (d.actionableCount > 1) return { candidate: false, reason: `The row has ${d.actionableCount} actionable controls; not uniquely actionable.` };
+  const k = d.controlKinds.find(c => UNSUPPORTED_RESULT_CONTROLS.has(c));
+  if (k) return { candidate: false, reason: `The row's control is unsupported (${k.replace(/-/g, " ")}).` };
+  if (!d.controlKinds.length) return { candidate: false, reason: "The row's control type was not recognized." };
+  return { candidate: true, reason: `One row, one control (${d.controlKinds.join(", ").replace(/-/g, " ")}). Selecting it still needs a separately approved step.` };
+}
+
+const RESULT_DIAG_MARK = "/*chipply-result-diagnostics*/";
+export const isResultDiagnosticsScript = (expr: string) => expr.startsWith(RESULT_DIAG_MARK);
+
+/**
+ * Read-only script: finds visible rows whose own text carries the Sales ID as a
+ * whole number and describes ONLY the structure of that row. It never clicks,
+ * focuses, scrolls, types or reads field contents, and returns no text, markup,
+ * element ids or addresses (link targets are reduced to a fixed category).
+ */
+export function resultDiagnosticsScript(salesId: string): string {
+  if (!/^\d{5,7}$/.test(salesId)) throw new Error("Sales ID must be 5–7 digits");
+  return `${RESULT_DIAG_MARK}(() => {
+  const ID = ${JSON.stringify(salesId)};
+  const HOST = ${JSON.stringify(PILOT_ALLOWED_DOMAINS[0])};
+  const HEAD = ${JSON.stringify(SEARCH_FIELD_LABEL.toLowerCase())};
+  const FOREIGN = ${JSON.stringify(SEARCH_FOREIGN_HEADINGS.map(h => h.toLowerCase()))};
+  const n = (s) => String(s || "").replace(/\\s+/g, " ").trim().toLowerCase();
+  const shown = (e) => {
+    for (let x = e; x && x.nodeType === 1; x = x.parentElement) {
+      const cs = getComputedStyle(x);
+      if (cs.display === "none" || cs.visibility === "hidden" || x.hidden) return false;
+    }
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const tokens = (s) => (String(s || "").match(/\\d+/g) || []).filter((t) => t.length >= 5 && t.length <= 7);
+  const hasId = (s) => tokens(s).includes(ID);
+  const d = { rowsWithId: 0, hiddenRowsWithId: 0, otherIdsInRow: 0, otherRowsInList: 0, rowKind: null, container: null, linkedToSearchControl: false, insideSearchCard: false, insideForeignCard: false, actionableCount: 0, controlKinds: [] };
+  const ROW = "[role=option],[role=menuitem],[role=row],tr,li,a[href],button,[role=button],[role=link]";
+  const LIST = "[role=listbox],[role=menu],[role=grid],[role=table],table,ul,ol";
+  const rows = new Set();
+  for (const e of Array.from(document.body.querySelectorAll("*"))) {
+    if (/^(script|style|input|textarea|select|option)$/i.test(e.tagName)) continue;
+    const own = Array.from(e.childNodes).filter((c) => c.nodeType === 3).map((c) => c.textContent).join(" ");
+    if (!hasId(own)) continue;
+    rows.add(e.closest(ROW) || e);
+  }
+  const vis = Array.from(rows).filter(shown);
+  d.rowsWithId = vis.length;
+  d.hiddenRowsWithId = rows.size - vis.length;
+  if (vis.length !== 1) return d;
+  const row = vis[0];
+  const tag = row.tagName.toLowerCase(), role = n(row.getAttribute("role"));
+  d.rowKind = role === "option" ? "listbox-option" : role === "menuitem" ? "menu-item" : (role === "row" || tag === "tr") ? "table-row" : tag === "li" ? "list-item" : (tag === "a" || role === "link") ? "link" : (tag === "button" || role === "button") ? "button" : !row.matches(ROW) ? "plain-text" : "other";
+  d.otherIdsInRow = tokens(row.textContent).filter((t) => t !== ID).length;
+  const list = row.parentElement ? row.parentElement.closest(LIST) : null;
+  if (list) {
+    const lr = n(list.getAttribute("role")), lt = list.tagName.toLowerCase();
+    d.container = lr === "listbox" ? "listbox" : lr === "menu" ? "menu" : (lr === "grid" || lr === "table" || lt === "table") ? "grid-or-table" : "list";
+    d.otherRowsInList = Array.from(list.querySelectorAll(ROW)).filter((r) => r !== row && !row.contains(r) && !r.contains(row) && shown(r) && tokens(r.textContent).some((t) => t !== ID) && !hasId(r.textContent)).length;
+  } else d.container = "none";
+  const ctl = Array.from(document.querySelectorAll("[role=combobox],[aria-controls],[aria-owns]"));
+  const refs = new Set();
+  for (const c of ctl) for (const a of ["aria-controls", "aria-owns", "aria-activedescendant"]) for (const id of String(c.getAttribute(a) || "").split(/\\s+/)) if (id) refs.add(id);
+  for (let x = row; x; x = x.parentElement) if (x.id && refs.has(x.id)) { d.linkedToSearchControl = true; break; }
+  const leafWith = (root, text) => Array.from(root.querySelectorAll("*")).filter((e) => n(e.textContent) === text && !Array.from(e.children).some((c) => n(c.textContent) === text));
+  const cardOf = (h) => { for (let c = h.parentElement, i = 0; c && c !== document.body && i < 6; c = c.parentElement, i++) if (c.querySelector("input,[role=combobox]")) return c; return null; };
+  const heads = leafWith(document.body, HEAD).filter(shown);
+  if (heads.length === 1) {
+    const box = cardOf(heads[0]);
+    if (box && !FOREIGN.some((f) => leafWith(box, f).length) && box.contains(row)) d.insideSearchCard = true;
+  }
+  for (const f of FOREIGN) for (const h of leafWith(document.body, f)) { const box = cardOf(h); if (box && box.contains(row) && leafWith(box, HEAD).length === 0) d.insideForeignCard = true; }
+  const kindsOf = (e) => {
+    const k = [], t = e.tagName.toLowerCase(), r = n(e.getAttribute("role"));
+    if (t === "a" && e.hasAttribute("href")) {
+      const raw = String(e.getAttribute("href") || "").trim();
+      if (!raw || raw.startsWith("#") || /^javascript:/i.test(raw)) k.push("link-script-or-hash");
+      else {
+        let u = null; try { u = new URL(raw, location.href); } catch (_) {}
+        if (!u || u.protocol !== "https:" || u.hostname !== HOST) k.push("link-off-site");
+        else { const ev = u.searchParams.get("eventid"); k.push(ev === null ? "link-same-site-no-id" : ev === ID ? "link-same-site-with-id" : "link-same-site-other-id"); }
+      }
+    }
+    if (t === "button") k.push("button");
+    if (r === "button") k.push("role-button");
+    if (r === "link") k.push("role-link");
+    if (r === "option") k.push("role-option");
+    if (r === "menuitem") k.push("role-menuitem");
+    if (["onclick", "ng-click", "data-ng-click", "(click)", "x-on:click", "@click"].some((a) => e.hasAttribute(a))) k.push("click-handler-attr");
+    const ti = e.getAttribute("tabindex");
+    if (!k.length && ti !== null && Number(ti) >= 0) k.push("focusable-tabindex");
+    return k;
+  };
+  const cands = [row, ...Array.from(row.querySelectorAll("*"))];
+  for (let x = row.parentElement, i = 0; x && x !== list && x !== document.body && i < 3; x = x.parentElement, i++) cands.push(x);
+  const kinds = new Set(); let count = 0;
+  for (const e of cands) { const k = kindsOf(e); if (k.length) { count++; k.forEach((v) => kinds.add(v)); } }
+  d.actionableCount = count;
+  d.controlKinds = Array.from(kinds);
+  return d;
+})()`;
+}
+
 /** Links that mention the store name but do not carry the Sales ID — never followed. */
 export function countNameOnlyLinks(p: PageRead, storeName: string, salesId: string): number {
   const n = norm(storeName);
@@ -388,7 +548,11 @@ export interface Inspection {
   nameOnlyLinksIgnored: number;
   offSiteLinksIgnored: number;
   /** The one search step, if attempted (never other results, never markup or field values). */
-  search?: { label: string; typedSalesId: string | null; otherResultsIgnored: number; diagnostics?: SearchDiagnostics } | null;
+  search?: {
+    label: string; typedSalesId: string | null; otherResultsIgnored: number; diagnostics?: SearchDiagnostics;
+    /** Only when the Sales ID showed as text, not as a link: structure of that row (no click was made). */
+    resultRow?: ResultRowDiagnostics & { verdict: { candidate: boolean; reason: string } };
+  } | null;
   parsed: { salesIds: string[]; storeName: string | null; status: string | null; finalizedAt: string | null; fundraisingTotal: string | null; notesFound: boolean } | null;
   stop: Stop | null;
 }

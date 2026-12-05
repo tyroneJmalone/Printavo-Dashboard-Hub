@@ -30,9 +30,15 @@ type Inspection = {
       visibleEligible: number; labelMatched: number; categories: Record<string, { visible: number; hidden: number }>;
       labelSources: string[]; emptyConfirmed: boolean; focused: boolean;
     };
+    resultRow?: ResultRow;
   } | null;
   parsed: { salesIds: string[]; storeName: string | null; status: string | null; finalizedAt: string | null; fundraisingTotal: string | null; notesFound: boolean } | null;
   stop: Stop | null;
+};
+type ResultRow = {
+  rowsWithId: number; hiddenRowsWithId: number; otherIdsInRow: number; otherRowsInList: number;
+  rowKind: string | null; container: string | null; linkedToSearchControl: boolean; insideSearchCard: boolean; insideForeignCard: boolean;
+  actionableCount: number; controlKinds: string[]; verdict: { candidate: boolean; reason: string };
 };
 type PilotStatus = {
   mode: "synthetic" | "live"; liveAvailable: boolean; liveBlockedReason: string | null;
@@ -365,6 +371,22 @@ function SearchDiagnosticsView({ d }: { d: NonNullable<Diag> }) {
   );
 }
 
+function ResultRowView({ d }: { d: ResultRow }) {
+  const yes = (b: boolean) => (b ? "yes" : "no");
+  const words = (x: string | null) => (x ? x.replace(/-/g, " ") : "unknown");
+  return (
+    <div className="rounded border border-sky-500/30 bg-sky-500/5 px-2 py-1.5 text-[11px] text-slate-300 space-y-0.5" data-testid="pilot-result-row">
+      <p className="font-semibold text-sky-300">Search result row · checked without clicking (structure only)</p>
+      <p>Visible rows with this exact Sales ID: {d.rowsWithId}{d.hiddenRowsWithId ? ` (+${d.hiddenRowsWithId} hidden)` : ""} · other numbers in that row: {d.otherIdsInRow} · other results in the list: {d.otherRowsInList}</p>
+      <p>Row type: {words(d.rowKind)} · list type: {words(d.container)} · tied to the store search: {yes(d.linkedToSearchControl || d.insideSearchCard)} · inside Find An Order / Edit Your Account: {yes(d.insideForeignCard)}</p>
+      <p>Actionable controls on the row: {d.actionableCount}{d.controlKinds.length ? ` (${d.controlKinds.map(words).join(", ")})` : ""}</p>
+      <p className={d.verdict.candidate ? "text-[#34d399]" : "text-amber-300"} data-testid="text-pilot-result-verdict">
+        {d.verdict.candidate ? "Uniquely actionable" : "Not uniquely actionable"} — {d.verdict.reason} Nothing was clicked; opening this row would be a new step that needs separate approval.
+      </p>
+    </div>
+  );
+}
+
 function InspectionView(p: {
   ins: NonNullable<PilotStatus["inspection"]>; approval: PilotStatus["approval"]; mine: boolean; busy: boolean;
   marker: string; setMarker: (v: string) => void; ack: boolean; setAck: (v: boolean) => void; onApprove: () => void;
@@ -379,6 +401,7 @@ function InspectionView(p: {
       </ol>
       {r.search?.typedSalesId && <p className="text-[11px] text-slate-400" data-testid="text-pilot-search-used">Used the search step: typed <span className="font-mono">{r.search.typedSalesId}</span> under “{r.search.label}”; {r.search.otherResultsIgnored} result(s) for other Sales IDs ignored. Approving lets later reads repeat this same step.</p>}
       {r.search && !r.search.typedSalesId && r.search.diagnostics && <SearchDiagnosticsView d={r.search.diagnostics} />}
+      {r.search?.resultRow && <ResultRowView d={r.search.resultRow} />}
       <p className="text-[11px] text-slate-500">Ignored: {r.nameOnlyLinksIgnored} link(s) matching only the store name, {r.offSiteLinksIgnored} link(s) outside manage.chipply.com.</p>
       {r.stop && <p className="text-xs text-red-300 flex items-center gap-1"><XCircle size={12} /> Stopped · {r.stop.code.replace(/_/g, " ")} — {r.stop.message}</p>}
       {r.parsed && (

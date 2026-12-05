@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { CdpSocket } from "../src/lib/finance/reportBrowser/browserbase";
 import { createLiveChipplyReportProvider } from "../src/lib/finance/reportBrowser/chipplyReportLive";
-import { describeUrl, FOCUS_SEARCH_SCRIPT, planHop, READ_PAGE_SCRIPT, READY_SCRIPT, sanitizeSearchDiagnostics, searchBlocker, type PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
+import { describeUrl, FOCUS_SEARCH_SCRIPT, isResultDiagnosticsScript, planHop, resultDiagnosticsScript, resultSelectionVerdict, sanitizeResultDiagnostics, READ_PAGE_SCRIPT, READY_SCRIPT, sanitizeSearchDiagnostics, searchBlocker, type PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { createChipplyReportPilot, type PilotRecord } from "../src/lib/finance/reportBrowser/chipplyReportPilot";
 import { createSyntheticPilotProvider } from "../src/lib/finance/reportBrowser/chipplyReportProvider";
 
@@ -48,7 +48,7 @@ function site(over: { root?: Partial<PageRead>; report?: Partial<PageRead>; repo
 
 type Field = Record<string, unknown>;
 /** fields[url] = what the focus script finds; results[url] = page read after digits are typed there. */
-function fakeBrowser(pages: Record<string, PageRead>, fields: Record<string, Field> = {}, results: Record<string, PageRead | ((text: string) => PageRead)> = {}) {
+function fakeBrowser(pages: Record<string, PageRead>, fields: Record<string, Field> = {}, results: Record<string, PageRead | ((text: string) => PageRead)> = {}, rows: Record<string, Field> = {}) {
   const sent: Array<{ method: string; params: any }> = [];
   const sockets: Array<{ fail: () => void; closed: boolean }> = [];
   const open = (_url: string): CdpSocket => {
@@ -69,7 +69,8 @@ function fakeBrowser(pages: Record<string, PageRead>, fields: Record<string, Fie
         else if (m.method === "Runtime.evaluate") {
           const res = results[current];
           const p = typed !== null && res ? (typeof res === "function" ? res(typed) : res) : (pages[current] ?? page(current, { lines: ["Not found"] }));
-          result = { result: { value: m.params.expression === READY_SCRIPT ? "complete|100" : m.params.expression === FOCUS_SEARCH_SCRIPT ? (fields[current] ?? {}) : p } };
+          const ex = m.params.expression;
+          result = { result: { value: ex === READY_SCRIPT ? "complete|100" : ex === FOCUS_SEARCH_SCRIPT ? (fields[current] ?? {}) : isResultDiagnosticsScript(ex) ? (rows[current] ?? {}) : p } };
         }
         queueMicrotask(() => onMsg(JSON.stringify({ id: m.id, result })));
       },
@@ -109,9 +110,9 @@ function fakeApi(opts: { contextStillThere?: boolean } = {}) {
   return { calls, fetchImpl, contexts };
 }
 
-function setup(o: { pages?: Record<string, PageRead>; api?: ReturnType<typeof fakeApi>; fields?: Record<string, Field>; results?: Record<string, PageRead | ((t: string) => PageRead)> } = {}) {
+function setup(o: { pages?: Record<string, PageRead>; api?: ReturnType<typeof fakeApi>; fields?: Record<string, Field>; results?: Record<string, PageRead | ((t: string) => PageRead)>; rows?: Record<string, Field> } = {}) {
   const api = o.api ?? fakeApi();
-  const browser = fakeBrowser(o.pages ?? site(), o.fields, o.results);
+  const browser = fakeBrowser(o.pages ?? site(), o.fields, o.results, o.rows);
   const live = createLiveChipplyReportProvider({ apiKey: KEY, fetch: api.fetchImpl, openSocket: browser.open, sleep: async () => {} });
   let saved: PilotRecord | null = null;
   const events: string[] = [];
@@ -313,7 +314,7 @@ test("status and events never contain the key, connect URL, takeover link, page 
 });
 
 test("source: scripts never touch cookies, storage or field values; the only input is one Input.insertText of the Sales ID", () => {
-  for (const sc of [READ_PAGE_SCRIPT, FOCUS_SEARCH_SCRIPT]) {
+  for (const sc of [READ_PAGE_SCRIPT, FOCUS_SEARCH_SCRIPT, resultDiagnosticsScript(SID)]) {
     assert.doesNotMatch(sc, /cookie|localStorage|sessionStorage|indexedDB|\.value\b|\.click|dispatchEvent|submit|requestSubmit|keydown|keypress|fetch\(|XMLHttpRequest/i);
   }
   const liveSrc = readFileSync("src/lib/finance/reportBrowser/chipplyReportLive.ts", "utf8");
@@ -522,5 +523,99 @@ test("focus script: wrong, hidden, disabled, ambiguous or un-isolated controls a
     assert.equal(r.moved, false, `${name}: focus never moved`);
     check(r.d);
     assert.ok(searchBlocker(sanitizeSearchDiagnostics(r.d)), `${name}: blocked`);
+  }
+});
+
+
+// ── Search result shown as text (not a link): no-click row diagnostic ──
+const OK_ROW = { rowsWithId: 1, hiddenRowsWithId: 0, otherIdsInRow: 0, otherRowsInList: 0, rowKind: "listbox-option", container: "listbox",
+  linkedToSearchControl: true, insideSearchCard: false, insideForeignCard: false, actionableCount: 1, controlKinds: ["role-option"] };
+const textResult = () => resultsPage([], [`${SID} – ${STORE}`]);
+
+test("result row: Sales ID shown as text → row structure is reported, nothing is clicked or opened, and the stop stays unapprovable", async () => {
+  const env = setup({ pages: dash(), fields: { [ROOT]: OK_FIELD }, results: { [ROOT]: textResult() }, rows: { [ROOT]: { ...OK_ROW, leakedText: "Other store 777777", href: "https://manage.chipply.com/x?v=SECRETV9zz" } } });
+  await signedIn(env);
+  const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  const ins = r.inspection.result;
+  assert.equal(ins.stop.code, "search_not_verified");
+  assert.match(ins.stop.message, /Row check \(no click\): One row, one control \(role option\)/);
+  assert.equal(ins.search.resultRow.verdict.candidate, true);
+  assert.equal(ins.search.resultRow.rowKind, "listbox-option");
+  assert.deepEqual(inputs(env).map(m => m.params.text), [SID], "still only the one insertText");
+  assert.ok(!env.browser.sent.some(m => /^(DOM|Input\.dispatch)/.test(m.method)), "no clicks, keys or DOM edits");
+  assert.equal(navsOf(env).length, 2, "no result opened");
+  assert.equal(env.browser.sent.filter(m => m.method === "Runtime.evaluate" && isResultDiagnosticsScript(m.params.expression)).length, 1);
+  assert.doesNotMatch(JSON.stringify(env.saved()), /leakedText|777777|SECRETV9|Other store/);
+  await assert.rejects(env.pilot.approveInspection(A, { accountMarker: "Mint Printworks", confirmed: true }), /cannot be approved/);
+});
+
+test("result row: ambiguous rows, wrong IDs and unverified controls are never candidates", async () => {
+  const cases: Array<[Record<string, unknown>, RegExp, string]> = [
+    [{ ...OK_ROW, rowsWithId: 2 }, /2 visible rows/, "ambiguous"],
+    [{ ...OK_ROW, rowsWithId: 0 }, /No visible row/, "search_not_verified"],
+    [{ ...OK_ROW, otherIdsInRow: 1 }, /another 5–7 digit/, "search_not_verified"],
+    [{ ...OK_ROW, insideForeignCard: true }, /Find An Order/, "search_not_verified"],
+    [{ ...OK_ROW, linkedToSearchControl: false }, /could not be tied/, "search_not_verified"],
+    [{ ...OK_ROW, actionableCount: 0, controlKinds: [] }, /plain text/, "search_not_verified"],
+    [{ ...OK_ROW, actionableCount: 2, controlKinds: ["role-option", "button"] }, /2 actionable/, "search_not_verified"],
+    [{ ...OK_ROW, controlKinds: ["link-off-site"] }, /unsupported/, "search_not_verified"],
+    [{ ...OK_ROW, controlKinds: ["link-same-site-other-id"] }, /unsupported/, "search_not_verified"],
+    [{ ...OK_ROW, controlKinds: ["made-up-kind"] }, /not recognized/, "search_not_verified"],
+    [{}, /No visible row/, "search_not_verified"],
+  ];
+  for (const [row, reason, code] of cases) {
+    const v = resultSelectionVerdict(sanitizeResultDiagnostics(row));
+    assert.equal(v.candidate, false, JSON.stringify(row)); assert.match(v.reason, reason);
+    const env = setup({ pages: dash(), fields: { [ROOT]: OK_FIELD }, results: { [ROOT]: textResult() }, rows: { [ROOT]: row } });
+    await signedIn(env);
+    const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+    assert.equal(r.inspection.result.stop.code, code);
+    assert.equal(navsOf(env).length, 2); assert.equal(inputs(env).length, 1);
+  }
+  assert.throws(() => resultDiagnosticsScript("55349"+"8; alert(1)"), /5–7 digits/);
+});
+
+// jsdom: the real row script against mock result dropdowns. Click/focus listeners prove nothing is activated.
+function runRows(body: string, id = "553498") {
+  const dom = new JSDOM(`<!doctype html><body>${body}</body>`, { runScripts: "outside-only", pretendToBeVisual: true, url: "https://manage.chipply.com/ng/account-dashboard.html" });
+  const w = dom.window as any;
+  w.HTMLElement.prototype.getBoundingClientRect = function () { const z = this.hasAttribute("data-zero"); return { width: z ? 0 : 120, height: z ? 0 : 24 }; };
+  let events = 0;
+  for (const t of ["click", "mousedown", "pointerdown", "focusin", "keydown", "change", "input"]) w.document.addEventListener(t, () => events++, true);
+  const before = w.document.activeElement;
+  const d = JSON.parse(JSON.stringify(w.eval(resultDiagnosticsScript(id))));
+  assert.equal(events, 0, "no click, focus, key or change events"); assert.equal(w.document.activeElement, before, "focus unchanged");
+  return d;
+}
+const combo = (list: string) => `<div class="row">${orderCard}${storeCard(`<div class="ng-select"><input id="store" type="text" role="combobox" aria-controls="lb1" aria-label="Name or Sale Order Number"></div>`)}${accountCard}</div>${list}`;
+const opt = (text: string, extra = "") => `<div role="option" ${extra}>${text}</div>`;
+
+test("row script: one exact option in the search's own list is uniquely actionable; reports no text or ids", () => {
+  const d = runRows(combo(`<div id="lb1" role="listbox">${opt("553498 – Fuel Summer")}${opt("5534981 – Other store")}</div>`));
+  assert.equal(d.rowsWithId, 1); assert.equal(d.rowKind, "listbox-option"); assert.equal(d.container, "listbox");
+  assert.equal(d.linkedToSearchControl, true); assert.equal(d.otherRowsInList, 1);
+  assert.equal(d.actionableCount, 1); assert.deepEqual(d.controlKinds, ["role-option"]);
+  assert.equal(resultSelectionVerdict(sanitizeResultDiagnostics(d)).candidate, true);
+  assert.doesNotMatch(JSON.stringify(d), /Fuel|Other store|553498|lb1|<|href|chipply/);
+});
+
+test("row script: wrong IDs, ambiguous rows and unverified controls are rejected", () => {
+  const cases: Array<[string, string, (d: any) => void]> = [
+    ["only a longer ID", combo(`<div id="lb1" role="listbox">${opt("5534981 – Other store")}</div>`), d => assert.equal(d.rowsWithId, 0)],
+    ["ID embedded in a longer number", combo(`<div id="lb1" role="listbox">${opt("Batch 15534989")}</div>`), d => assert.equal(d.rowsWithId, 0)],
+    ["two rows with the ID", combo(`<div id="lb1" role="listbox">${opt("553498 – Fuel Summer")}${opt("553498 – Fuel Summer (copy)")}</div>`), d => assert.equal(d.rowsWithId, 2)],
+    ["another ID in the same row", combo(`<div id="lb1" role="listbox">${opt("553498 / 777777 combined")}</div>`), d => assert.equal(d.otherIdsInRow, 1)],
+    ["plain text, nothing actionable", combo(`<div id="lb1"><p>553498 – Fuel Summer</p></div>`), d => { assert.equal(d.rowKind, "plain-text"); assert.equal(d.actionableCount, 0); }],
+    ["row with a second control", combo(`<div id="lb1" role="listbox">${opt('553498 – Fuel Summer <button>Edit</button>')}</div>`), d => assert.equal(d.actionableCount, 2)],
+    ["off-site link", combo(`<ul id="lb1"><li><a href="https://evil.example/s?eventid=553498">553498 Fuel Summer</a></li></ul>`), d => assert.deepEqual(d.controlKinds, ["link-off-site"])],
+    ["script/hash link", combo(`<ul id="lb1"><li><a href="#" ng-click="pick()">553498 Fuel Summer</a></li></ul>`), d => assert.ok(d.controlKinds.includes("link-script-or-hash"))],
+    ["list not tied to the search", combo(`<div id="other" role="listbox">${opt("553498 – Fuel Summer")}</div>`), d => { assert.equal(d.linkedToSearchControl, false); assert.equal(d.insideSearchCard, false); }],
+    ["row inside Find An Order", `<div class="row"><div class="card"><h3>Find An Order</h3><input placeholder="Order Number or Name"><div role="listbox">${opt("553498 – Fuel Summer")}</div></div>${storeCard(`<input role="combobox">`)}</div>`, d => assert.equal(d.insideForeignCard, true)],
+    ["hidden row only", combo(`<div id="lb1" role="listbox">${opt("553498 – Fuel Summer", 'style="display:none"')}</div>`), d => { assert.equal(d.rowsWithId, 0); assert.equal(d.hiddenRowsWithId, 1); }],
+  ];
+  for (const [name, html, check] of cases) {
+    const d = runRows(html);
+    check(d);
+    assert.equal(resultSelectionVerdict(sanitizeResultDiagnostics(d)).candidate, false, name);
   }
 });

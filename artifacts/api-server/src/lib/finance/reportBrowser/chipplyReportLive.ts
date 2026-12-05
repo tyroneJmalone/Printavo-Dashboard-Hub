@@ -2,7 +2,7 @@ import { createBrowserbaseClient, ReportBrowserError, scrub, type CdpSocket, typ
 import type { Stop } from "./chipplyReportCheck";
 import {
   buildInspection, classify, countNameOnlyLinks, describeUrl, eventIdOf, FOCUS_SEARCH_SCRIPT, onAllowedHost, parseReport, planHop, planSearchResult,
-  READ_PAGE_SCRIPT, READY_SCRIPT, REPORT_PATH, sanitizeSearchDiagnostics, SEARCH_CONTROL_LABEL, SEARCH_FIELD_LABEL, searchBlocker, toSnapshot, type Inspection, type PageRead, type ParsedReport,
+  READ_PAGE_SCRIPT, READY_SCRIPT, REPORT_PATH, resultDiagnosticsScript, resultSelectionVerdict, sanitizeResultDiagnostics, sanitizeSearchDiagnostics, SEARCH_CONTROL_LABEL, SEARCH_FIELD_LABEL, searchBlocker, toSnapshot, type Inspection, type PageRead, type ParsedReport,
 } from "./chipplyReportPage";
 import {
   FETCH_SESSION_SECONDS, PILOT_SIGNIN_URL, pilotFetchSessionBody, pilotSignInSessionBody,
@@ -168,7 +168,16 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
       const p = planSearchResult(last, salesId);
       otherResults = p.otherResults;
       if (p.kind === "hop") { steps.push({ page: w, note: `Following ${p.why}` }); return { kind: "hop", href: p.href, steps, search: info(), last }; }
-      if (p.kind === "stop") { steps.push({ page: w, note: "Search results not usable" }); return stop(p.stop, info(), last); }
+      if (p.kind === "stop") {
+        steps.push({ page: w, note: "Search results not usable" });
+        if (!p.idShownAsText) return stop(p.stop, info(), last);
+        // Read-only structure check of the row showing the Sales ID. Nothing is clicked or selected.
+        const row = sanitizeResultDiagnostics((await cdp.call("Runtime.evaluate", { expression: resultDiagnosticsScript(salesId), returnByValue: true }, tab))?.result?.value);
+        const verdict = resultSelectionVerdict(row);
+        steps.push({ page: w, note: `Result row checked without clicking: ${row.rowsWithId} visible row(s) with this Sales ID, kind ${row.rowKind ?? "unknown"}, ${row.actionableCount} actionable control(s)${row.controlKinds.length ? ` (${row.controlKinds.join(", ")})` : ""}; ${verdict.candidate ? "uniquely actionable" : "not uniquely actionable"}` });
+        const message = `${p.stop.message} Row check (no click): ${verdict.reason}`;
+        return stop({ code: verdict.candidate || row.rowsWithId <= 1 ? p.stop.code : "ambiguous", message }, { ...info(), resultRow: { ...row, verdict } }, last);
+      }
     }
     steps.push({ page: where, note: "No search result carrying this exact Sales ID appeared" });
     return stop({ code: "search_not_verified", message: "No search result link carrying this exact Sales ID appeared (name or other-ID results are never used). Stopped." }, info(), last);

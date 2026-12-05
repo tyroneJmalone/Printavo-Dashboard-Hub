@@ -24,4 +24,9 @@ Store search step (real UI per Tyler's sanitized screenshot facts, 2026-12-04): 
 - If the real widget hides its input until clicked, the step stops by design. Any click-to-open step would need new approval.
 - The admin's search-step permission is separate and tied to the current consent. An approved read repeats the step only if the inspection used it.
 
+Result selection (2026-12-05): the exact search worked, but Chipply showed the matching result as text, not as a link containing the Sales ID. The Hub now runs a no-click, structure-only check of that row: row type, list type, links to the search box, actionable control types, and whether it is uniquely actionable. Opening or selecting the row is NOT built.
+- A selection step must be designed only from that real check's results.
+- It needs its own admin permission and Tyler's separate approval.
+- It must keep the whole-number exact-ID match, one visible row and one control. Reject off-site links, links to another store's ID, and script/hash links.
+
 **Agent boundary:** the agent must not launch a real browser, touch Chipply, or use installed secrets to test; only mocks. Only Tyler starts live runs in the private dev preview. Live mode is dev-only and requires BROWSERBASE_API_KEY; synthetic mode stays for tests. Keep the older consented sign-in feature separate.
