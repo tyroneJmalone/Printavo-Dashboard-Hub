@@ -162,6 +162,9 @@ export function createFinanceReportBrowserRouter(deps: ReportBrowserDeps = defau
   router.post(`${pb}/search/allow`, requireAdmin, async (req, res) => {
     try { res.json(await deps.pilot.allowSearchStep(adminId(req), body(req))); } catch (e) { fail(res, e, "chipply_report_search_allow"); }
   });
+  router.post(`${pb}/select/allow`, requireAdmin, async (req, res) => {
+    try { res.json(await deps.pilot.allowResultSelection(adminId(req), body(req))); } catch (e) { fail(res, e, "chipply_report_select_allow"); }
+  });
   router.post(`${pb}/disconnect`, requireAdmin, async (req, res) => {
     try { res.json(await deps.pilot.disconnect(adminId(req))); } catch (e) { fail(res, e, "chipply_report_disconnect"); }
   });

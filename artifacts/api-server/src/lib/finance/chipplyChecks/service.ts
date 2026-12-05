@@ -175,9 +175,10 @@ export function createChecksService(deps: ChecksDeps) {
   }
 
   /** Duplicate guard: re-read QuickBooks for a check already carrying this store's Hub marker. */
-  async function assertNoMarkedCheck(review: Review, provider: ChecksProvider, vendorId: string, d: PayoutDraft, by: string) {
+  async function assertNoMarkedCheck(review: Review, provider: ChecksProvider, d: PayoutDraft, by: string) {
     const since = d.reportFinalizedAt?.slice(0, 10) ?? review.approvedAt?.slice(0, 10) ?? "2000-01-01";
-    const marked = (await provider.findPaymentsToVendorSince(vendorId, since)).filter(p => (p.privateNote ?? "").includes(paymentMarker(review.storeId)));
+    // Searched across every payee, so a check made to an earlier (edited) payee still blocks a new one.
+    const marked = await provider.findMarkedChecksSince(paymentMarker(review.storeId), since);
     if (marked.length) {
       event(review, by, "duplicate_blocked", `QuickBooks already has Hub-marked check(s) ${marked.map(m => m.id).join(", ")}`);
       await deps.store.saveReview(review);
@@ -207,6 +208,27 @@ export function createChecksService(deps: ChecksDeps) {
       throw new ChecksError(409, "draft_changed", "The approved draft changed. The workflow stopped; stage and approve it again.", ev.holds);
     }
     return ev;
+  }
+
+  /**
+   * Store-level stop for unresolved writes. Any claimed or uncertain write intent for this store
+   * (from any draft hash, any earlier payee) blocks staging, editing, approval and new writes
+   * until a read-only reconcile resolves it. A review that does not show it yet is marked now.
+   */
+  async function assertNoPendingWrite(review: Review | null, storeId: string, by: string) {
+    if (review?.state === "uncertain") {
+      throw new ChecksError(409, "uncertain", `An earlier ${environment === "production" ? "QuickBooks" : "sandbox"} write has no confirmed result. Reconcile it before doing anything else; nothing was changed.`);
+    }
+    const open = (await deps.store.listIntentsForStore(storeId)).filter(i => i.state === "claimed" || i.state === "uncertain");
+    if (!open.length) return;
+    if (review) {
+      const i = open[0];
+      review.uncertain = { stage: i.stage, intentId: i.id, at: ts(), inFlight: false, priorState: review.state };
+      review.state = "uncertain";
+      event(review, by, `${i.stage}_uncertain`, "An earlier write for this store has no recorded outcome");
+      await deps.store.saveReview(review);
+    }
+    throw new ChecksError(409, "uncertain", "An earlier write for this store has no confirmed result. Reconcile it before doing anything else; nothing was changed.");
   }
 
   const svcRef = {
@@ -252,6 +274,7 @@ export function createChecksService(deps: ChecksDeps) {
     async stage(storeId: string, by: string) {
       return deps.store.withStoreLock(storeId, async () => {
         const existing = await deps.store.getReview(storeId);
+        await assertNoPendingWrite(existing, storeId, by);
         if (existing && WRITE_LOCKED.has(existing.state)) {
           throw new ChecksError(409, "already_in_sandbox", `This store already has ${where} activity; it cannot be re-staged`);
         }
@@ -289,7 +312,7 @@ export function createChecksService(deps: ChecksDeps) {
       return deps.store.withStoreLock(storeId, async () => {
         const review = await this.getReview(storeId);
         if (review.state === "check_created" || review.check) throw new ChecksError(409, "posted", "A check already exists for this draft. Posted checks are never corrected in place.");
-        if (review.state === "uncertain") throw new ChecksError(409, "uncertain", "Reconcile the unconfirmed sandbox request before editing.");
+        await assertNoPendingWrite(review, storeId, by);
         const revision = review.editRevision ?? 0;
         if (input.expectedRevision !== revision) {
           throw new ChecksError(409, "edit_conflict", "Someone else saved changes to this draft. Reload it and make your edit again.");
@@ -393,6 +416,7 @@ export function createChecksService(deps: ChecksDeps) {
     async approve(storeId: string, expectedHash: string, by: string) {
       return deps.store.withStoreLock(storeId, async () => {
         const review = await this.getReview(storeId);
+        await assertNoPendingWrite(review, storeId, by);
         if (review.state !== "draft") throw new ChecksError(409, "not_approvable", review.state === "held" ? "Resolve the holds and re-stage first" : `Cannot approve from state "${review.state}"`, review.holds);
         if (!review.draftHash || review.draftHash !== expectedHash) throw new ChecksError(409, "approval_mismatch", "The draft on screen is out of date; reload it");
         const provider = await requireProvider();
@@ -423,6 +447,7 @@ export function createChecksService(deps: ChecksDeps) {
       if (stage !== "vendor" && stage !== "check") throw new ChecksError(400, "bad_stage", "Choose the vendor or check step to confirm");
       return deps.store.withStoreLock(storeId, async () => {
         const review = await this.getReview(storeId);
+        await assertNoPendingWrite(review, storeId, by);
         if (!policy.requireWriteConfirmation) throw new ChecksError(409, "confirmation_not_used", "This environment does not use a second confirmation");
         const ok = stage === "vendor" ? review.state === "approved" && !review.vendor
           : !review.check && (review.state === "vendor_created" || (review.state === "approved" && review.vendorPlan.kind === "reuse"));
@@ -433,7 +458,7 @@ export function createChecksService(deps: ChecksDeps) {
         if (!ev.findings?.companyName || !ev.findings.bankAccountId || !ev.findings.expenseAccountId) {
           throw new ChecksError(409, "accounts_missing", "The live company or its accounts could not be resolved");
         }
-        if (stage === "check" && ev.findings.vendorPlan.kind === "reuse") await assertNoMarkedCheck(review, provider, ev.findings.vendorPlan.vendorId, ev.draft!, by);
+        if (stage === "check" && ev.findings.vendorPlan.kind === "reuse") await assertNoMarkedCheck(review, provider, ev.draft!, by);
         const confirmation: WriteConfirmation = {
           id: randomBytes(16).toString("hex"), stage, approvedHash: expectedHash, summary: summaryOf(ev.draft!, ev.findings.companyName),
           issuedBy: by, issuedAt: ts(), expiresAt: new Date(now().getTime() + (policy.confirmationTtlMs ?? DEFAULT_CONFIRMATION_TTL_MS)).toISOString(),
@@ -450,6 +475,7 @@ export function createChecksService(deps: ChecksDeps) {
       return deps.store.withStoreLock(storeId, async () => {
         const review = await this.getReview(storeId);
         if (review.vendor) return review;
+        await assertNoPendingWrite(review, storeId, by);
         if (review.state !== "approved") throw new ChecksError(409, "not_approved", `Cannot create a vendor from state "${review.state}"`);
         const provider = await requireProvider();
         const ev = await assertStillApproved(review, expectedHash, provider, by);
@@ -461,8 +487,7 @@ export function createChecksService(deps: ChecksDeps) {
         review.sandboxCompany = ev.findings!.companyName;
         await consumeConfirmation(review, "vendor", expectedHash, confirmationId, d, ev.findings!.companyName);
 
-        const intent = await claim(review, "vendor");
-        review.attempts.vendor += 1;
+        const intent = await claim(review, "vendor", by);
         let tid: string | null = null;
         try {
           const { id, intuitTid } = await provider.createVendor({ displayName: d.payeeName, printOnCheckName: d.printOnCheckName, billAddr: d.mailingAddress }, intent.requestId);
@@ -478,7 +503,7 @@ export function createChecksService(deps: ChecksDeps) {
           await deps.store.saveIntent(intent);
           review.vendor = { id, displayName: v.displayName, createdByHub: true, verifiedAt: ts(), intuitTid: tid, confirmedBy: by };
           review.vendorPlan = { kind: "reuse", vendorId: id, displayName: v.displayName };
-          review.state = "vendor_created";
+          review.state = "vendor_created"; review.uncertain = null;
           logWrite(review, "vendor", "created", id, tid, by);
           event(review, by, "vendor_created", `${environment === "production" ? "QuickBooks" : "Sandbox"} vendor ${id}, read back and matched${tid ? ` (intuit_tid ${tid})` : ""}`);
           await deps.store.saveReview(review);
@@ -492,6 +517,7 @@ export function createChecksService(deps: ChecksDeps) {
       return deps.store.withStoreLock(storeId, async () => {
         const review = await this.getReview(storeId);
         if (review.check) return review;
+        await assertNoPendingWrite(review, storeId, by);
         if (review.state !== "approved" && review.state !== "vendor_created") throw new ChecksError(409, "not_approved", `Cannot create a check from state "${review.state}"`);
         const provider = await requireProvider();
         const ev = await assertStillApproved(review, expectedHash, provider, by);
@@ -502,12 +528,11 @@ export function createChecksService(deps: ChecksDeps) {
         const d = ev.draft as PayoutDraft;
         const { bankAccountId, expenseAccountId } = ev.findings!;
         if (!bankAccountId || !expenseAccountId) throw new ChecksError(409, "accounts_missing", `${environment === "production" ? "QuickBooks" : "Sandbox"} accounts were not resolved`);
-        await assertNoMarkedCheck(review, provider, plan.vendorId, d, by);
+        await assertNoMarkedCheck(review, provider, d, by);
         review.sandboxCompany = ev.findings!.companyName;
         await consumeConfirmation(review, "check", expectedHash, confirmationId, d, ev.findings!.companyName);
 
-        const intent = await claim(review, "check");
-        review.attempts.check += 1;
+        const intent = await claim(review, "check", by);
         let tid: string | null = null;
         try {
           const { id, intuitTid } = await provider.createCheck({ vendorId: plan.vendorId, bankAccountId, expenseAccountId, amount: d.amount, memo: d.memo,
@@ -525,7 +550,7 @@ export function createChecksService(deps: ChecksDeps) {
           await deps.store.saveIntent(intent);
           review.check = { id, amount: chk!.totalAmt, printStatus: chk!.printStatus!, verifiedAt: ts(), intuitTid: tid, confirmedBy: by };
           review.vendor ??= { id: plan.vendorId, displayName: plan.displayName, createdByHub: false, verifiedAt: ts() };
-          review.state = "check_created";
+          review.state = "check_created"; review.uncertain = null;
           logWrite(review, "check", "created", id, tid, by);
           event(review, by, "check_created", `${environment === "production" ? "QuickBooks" : "Sandbox"} check ${id} — Print Later, ${chk!.totalAmt}${tid ? ` (intuit_tid ${tid})` : ""}`);
           await deps.store.saveReview(review);
@@ -611,10 +636,8 @@ export function createChecksService(deps: ChecksDeps) {
           review.vendorPlan = { kind: "reuse", vendorId: v.id, displayName: v.displayName };
           review.state = "vendor_created";
         } else {
-          const vendorId = review.vendor?.id ?? (review.vendorPlan.kind === "reuse" ? review.vendorPlan.vendorId : null);
           const since = review.approvedAt?.slice(0, 10) ?? "2000-01-01";
-          const found = vendorId ? (await provider.findPaymentsToVendorSince(vendorId, since))
-            .filter(p => p.kind === "check" && (p.privateNote ?? "").includes(paymentMarker(storeId))) : [];
+          const found = (await provider.findMarkedChecksSince(paymentMarker(storeId), since)).filter(p => p.kind === "check");
           const chk = found.length === 1 ? await provider.getCheck(found[0].id) : null;
           if (!chk || chk.totalAmt !== d.amount || chk.printStatus !== "NeedToPrint") {
             event(review, by, "reconcile_unresolved", `${found.length} marked check(s) found`);
@@ -676,7 +699,7 @@ export function createChecksService(deps: ChecksDeps) {
     await deps.store.saveBatch(batch);
   }
 
-  async function claim(review: Review, stage: "vendor" | "check"): Promise<Intent> {
+  async function claim(review: Review, stage: "vendor" | "check", by: string): Promise<Intent> {
     // Attempt number changes only after a definite rejection, so a repeat of the same attempt reuses the key.
     const id = `${stage}:${review.storeId}:${review.approvedHash!.slice(0, 24)}:${review.attempts[stage]}`;
     const fresh: Intent = { id, stage, storeId: review.storeId, approvedHash: review.approvedHash!, requestId: requestIdFor(id),
@@ -692,6 +715,13 @@ export function createChecksService(deps: ChecksDeps) {
           : intent.state === "rejected" ? `QuickBooks rejected the earlier ${stage} request; stage and approve a new draft.`
             : `An earlier ${stage} request has no confirmed result; reconcile instead of retrying.`);
     }
+    // Durable stop BEFORE the request leaves: if the process dies mid-call, the review is already
+    // "uncertain", so a restart, re-stage or draft edit can never turn it into a fresh write.
+    review.attempts[stage] += 1;
+    review.uncertain = { stage, intentId: intent.id, at: ts(), inFlight: true, priorState: review.state };
+    review.state = "uncertain";
+    event(review, by, `${stage}_request_started`);
+    await deps.store.saveReview(review);
     return intent;
   }
 
@@ -710,7 +740,7 @@ export function createChecksService(deps: ChecksDeps) {
       logWrite(review, intent.stage, "rejected", null, errTid, by);
       intent.state = "rejected"; intent.updatedAt = ts();
       await deps.store.saveIntent(intent);
-      review.state = "held";
+      review.state = "held"; review.uncertain = null;
       review.holds = [...review.holds, { code: "provider_rejected", message: e.message }];
       event(review, by, `${intent.stage}_rejected`, e.message);
       await deps.store.saveReview(review);

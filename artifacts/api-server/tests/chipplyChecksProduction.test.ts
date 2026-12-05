@@ -54,8 +54,9 @@ function connStore() {
   };
   return s;
 }
-function checksStore(): ChecksStore & { reviews: Map<string, Review>; intents: Map<string, Intent> } {
-  const reviews = new Map<string, Review>(); const intents = new Map<string, Intent>(); const batches = new Map<string, CheckBatch>();
+/** Pass the maps of an earlier store to simulate a restart: same saved data, no held locks. */
+function checksStore(shared?: { reviews: Map<string, Review>; intents: Map<string, Intent> }): ChecksStore & { reviews: Map<string, Review>; intents: Map<string, Intent> } {
+  const reviews = shared?.reviews ?? new Map<string, Review>(); const intents = shared?.intents ?? new Map<string, Intent>(); const batches = new Map<string, CheckBatch>();
   let chain: Promise<unknown> = Promise.resolve();
   return {
     reviews, intents,
@@ -69,6 +70,7 @@ function checksStore(): ChecksStore & { reviews: Map<string, Review>; intents: M
     async claimIntent(i) { if (intents.has(i.id)) return { claimed: false, intent: structuredClone(intents.get(i.id)!) }; intents.set(i.id, structuredClone(i)); return { claimed: true, intent: i }; },
     async saveIntent(i) { intents.set(i.id, structuredClone(i)); },
     async getIntent(id) { return structuredClone(intents.get(id) ?? null); },
+    async listIntentsForStore(storeId) { return [...intents.values()].filter(i => i.storeId === storeId).map(i => structuredClone(i)); },
     withStoreLock(_id, fn) { const run = chain.then(fn); chain = run.catch(() => undefined); return run; },
   };
 }
@@ -84,7 +86,8 @@ function fakeQbo() {
       { Id: "60", Name: "Miscellaneous", AccountType: "Expense", Classification: "Expense", Active: true },
       { Id: "61", Name: "Advertising", AccountType: "Expense", Classification: "Expense", Active: true },
     ],
-    failNextPost: null as null | "500" | "network" | "500_but_created",
+    failNextPost: null as null | "500" | "network" | "500_but_created" | "crash_after_create",
+    bills: [] as any[], billPayments: [] as any[], extraPurchases: [] as any[],
     /** Entities whose query returns a 200 with a broken body: "truncated" (unparseable) or "shape" (wrong type). */
     malformed: new Map<string, "truncated" | "shape" | "no_envelope">(),
     next: 500, tid: 0,
@@ -107,6 +110,7 @@ function fakeQbo() {
       if (path === "/vendor") q.vendors.push({ Id: id, ...body, Active: true });
       else q.purchases.push({ Id: id, ...body, TotalAmt: body.Line[0].Amount, TxnDate: "2026-12-05" });
       if (mode === "500_but_created") return json({}, 500, `fixture-tid-${++q.tid}`);
+      if (mode === "crash_after_create") return new Promise<Response>(() => undefined) as unknown as Response; // process "dies" mid-call
       return json(path === "/vendor" ? { Vendor: { Id: id } } : { Purchase: { Id: id } }, 200, `fixture-tid-${++q.tid}`);
     }
     if (path === "/query") {
@@ -119,9 +123,9 @@ function fakeQbo() {
       const eq = /= '((?:[^'\\]|\\.)*)'/.exec(sql)?.[1]?.replace(/\\'/g, "'");
       if (/from Vendor/i.test(sql)) return json({ QueryResponse: { Vendor: q.vendors.filter(v => v.DisplayName === eq) } });
       if (/from Account/i.test(sql)) return json({ QueryResponse: { Account: eq === undefined ? q.accounts : q.accounts.filter(a => a.Name === eq) } });
-      if (/from Bill /i.test(sql)) return json({ QueryResponse: {} });
-      if (/from BillPayment/i.test(sql)) return json({ QueryResponse: {} });
-      if (/from Purchase/i.test(sql)) return json({ QueryResponse: { Purchase: q.purchases } });
+      if (/from Bill /i.test(sql)) return json({ QueryResponse: q.bills.length ? { Bill: q.bills } : {} });
+      if (/from BillPayment/i.test(sql)) return json({ QueryResponse: q.billPayments.length ? { BillPayment: q.billPayments } : {} });
+      if (/from Purchase/i.test(sql)) return json({ QueryResponse: { Purchase: [...q.purchases, ...q.extraPurchases] } });
     }
     const vm = /^\/vendor\/(\d+)$/.exec(path);
     if (vm) { const v = q.vendors.find(x => x.Id === vm[1]); return v ? json({ Vendor: v }) : json({}, 404); }
@@ -129,7 +133,7 @@ function fakeQbo() {
     if (pm) { const p = q.purchases.find(x => x.Id === pm[1]); return p ? json({ Purchase: p }) : json({}, 404); }
     return json({}, 404);
   };
-  const f = (async (url: string, init: RequestInit) => handler(url, init)) as unknown as typeof fetch;
+  const f = ((url: string, init: RequestInit) => Promise.resolve(handler(url, init))) as unknown as typeof fetch;
   return { q, f };
 }
 
@@ -162,7 +166,14 @@ async function prodService(opts: { env?: Record<string, string | undefined>; row
   const store = checksStore();
   const svc = await productionChecksService(env, { qb, settings: memSettings(opts.settings === undefined ? SETTINGS : opts.settings), store,
     rows: async () => structuredClone(opts.rows ?? [ROW]), hubStores: async (ids) => ids.map(id => ({ id, storeName: ROW.store_name })) as any });
-  return { svc, q, store, qb };
+  return { svc, q, store, qb, env };
+}
+/** A fresh service over the same saved data and the same fake company, as after an API restart. */
+async function restarted(prev: Awaited<ReturnType<typeof prodService>>, rows: HubStoreRow[] = [ROW]) {
+  const store = checksStore(prev.store);
+  const svc = await productionChecksService(prev.env, { qb: prev.qb, settings: memSettings(SETTINGS), store,
+    rows: async () => structuredClone(rows), hubStores: async (ids) => ids.map(id => ({ id, storeName: ROW.store_name })) as any });
+  return { ...prev, svc, store };
 }
 async function toApproved(svc: Awaited<ReturnType<typeof prodService>>["svc"], id = ROW.id) {
   const staged = await svc.stage(id, "admin@x");
@@ -464,3 +475,123 @@ for (const entity of ["Bill", "Purchase", "BillPayment"]) {
     });
   }
 }
+
+// ---------------- record-level fail-closed reads ----------------
+async function vendorCreated() {
+  const ctx = await prodService();
+  const ap = await toApproved(ctx.svc);
+  const { confirmation: cv } = await ctx.svc.confirmWrite(ROW.id, "vendor", ap.approvedHash!, "a");
+  await ctx.svc.createVendor(ROW.id, ap.approvedHash!, "a", cv.id);
+  return { ...ctx, hash: ap.approvedHash!, vendorId: ctx.q.vendors[0].Id as string };
+}
+const MALFORMED: Array<[string, (q: any, vendorId: string) => void]> = [
+  ["bill with no balance", (q, v) => q.bills.push({ Id: "b1", VendorRef: { value: v } })],
+  ["bill with a non-numeric balance", (q, v) => q.bills.push({ Id: "b1", VendorRef: { value: v }, Balance: "abc" })],
+  ["bill with a null balance", (q, v) => q.bills.push({ Id: "b1", VendorRef: { value: v }, Balance: null })],
+  ["bill with no vendor", (q) => q.bills.push({ Id: "b1", Balance: 10 })],
+  ["bill payment with no vendor", (q) => q.billPayments.push({ Id: "bp1", TotalAmt: 10, TxnDate: "2026-12-03" })],
+  ["bill payment with an unreadable vendor", (q) => q.billPayments.push({ Id: "bp1", VendorRef: { value: {} }, TotalAmt: 10, TxnDate: "2026-12-03" })],
+  ["check with no payee", (q) => q.extraPurchases.push({ Id: "p1", PaymentType: "Check", TotalAmt: 10, TxnDate: "2026-12-03" })],
+  ["purchase of unknown type with no payee", (q) => q.extraPurchases.push({ Id: "p1", TotalAmt: 10, TxnDate: "2026-12-03" })],
+  ["purchase with an unreadable payee", (q) => q.extraPurchases.push({ Id: "p1", PaymentType: "Cash", EntityRef: { value: 7.5e400 }, TotalAmt: 10, TxnDate: "2026-12-03" })],
+  ["payment to this vendor with no amount", (q, v) => q.extraPurchases.push({ Id: "p1", PaymentType: "Check", EntityRef: { value: v }, TxnDate: "2026-12-03" })],
+  ["purchase with a non-text private note", (q, v) => q.extraPurchases.push({ Id: "p1", PaymentType: "Check", EntityRef: { value: v }, TotalAmt: 10, TxnDate: "2026-12-03", PrivateNote: 5 })],
+];
+for (const [label, inject] of MALFORMED) {
+  test(`unverifiable record (${label}) holds the check with no write`, async () => {
+    const { svc, q, hash, vendorId } = await vendorCreated();
+    const before = q.posts.length;
+    inject(q, vendorId);
+    await assert.rejects(svc.confirmWrite(ROW.id, "check", hash, "a"));
+    await assert.rejects(svc.createCheck(ROW.id, hash, "a", null));
+    assert.equal(q.posts.length, before, "no POST");
+    assert.equal(q.purchases.length, 0);
+  });
+}
+
+test("well-formed unrelated records do not block: card expenses without a payee, other vendors' bills and payments", async () => {
+  const { svc, q, hash, vendorId } = await vendorCreated();
+  q.extraPurchases.push({ Id: "p9", PaymentType: "CreditCard", TotalAmt: 12.5, TxnDate: "2026-12-03" });
+  q.billPayments.push({ Id: "bp9", VendorRef: { value: "999" }, TotalAmt: "40.00", TxnDate: "2026-12-03" });
+  q.bills.push({ Id: "b9", VendorRef: { value: vendorId }, Balance: "0" });
+  const { confirmation: cc } = await svc.confirmWrite(ROW.id, "check", hash, "a");
+  const r = await svc.createCheck(ROW.id, hash, "a", cc.id);
+  assert.equal(r.state, "check_created");
+});
+
+test("an open bill with a readable balance is still a hold", async () => {
+  const { svc, q, hash, vendorId } = await vendorCreated();
+  q.bills.push({ Id: "b1", VendorRef: { value: vendorId }, Balance: "25.00" });
+  await assert.rejects(svc.confirmWrite(ROW.id, "check", hash, "a"), { code: "held" });
+  assert.equal(q.purchases.length, 0);
+});
+
+// ---------------- uncertain writes survive restart and draft edits ----------------
+test("a crash mid-write leaves a durable stop: after restart, edit/re-stage/approve/write are refused; reconcile adopts the check", async () => {
+  const first = await vendorCreated();
+  const { confirmation: cc } = await first.svc.confirmWrite(ROW.id, "check", first.hash, "a");
+  first.q.failNextPost = "crash_after_create";
+  void first.svc.createCheck(ROW.id, first.hash, "a", cc.id).catch(() => undefined); // never settles: the process "died"
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal(first.q.purchases.length, 1, "QuickBooks did create the check");
+
+  const after = await restarted(first);
+  const saved = await after.svc.getReview(ROW.id);
+  assert.equal(saved.state, "uncertain");
+  assert.equal(saved.uncertain?.inFlight, true);
+  await assert.rejects(after.svc.editDraft(ROW.id, { expectedRevision: saved.editRevision ?? 0, note: "Treasurer changed",
+    changes: { payeeName: "Lincoln Boosters" } }, "a"), { code: "uncertain" });
+  await assert.rejects(after.svc.stage(ROW.id, "a"), { code: "uncertain" });
+  await assert.rejects(after.svc.approve(ROW.id, first.hash, "a"), { code: "uncertain" });
+  await assert.rejects(after.svc.confirmWrite(ROW.id, "check", first.hash, "a"), { code: "uncertain" });
+  await assert.rejects(after.svc.createCheck(ROW.id, first.hash, "a", null), { code: "uncertain" });
+  assert.equal(after.q.posts.filter(p => p.url.includes("/purchase")).length, 1, "never re-sent");
+
+  const rec = await after.svc.reconcile(ROW.id, "a");
+  assert.equal(rec.state, "check_created");
+  assert.equal(rec.uncertain, null);
+  assert.equal(after.q.purchases.length, 1);
+});
+
+test("a crash before QuickBooks answered with nothing created still stops; reconcile does not invent a check", async () => {
+  const first = await vendorCreated();
+  const { confirmation: cc } = await first.svc.confirmWrite(ROW.id, "check", first.hash, "a");
+  first.q.failNextPost = "crash_after_create";
+  void first.svc.createCheck(ROW.id, first.hash, "a", cc.id).catch(() => undefined);
+  await new Promise(r => setTimeout(r, 50));
+  first.q.purchases.length = 0; // the request never reached QuickBooks
+  const after = await restarted(first);
+  const rec = await after.svc.reconcile(ROW.id, "a");
+  assert.equal(rec.state, "uncertain", "absence is not proof; stays stopped for manual review");
+  await assert.rejects(after.svc.stage(ROW.id, "a"), { code: "uncertain" });
+  assert.equal(after.q.posts.filter(p => p.url.includes("/purchase")).length, 1);
+});
+
+test("older saved state (intent claimed but review not marked) is caught before any edit or write", async () => {
+  const first = await vendorCreated();
+  const review = first.store.reviews.get(ROW.id)!;
+  first.store.intents.set(`check:${ROW.id}:legacyhash00000000000000:0`, { id: `check:${ROW.id}:legacyhash00000000000000:0`, stage: "check", storeId: ROW.id,
+    approvedHash: "legacyhash", requestId: "r", state: "claimed", resultId: null, createdAt: NOW.toISOString(), updatedAt: NOW.toISOString() });
+  const after = await restarted(first);
+  await assert.rejects(after.svc.editDraft(ROW.id, { expectedRevision: review.editRevision ?? 0, note: "x", changes: { memo: "m" } }, "a"), { code: "uncertain" });
+  assert.equal((await after.svc.getReview(ROW.id)).state, "uncertain");
+  await assert.rejects(after.svc.createCheck(ROW.id, first.hash, "a", null), { code: "uncertain" });
+  assert.equal(after.q.purchases.length, 0);
+});
+
+test("even with all Hub state lost, a check already made to an earlier payee blocks a check to a new payee", async () => {
+  const first = await vendorCreated();
+  const { confirmation: cc } = await first.svc.confirmWrite(ROW.id, "check", first.hash, "a");
+  await first.svc.createCheck(ROW.id, first.hash, "a", cc.id);
+  assert.equal(first.q.purchases.length, 1);
+  first.store.reviews.clear(); first.store.intents.clear();
+  const editedRow = { ...ROW, notes: ROW.notes!.replace("Check payee: Lincoln PTO", "Check payee: Lincoln Boosters") };
+  const after = await restarted(first, [editedRow]);
+  const ap = await toApproved(after.svc);
+  const { confirmation: cv } = await after.svc.confirmWrite(ROW.id, "vendor", ap.approvedHash!, "a");
+  await after.svc.createVendor(ROW.id, ap.approvedHash!, "a", cv.id);
+  assert.equal(after.q.vendors.length, 2, "new payee vendor");
+  await assert.rejects(after.svc.confirmWrite(ROW.id, "check", ap.approvedHash!, "a"), { code: "marked_check_exists" });
+  await assert.rejects(after.svc.createCheck(ROW.id, ap.approvedHash!, "a", null));
+  assert.equal(after.q.purchases.length, 1, "no duplicate check");
+});

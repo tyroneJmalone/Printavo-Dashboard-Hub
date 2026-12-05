@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { CdpSocket } from "../src/lib/finance/reportBrowser/browserbase";
 import { createLiveChipplyReportProvider } from "../src/lib/finance/reportBrowser/chipplyReportLive";
+import { checkSelectionDestination, isResultSelectScript, resultSelectScript, selectionAllowedVerdict } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { describeUrl, FOCUS_SEARCH_SCRIPT, isResultDiagnosticsScript, planHop, resultDiagnosticsScript, resultSelectionVerdict, sanitizeResultDiagnostics, READ_PAGE_SCRIPT, READY_SCRIPT, sanitizeSearchDiagnostics, searchBlocker, type PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { createChipplyReportPilot, type PilotRecord } from "../src/lib/finance/reportBrowser/chipplyReportPilot";
 import { createSyntheticPilotProvider } from "../src/lib/finance/reportBrowser/chipplyReportProvider";
@@ -48,7 +49,8 @@ function site(over: { root?: Partial<PageRead>; report?: Partial<PageRead>; repo
 
 type Field = Record<string, unknown>;
 /** fields[url] = what the focus script finds; results[url] = page read after digits are typed there. */
-function fakeBrowser(pages: Record<string, PageRead>, fields: Record<string, Field> = {}, results: Record<string, PageRead | ((text: string) => PageRead)> = {}, rows: Record<string, Field> = {}) {
+type Select = { value: Field; goTo?: string };
+function fakeBrowser(pages: Record<string, PageRead>, fields: Record<string, Field> = {}, results: Record<string, PageRead | ((text: string) => PageRead)> = {}, rows: Record<string, Field> = {}, selects: Record<string, Select> = {}) {
   const sent: Array<{ method: string; params: any }> = [];
   const sockets: Array<{ fail: () => void; closed: boolean }> = [];
   const open = (_url: string): CdpSocket => {
@@ -70,6 +72,13 @@ function fakeBrowser(pages: Record<string, PageRead>, fields: Record<string, Fie
           const res = results[current];
           const p = typed !== null && res ? (typeof res === "function" ? res(typed) : res) : (pages[current] ?? page(current, { lines: ["Not found"] }));
           const ex = m.params.expression;
+          if (isResultSelectScript(ex)) {
+            const sel = selects[current] ?? { value: {} };
+            result = { result: { value: sel.value } };
+            if (sel.value.clicked === true && sel.goTo) { current = sel.goTo; typed = null; }
+            queueMicrotask(() => onMsg(JSON.stringify({ id: m.id, result })));
+            return;
+          }
           result = { result: { value: ex === READY_SCRIPT ? "complete|100" : ex === FOCUS_SEARCH_SCRIPT ? (fields[current] ?? {}) : isResultDiagnosticsScript(ex) ? (rows[current] ?? {}) : p } };
         }
         queueMicrotask(() => onMsg(JSON.stringify({ id: m.id, result })));
@@ -110,9 +119,9 @@ function fakeApi(opts: { contextStillThere?: boolean } = {}) {
   return { calls, fetchImpl, contexts };
 }
 
-function setup(o: { pages?: Record<string, PageRead>; api?: ReturnType<typeof fakeApi>; fields?: Record<string, Field>; results?: Record<string, PageRead | ((t: string) => PageRead)>; rows?: Record<string, Field> } = {}) {
+function setup(o: { pages?: Record<string, PageRead>; api?: ReturnType<typeof fakeApi>; fields?: Record<string, Field>; results?: Record<string, PageRead | ((t: string) => PageRead)>; rows?: Record<string, Field>; selects?: Record<string, Select> } = {}) {
   const api = o.api ?? fakeApi();
-  const browser = fakeBrowser(o.pages ?? site(), o.fields, o.results, o.rows);
+  const browser = fakeBrowser(o.pages ?? site(), o.fields, o.results, o.rows, o.selects);
   const live = createLiveChipplyReportProvider({ apiKey: KEY, fetch: api.fetchImpl, openSocket: browser.open, sleep: async () => {} });
   let saved: PilotRecord | null = null;
   const events: string[] = [];
@@ -317,6 +326,9 @@ test("source: scripts never touch cookies, storage or field values; the only inp
   for (const sc of [READ_PAGE_SCRIPT, FOCUS_SEARCH_SCRIPT, resultDiagnosticsScript(SID)]) {
     assert.doesNotMatch(sc, /cookie|localStorage|sessionStorage|indexedDB|\.value\b|\.click|dispatchEvent|submit|requestSubmit|keydown|keypress|fetch\(|XMLHttpRequest/i);
   }
+  const sel = resultSelectScript(SID);
+  assert.equal(sel.match(/\.click\(/g)?.length, 1, "the select script has exactly one click");
+  assert.doesNotMatch(sel, /cookie|localStorage|sessionStorage|indexedDB|\.value\b|dispatchEvent|submit|requestSubmit|keydown|keypress|fetch\(|XMLHttpRequest|\.focus\(/i);
   const liveSrc = readFileSync("src/lib/finance/reportBrowser/chipplyReportLive.ts", "utf8");
   assert.equal(liveSrc.match(/"Input\./g)?.length, 1, "exactly one input command in the live provider");
   assert.match(liveSrc, /cdp\.call\("Input\.insertText", \{ text: salesId \}, tab\)/);
@@ -617,5 +629,162 @@ test("row script: wrong IDs, ambiguous rows and unverified controls are rejected
     const d = runRows(html);
     check(d);
     assert.equal(resultSelectionVerdict(sanitizeResultDiagnostics(d)).candidate, false, name);
+  }
+});
+
+// ── Separately approved result-selection step (synthetic browser only) ──
+const STORE_PAGE = `${M}/ng/store.html?eventid=${SID}`;
+const selectEnv = (sel: Select, row: Record<string, unknown> = OK_ROW, extraPages: Record<string, PageRead> = {}) =>
+  setup({ pages: { ...dash(), ...extraPages }, fields: { [ROOT]: OK_FIELD }, results: { [ROOT]: textResult() }, rows: { [ROOT]: row }, selects: { [ROOT]: sel } });
+async function allowedSelect(env: ReturnType<typeof setup>) {
+  await signedIn(env);
+  await env.pilot.allowResultSelection(A, { acknowledged: true });
+}
+const selectCalls = (env: ReturnType<typeof setup>) => env.browser.sent.filter(m => m.method === "Runtime.evaluate" && isResultSelectScript(m.params.expression));
+
+test("selection step: needs its own single-use permission from the consenting admin, after the search permission", async () => {
+  const env = selectEnv({ value: { ...OK_ROW, clicked: true }, goTo: STORE_PAGE });
+  await signedIn(env, { allowSearch: false });
+  await assert.rejects(env.pilot.allowResultSelection(A, { acknowledged: true }), /store-search step first/);
+  await env.pilot.allowSearchStep(A, { acknowledged: true });
+  await assert.rejects(env.pilot.allowResultSelection(A, { acknowledged: false }), /Tick/);
+  await assert.rejects(env.pilot.allowResultSelection("admin-b@mintprintworks.com", { acknowledged: true }), /another admin|Only the admin/);
+  // Without it, the row is only described; nothing is clicked.
+  await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(selectCalls(env).length, 0);
+  const st: any = await env.pilot.allowResultSelection(A, { acknowledged: true });
+  assert.equal(st.selectStep.allowed, true);
+  await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(selectCalls(env).length, 1);
+  const after: any = await env.pilot.status(A);
+  assert.equal(after.selectStep.allowed, false, "used up by that inspection");
+  await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(selectCalls(env).length, 1, "no second selection without a new permission");
+});
+
+test("selection step: re-checks fresh, selects the one option once, verifies the Sales ID on the destination and stops for review", async () => {
+  const env = selectEnv({ value: { ...OK_ROW, clicked: true }, goTo: STORE_PAGE }, OK_ROW, { [STORE_PAGE]: page(STORE_PAGE, { title: `${SID} ${STORE}`, lines: [`Store ${SID} – ${STORE}`] }) });
+  await allowedSelect(env);
+  const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  const ins = r.inspection.result;
+  assert.equal(ins.stop.code, "selection_review_required", JSON.stringify(ins.stop));
+  assert.equal(ins.reachedReport, false, "the report is not opened");
+  assert.equal(ins.search.selection.clicked, true); assert.equal(ins.search.selection.destinationVerified, true);
+  assert.deepEqual(ins.search.selection.recheck.controlKinds, ["role-option"]);
+  assert.equal(selectCalls(env).length, 1, "exactly one select call");
+  assert.deepEqual(inputs(env).map(m => m.params.text), [SID], "still only the one insertText");
+  assert.ok(!env.browser.sent.some(m => /^(DOM|Input\.dispatch)/.test(m.method)), "no synthetic mouse/keyboard or DOM edits");
+  const navs = navsOf(env);
+  assert.equal(navs.length, 2, "no navigation after the selection: Reports/Fundraising never opened");
+  assert.ok(!navs.some(u => /reports\.html|fundraising/.test(u)));
+  // The order of operations: diagnostics → fresh read → select script.
+  const evals = env.browser.sent.filter(m => m.method === "Runtime.evaluate").map(m => isResultDiagnosticsScript(m.params.expression) ? "diag" : isResultSelectScript(m.params.expression) ? "select" : m.params.expression === READ_PAGE_SCRIPT ? "read" : "other");
+  const di = evals.indexOf("diag"), si = evals.indexOf("select");
+  assert.ok(di >= 0 && si > di && evals.slice(di + 1, si).includes("read"), evals.join(","));
+  await assert.rejects(env.pilot.approveInspection(A, { accountMarker: "Mint Printworks", confirmed: true }), /cannot be approved/);
+});
+
+test("selection step: ambiguity or a failed fresh re-check never clicks", async () => {
+  const cases: Array<[Record<string, unknown>, Field, string]> = [
+    [{ ...OK_ROW, rowsWithId: 2 }, { ...OK_ROW, clicked: true }, "ambiguous"],
+    [{ ...OK_ROW, hiddenRowsWithId: 1 }, { ...OK_ROW, clicked: true }, "ambiguous"],
+    [{ ...OK_ROW, controlKinds: ["focusable-tabindex"] }, { ...OK_ROW, clicked: true }, "search_not_verified"],
+    [{ ...OK_ROW, controlKinds: ["link-same-site-no-id"] }, { ...OK_ROW, clicked: true }, "search_not_verified"],
+    [{ ...OK_ROW, controlKinds: ["link-script-or-hash"] }, { ...OK_ROW, clicked: true }, "search_not_verified"],
+  ];
+  for (const [row, sel, code] of cases) {
+    const env = selectEnv({ value: sel, goTo: STORE_PAGE }, row);
+    await allowedSelect(env);
+    const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+    assert.equal(r.inspection.result.stop.code, code, JSON.stringify(row));
+    assert.equal(selectCalls(env).length, 0, "select script never sent");
+    assert.equal(r.inspection.result.search.selection.attempted, false);
+  }
+  // The page's own re-check refuses (a second matching row appeared): nothing clicked, no navigation.
+  const env = selectEnv({ value: { ...OK_ROW, rowsWithId: 2, clicked: false } });
+  await allowedSelect(env);
+  const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(r.inspection.result.stop.code, "ambiguous");
+  assert.equal(r.inspection.result.search.selection.clicked, false);
+  assert.equal(navsOf(env).length, 2);
+});
+
+test("selection step: off-site, other-ID, sign-in and unverified destinations stop", async () => {
+  const other = `${M}/ng/store.html?eventid=5534981`;
+  const login = `${M}/account/login`;
+  const noId = `${M}/ng/account-dashboard.html?tab=2`;
+  const labeledOther = `${M}/ng/store.html?eventid=${SID}&x=1`;
+  const cases: Array<[string, Record<string, PageRead>, string]> = [
+    ["https://evil.example/s?v=SECRETV9zz&eventid=" + SID, { ["https://evil.example/s?v=SECRETV9zz&eventid=" + SID]: page("https://evil.example/s", { lines: ["EVILBODY"] }) }, "unapproved_redirect"],
+    [other, { [other]: page(other, { lines: ["5534981 Other store"] }) }, "changed_store"],
+    [login, { [login]: page(login, { passwordFields: 1, lines: ["Sign in"] }) }, "login_challenge"],
+    [STORE_PAGE, { [STORE_PAGE]: page(STORE_PAGE, { lines: ["Verify you are human"] }) }, "login_challenge"],
+    [noId, { [noId]: page(noId, { lines: ["Dashboard"] }) }, "search_not_verified"],
+    [labeledOther, { [labeledOther]: page(labeledOther, { lines: [`Sales ID: 777777`, SID] }) }, "changed_store"],
+    [STORE_PAGE, { [STORE_PAGE]: page(STORE_PAGE, { lines: ["Store"] }) }, "search_not_verified"],
+  ];
+  for (const [goTo, extra, code] of cases) {
+    const env = selectEnv({ value: { ...OK_ROW, clicked: true }, goTo }, OK_ROW, extra);
+    await allowedSelect(env);
+    const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+    const ins = r.inspection.result;
+    assert.equal(ins.stop.code, code, goTo);
+    assert.equal(ins.search.selection.destinationVerified, false);
+    assert.equal(selectCalls(env).length, 1); assert.equal(navsOf(env).length, 2, "nothing opened after the selection");
+    assert.doesNotMatch(JSON.stringify(env.saved()), /SECRETV9|EVILBODY|Sign in|Verify you are human/);
+  }
+});
+
+test("selection step: never used by an approved read (extract)", async () => {
+  const env = selectEnv({ value: { ...OK_ROW, clicked: true }, goTo: STORE_PAGE });
+  await allowedSelect(env);
+  await assert.rejects(env.pilot.fetchReport(A, { salesId: SID }), /inspection/);
+  assert.equal(selectCalls(env).length, 0);
+});
+
+test("destination check: pure rules", () => {
+  const ok = page(STORE_PAGE, { lines: [`${SID} – ${STORE}`] });
+  assert.equal(checkSelectionDestination(ok, SID).kind, "verified");
+  assert.equal(checkSelectionDestination({ ...ok, url: `http://manage.chipply.com/ng/store.html?eventid=${SID}` }, SID).kind, "stop");
+  assert.equal(checkSelectionDestination({ ...ok, lines: [`${SID}1 – x`] }, SID).kind, "wait", "a longer number is not the ID");
+  assert.equal(selectionAllowedVerdict(sanitizeResultDiagnostics(OK_ROW)).ok, true);
+});
+
+// jsdom: the real select script clicks exactly the one verified option once, and nothing otherwise.
+function runSelect(body: string, id = "553498") {
+  const dom = new JSDOM(`<!doctype html><body>${body}</body>`, { runScripts: "outside-only", pretendToBeVisual: true, url: "https://manage.chipply.com/ng/account-dashboard.html" });
+  const w = dom.window as any;
+  w.HTMLElement.prototype.getBoundingClientRect = function () { const z = this.hasAttribute("data-zero"); return { width: z ? 0 : 120, height: z ? 0 : 24 }; };
+  const clicks: string[] = []; let other = 0;
+  w.document.addEventListener("click", (e: any) => clicks.push(e.target.textContent), true);
+  for (const t of ["mousedown", "pointerdown", "keydown", "change", "input", "submit"]) w.document.addEventListener(t, () => other++, true);
+  const d = JSON.parse(JSON.stringify(w.eval(resultSelectScript(id))));
+  return { d, clicks, other };
+}
+
+test("select script: clicks only the single exact option, once; reports no text or ids", () => {
+  const { d, clicks, other } = runSelect(combo(`<div id="lb1" role="listbox">${opt("553498 – Fuel Summer")}${opt("5534981 – Other store")}</div>`));
+  assert.equal(d.clicked, true); assert.deepEqual(clicks, ["553498 – Fuel Summer"]); assert.equal(other, 0);
+  assert.doesNotMatch(JSON.stringify(d), /Fuel|Other store|553498|lb1|<|href|chipply/);
+  assert.throws(() => resultSelectScript("55349"+"8; alert(1)"), /5–7 digits/);
+});
+
+test("select script: ambiguous, hidden-duplicate, foreign, untied, multi-control and unsafe-link rows are never clicked", () => {
+  const cases: Array<[string, string]> = [
+    ["two rows", combo(`<div id="lb1" role="listbox">${opt("553498 – Fuel Summer")}${opt("553498 – copy")}</div>`)],
+    ["hidden duplicate", combo(`<div id="lb1" role="listbox">${opt("553498 – Fuel Summer")}${opt("553498 – old", 'style="display:none"')}</div>`)],
+    ["longer ID only", combo(`<div id="lb1" role="listbox">${opt("5534981 – Other store")}</div>`)],
+    ["other ID in row", combo(`<div id="lb1" role="listbox">${opt("553498 / 777777")}</div>`)],
+    ["second control", combo(`<div id="lb1" role="listbox">${opt('553498 – Fuel Summer <button>Edit</button>')}</div>`)],
+    ["off-site link", combo(`<ul id="lb1"><li><a href="https://evil.example/s?eventid=553498">553498 Fuel Summer</a></li></ul>`)],
+    ["hash link", combo(`<ul id="lb1"><li><a href="#" ng-click="pick()">553498 Fuel Summer</a></li></ul>`)],
+    ["other-ID link", combo(`<ul id="lb1"><li><a href="https://manage.chipply.com/ng/store.html?eventid=999999">553498 Fuel Summer</a></li></ul>`)],
+    ["untied list", combo(`<div id="other" role="listbox">${opt("553498 – Fuel Summer")}</div>`)],
+    ["Find An Order", `<div class="row"><div class="card"><h3>Find An Order</h3><input placeholder="Order Number or Name"><div role="listbox">${opt("553498 – Fuel Summer")}</div></div>${storeCard(`<input role="combobox">`)}</div>`],
+    ["plain text", combo(`<div id="lb1"><p>553498 – Fuel Summer</p></div>`)],
+  ];
+  for (const [name, html] of cases) {
+    const { d, clicks, other } = runSelect(html);
+    assert.equal(d.clicked ?? false, false, name); assert.deepEqual(clicks, [], name); assert.equal(other, 0, name);
   }
 });

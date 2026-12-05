@@ -41,6 +41,7 @@ function memoryStore(): ChecksStore & { reviews: Map<string, Review>; intents: M
     },
     async saveIntent(i) { intents.set(i.id, structuredClone(i)); },
     async getIntent(id) { return structuredClone(intents.get(id) ?? null); },
+    async listIntentsForStore(storeId) { return [...intents.values()].filter(i => i.storeId === storeId).map(i => structuredClone(i)); },
     withStoreLock(_id, fn) { const run = chain.then(fn); chain = run.catch(() => undefined); return run; },
   };
 }
@@ -69,6 +70,10 @@ function fakeProvider(): Fake {
     async findOpenBills(vendorId) { return p.bills.filter(b => b.vendorId === vendorId); },
     async findPaymentsToVendorSince(vendorId, since) {
       return p.purchases.filter(x => x.vendorId === vendorId && x.txnDate >= since)
+        .map(x => ({ id: x.id, kind: "check" as const, amount: x.amount, txnDate: x.txnDate, privateNote: x.privateNote }));
+    },
+    async findMarkedChecksSince(marker, since) {
+      return p.purchases.filter(x => x.txnDate >= since && (x.privateNote ?? "").includes(marker))
         .map(x => ({ id: x.id, kind: "check" as const, amount: x.amount, txnDate: x.txnDate, privateNote: x.privateNote }));
     },
     async createCheck(input) {
@@ -247,7 +252,7 @@ test("uncertain check write is never retried; read-only reconcile adopts the mar
   provider.failNextCheck = "uncertain_but_created";
   await assert.rejects(svc.createCheck("syn-1001", s.draftHash!, "admin"), /did not confirm/);
   assert.equal((await svc.getReview("syn-1001")).state, "uncertain");
-  await assert.rejects(svc.createCheck("syn-1001", s.draftHash!, "admin"), /from state "uncertain"/);
+  await assert.rejects(svc.createCheck("syn-1001", s.draftHash!, "admin"), /no confirmed result/);
   assert.equal(provider.creates.check, 1);
   const r = await svc.reconcile("syn-1001", "admin");
   assert.equal(r.state, "check_created");

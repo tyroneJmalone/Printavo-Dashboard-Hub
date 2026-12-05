@@ -31,6 +31,7 @@ type Inspection = {
       labelSources: string[]; emptyConfirmed: boolean; focused: boolean;
     };
     resultRow?: ResultRow;
+    selection?: { attempted: boolean; clicked: boolean; reason: string; destination: string | null; destinationVerified: boolean };
   } | null;
   parsed: { salesIds: string[]; storeName: string | null; status: string | null; finalizedAt: string | null; fundraisingTotal: string | null; notesFound: boolean } | null;
   stop: Stop | null;
@@ -47,6 +48,7 @@ type PilotStatus = {
   approval: { by: string; at: string; salesId: string; accountMarker: string; inspectionAt: string; usedSearch?: boolean } | null;
   inspectionRequired: boolean;
   searchStep?: { label: string; controlLabel?: string; allowed: boolean; at: string | null; description: string } | null;
+  selectStep?: { allowed: boolean; at: string | null; requiresSearchStep: boolean; description: string } | null;
   pendingDeletes: Array<{ ref: string; since: string; lastTry: string }>;
   expiryNote: string;
   enabled: boolean; enabledBy: string | null; enabledAt: string | null;
@@ -104,6 +106,7 @@ export function ChipplyReportPilot() {
   const [marker, setMarker] = useState("");
   const [approveAck, setApproveAck] = useState(false);
   const [searchAck, setSearchAck] = useState(false);
+  const [selectAck, setSelectAck] = useState(false);
   const refresh = () => cache.invalidateQueries({ queryKey: KEY });
   const onError = (e: unknown) => { toast({ title: "Not completed", description: errText(e), variant: "destructive" }); refresh(); };
   const m = <T,>(fn: () => Promise<T>, after?: (r: T) => void) => ({ mutationFn: fn, onSuccess: (r: T) => { after?.(r); refresh(); }, onError });
@@ -117,6 +120,7 @@ export function ChipplyReportPilot() {
   const fetchIt = useMutation(m(() => post<Outcome>("/fetch", { salesId: fetchSalesId, scenario })));
   const inspect = useMutation(m(() => post("/fetch", { salesId: fetchSalesId, mode: "inspect" })));
   const allowSearch = useMutation(m(() => post("/search/allow", { acknowledged: searchAck }), () => setSearchAck(false)));
+  const allowSelect = useMutation(m(() => post("/select/allow", { acknowledged: selectAck }), () => setSelectAck(false)));
   const approve = useMutation(m(() => post("/inspection/approve", { accountMarker: marker, confirmed: approveAck }), () => setApproveAck(false)));
   const disconnect = useMutation(m(() => post("/disconnect"), () => { setTakeover(null); toast({ title: "Disconnected", description: "Any open session was closed and the saved profile deleted." }); }));
 
@@ -124,7 +128,7 @@ export function ChipplyReportPilot() {
   const signInLeft = useCountdown(s?.signIn?.expiresAt);
   const linkLeft = useCountdown(takeover?.expiresAt);
   const profileLeft = useCountdown(s?.profile?.expiresAt);
-  const busy = [enable, consent, profile, start, relink, finish, fetchIt, inspect, approve, allowSearch, disconnect].some(x => x.isPending);
+  const busy = [enable, consent, profile, start, relink, finish, fetchIt, inspect, approve, allowSearch, allowSelect, disconnect].some(x => x.isPending);
 
   if (q.isLoading) return <div className="px-4 py-6 text-sm text-slate-400 flex items-center"><Loader2 size={14} className="animate-spin mr-2" /> Loading saved-session test…</div>;
   if (q.isError || !s) return <p className="px-4 py-6 text-sm text-red-300">Could not load the saved-session test.</p>;
@@ -269,6 +273,25 @@ export function ChipplyReportPilot() {
                 ) : <p className="text-[11px] text-amber-300">Only the consenting admin can allow it.</p>}
               </div>
             )}
+            {s.mode === "live" && s.selectStep && (
+              <div className="rounded-md border border-slate-700 bg-slate-950/50 px-3 py-2 space-y-1.5" data-testid="pilot-select-step">
+                <p className="text-xs font-semibold text-white">One result-selection step · next inspection only</p>
+                <p className="text-[11px] text-slate-400">{s.selectStep.description}</p>
+                {s.selectStep.allowed ? (
+                  <p className="text-[11px] text-[#34d399] flex items-center gap-1" data-testid="text-pilot-select-allowed"><CheckCircle2 size={12} /> Allowed {when(s.selectStep.at!)} for Sales ID <span className="font-mono">{s.consent?.salesId}</span>; used up by the next inspection</p>
+                ) : s.selectStep.requiresSearchStep ? (
+                  <p className="text-[11px] text-slate-500">Allow the store-search step first.</p>
+                ) : mine ? (
+                  <>
+                    <label className="flex gap-2 text-xs text-slate-300">
+                      <input type="checkbox" checked={selectAck} onChange={e => setSelectAck(e.target.checked)} className="mt-0.5" data-testid="checkbox-pilot-select-step" />
+                      Allow the next inspection to select the single verified search option for <span className="font-mono">{s.consent?.salesId}</span> once, check the page it opens, and stop for my review before any report is opened.
+                    </label>
+                    <Button size="sm" disabled={busy || !selectAck} onClick={() => allowSelect.mutate()} className="bg-[#059669] hover:bg-[#047857] text-white" data-testid="button-pilot-allow-select">Allow this selection once</Button>
+                  </>
+                ) : <p className="text-[11px] text-amber-300">Only the consenting admin can allow it.</p>}
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
               <input value={fetchSalesId} onChange={e => setFetchSalesId(e.target.value)} placeholder="Type Sales ID again" inputMode="numeric"
                 className={`${input} w-40 font-mono`} data-testid="input-pilot-fetch-sales-id" />
@@ -402,6 +425,14 @@ function InspectionView(p: {
       {r.search?.typedSalesId && <p className="text-[11px] text-slate-400" data-testid="text-pilot-search-used">Used the search step: typed <span className="font-mono">{r.search.typedSalesId}</span> under “{r.search.label}”; {r.search.otherResultsIgnored} result(s) for other Sales IDs ignored. Approving lets later reads repeat this same step.</p>}
       {r.search && !r.search.typedSalesId && r.search.diagnostics && <SearchDiagnosticsView d={r.search.diagnostics} />}
       {r.search?.resultRow && <ResultRowView d={r.search.resultRow} />}
+      {r.search?.selection && (
+        <p className={`text-[11px] ${r.search.selection.destinationVerified ? "text-[#34d399]" : "text-amber-300"}`} data-testid="text-pilot-selection">
+          Selection step: {!r.search.selection.attempted ? `not attempted (${r.search.selection.reason})`
+            : !r.search.selection.clicked ? `re-check failed right before selecting; nothing clicked (${r.search.selection.reason})`
+            : r.search.selection.destinationVerified ? `selected once; the page it opened (${r.search.selection.destination}) shows this Sales ID. Review it before the report is opened.`
+            : `selected once; destination not accepted${r.search.selection.destination ? ` (${r.search.selection.destination})` : ""} — ${r.search.selection.reason}`}
+        </p>
+      )}
       <p className="text-[11px] text-slate-500">Ignored: {r.nameOnlyLinksIgnored} link(s) matching only the store name, {r.offSiteLinksIgnored} link(s) outside manage.chipply.com.</p>
       {r.stop && <p className="text-xs text-red-300 flex items-center gap-1"><XCircle size={12} /> Stopped · {r.stop.code.replace(/_/g, " ")} — {r.stop.message}</p>}
       {r.parsed && (

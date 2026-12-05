@@ -29,4 +29,6 @@ Result selection (2026-12-05): the exact search worked, but Chipply showed the m
 - It needs its own admin permission and Tyler's separate approval.
 - It must keep the whole-number exact-ID match, one visible row and one control. Reject off-site links, links to another store's ID, and script/hash links.
 
+Result selection step (built 2026-12-05 from the real no-click check: one "Fuel Summer 553498" option, no competitors): separate single-use admin permission (requires the search permission; consumed when the inspection STARTS, cleared on disconnect); inspection mode only, never extract. Fresh read + same-turn re-check and click, at most one click; allowed kinds exclude no-ID/off-site/other-ID/script links and tabindex-only. Destination must be on-host, not sign-in/challenge, eventid == Sales ID, ID shown as a whole number, no other labeled Sales ID; then STOP with selection_review_required. Opening the report after a selection is NOT built — needs another approval. Off-site/sign-in destinations are never read into the record.
+
 **Agent boundary:** the agent must not launch a real browser, touch Chipply, or use installed secrets to test; only mocks. Only Tyler starts live runs in the private dev preview. Live mode is dev-only and requires BROWSERBASE_API_KEY; synthetic mode stays for tests. Keep the older consented sign-in feature separate.

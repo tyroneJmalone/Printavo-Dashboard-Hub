@@ -109,6 +109,13 @@ export interface FetchRequest {
    * link carrying that exact Sales ID. False = never type anything.
    */
   allowSearch?: boolean;
+  /**
+   * The separately approved result-selection step (inspection only): when the
+   * Sales ID shows as text in the search results, select that one verified
+   * option once, verify the destination page carries the same Sales ID, then
+   * stop for review before the report is opened. False = never click anything.
+   */
+  allowSelect?: boolean;
   scenario: SyntheticScenario | null;
 }
 

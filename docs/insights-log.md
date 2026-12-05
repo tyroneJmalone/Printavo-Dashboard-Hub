@@ -6,6 +6,26 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 5 — Chipply result selection step built (development only), and two check-safety gaps closed
+**Chipply result selection (built, not yet run).** The last real no-click check found exactly one "Fuel Summer 553498"
+option in the "Find A Store Or Batch" results, with no competing rows. The Hub can now select that option, but only
+when an admin ticks a separate, single-use permission (after the search permission) for the next inspection.
+- Right before selecting, the page is read again and the row is re-checked in the same instant it is clicked: one
+  visible row with the whole Sales ID, no hidden copy, no other ID in the row, inside the store search's own list,
+  and exactly one control of an allowed kind. Otherwise nothing is clicked.
+- Only one click is ever made. The page it opens must stay on manage.chipply.com, must not ask to sign in or verify,
+  and must show the same Sales ID in its address and on the page. Anything else stops the run.
+- Even when everything checks out, the run stops for review ("selection review required"). Opening the report after
+  a selected result is a later, separate step.
+- The permission is used up when the inspection starts (so a crash cannot reuse it) and cleared on disconnect.
+- Tested only against fake browsers and a simulated page; no real Browserbase or Chipply session was opened.
+
+**Check-safety gaps closed (QuickBooks, writes still off).**
+- If any possibly-relevant open bill or payment can't be read clearly (missing balance, vendor or payee), the draft is
+  held instead of that record being ignored.
+- An unconfirmed write now survives a restart: the lock is saved before the request is sent, and edits, approvals and
+  new writes are refused until a read-only Reconcile finds the record. Not finding it keeps the lock.
+
 ### Dec 5 — QuickBooks production go-live approved
 Tyler finished Intuit's questionnaire and received the production keys, then approved go-live.
 - **Live after publishing:** the published Hub can connect to the real QuickBooks file, verify it (company name and

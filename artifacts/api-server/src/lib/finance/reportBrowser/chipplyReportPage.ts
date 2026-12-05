@@ -373,7 +373,56 @@ export function resultSelectionVerdict(d: ResultRowDiagnostics): { candidate: bo
 }
 
 const RESULT_DIAG_MARK = "/*chipply-result-diagnostics*/";
+const RESULT_SELECT_MARK = "/*chipply-result-select*/";
 export const isResultDiagnosticsScript = (expr: string) => expr.startsWith(RESULT_DIAG_MARK);
+export const isResultSelectScript = (expr: string) => expr.startsWith(RESULT_SELECT_MARK);
+
+/**
+ * Control kinds the approved selection step may activate. Links are allowed only
+ * when they stay on manage.chipply.com AND carry this exact Sales ID; same-site
+ * links without an ID, off-site, other-ID, script/hash links and bare tabindex
+ * elements are never activated.
+ */
+export const SELECTABLE_RESULT_CONTROLS: ReadonlySet<string> = new Set([
+  "role-option", "role-menuitem", "button", "role-button", "role-link", "click-handler-attr", "link-same-site-with-id",
+]);
+
+/** Stricter than the advisory verdict: also no hidden duplicate and every control kind selectable. */
+export function selectionAllowedVerdict(d: ResultRowDiagnostics): { ok: boolean; reason: string } {
+  const v = resultSelectionVerdict(d);
+  if (!v.candidate) return { ok: false, reason: v.reason };
+  if (d.hiddenRowsWithId > 0) return { ok: false, reason: `${d.hiddenRowsWithId} hidden row(s) also carry this Sales ID; ambiguous.` };
+  const bad = d.controlKinds.find(k => !SELECTABLE_RESULT_CONTROLS.has(k));
+  if (bad) return { ok: false, reason: `The row's control (${bad.replace(/-/g, " ")}) is not one the selection step may use.` };
+  return { ok: true, reason: v.reason };
+}
+
+/** Sanitized outcome of the select script: the same row diagnostics plus whether it clicked. */
+export function sanitizeSelectResult(x: unknown): { row: ResultRowDiagnostics; clicked: boolean } {
+  const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+  return { row: sanitizeResultDiagnostics(o), clicked: o.clicked === true };
+}
+
+export type DestinationCheck = { kind: "verified" } | { kind: "wait" } | { kind: "stop"; stop: Stop };
+
+/**
+ * After the one selection: the destination must stay on manage.chipply.com, must
+ * not be a sign-in or challenge page, must carry exactly this Sales ID in its
+ * address, must show it as a whole number, and must not label any other Sales ID.
+ */
+export function checkSelectionDestination(p: PageRead, salesId: string): DestinationCheck {
+  if (!onAllowedHost(p.url)) return { kind: "stop", stop: { code: "unapproved_redirect", message: "The selection led outside manage.chipply.com. Stopped without reading it." } };
+  const k = classify(p);
+  if (k !== "page") return { kind: "stop", stop: { code: "login_challenge", message: "Chipply asked to sign in or verify after the selection. Stopped; it is never bypassed." } };
+  const id = eventIdOf(p.url);
+  if (id === null) return { kind: "wait" };
+  if (id !== salesId) return { kind: "stop", stop: { code: "changed_store", message: "The selection opened a page for a different Sales ID. Stopped." } };
+  const labeled = [...p.lines.join("\n").matchAll(new RegExp(SALES_ID_LABEL.source, "gi"))].map(m => m[2]);
+  if (labeled.some(v => v !== salesId)) return { kind: "stop", stop: { code: "changed_store", message: "The destination page labels a different Sales ID. Stopped." } };
+  const whole = new RegExp(`(^|\\D)${salesId}(\\D|$)`);
+  if (![p.title, ...p.headings, ...p.lines].some(l => whole.test(l))) return { kind: "wait" };
+  return { kind: "verified" };
+}
 
 /**
  * Read-only script: finds visible rows whose own text carries the Sales ID as a
@@ -382,8 +431,33 @@ export const isResultDiagnosticsScript = (expr: string) => expr.startsWith(RESUL
  * element ids or addresses (link targets are reduced to a fixed category).
  */
 export function resultDiagnosticsScript(salesId: string): string {
+  return rowScript(salesId, false);
+}
+
+/**
+ * The approved selection step. Re-runs the SAME row checks in the same page turn
+ * and, only if exactly one visible row carries this exact Sales ID inside the
+ * store search's list, with no hidden duplicate, no other ID in the row, and
+ * exactly one control of a selectable kind, calls click() on that one control
+ * once. Nothing else is clicked, focused, typed or submitted. Returns the same
+ * sanitized structure plus clicked=true/false.
+ */
+export function resultSelectScript(salesId: string): string {
+  return rowScript(salesId, true);
+}
+
+/** Only the select variant carries this; the diagnostics script has no click code at all. */
+const SELECT_TAIL = `  const ok = d.rowsWithId === 1 && d.hiddenRowsWithId === 0 && d.otherIdsInRow === 0 && !d.insideForeignCard
+    && (d.linkedToSearchControl || d.insideSearchCard) && count === 1 && acts.length === 1
+    && d.controlKinds.length > 0 && d.controlKinds.every((k) => SELECTABLE.includes(k));
+  if (!ok) return Object.assign(d, { clicked: false });
+  acts[0].click();
+  return Object.assign(d, { clicked: true });`;
+
+function rowScript(salesId: string, select: boolean): string {
   if (!/^\d{5,7}$/.test(salesId)) throw new Error("Sales ID must be 5–7 digits");
-  return `${RESULT_DIAG_MARK}(() => {
+  return `${select ? RESULT_SELECT_MARK : RESULT_DIAG_MARK}(() => {
+  const SELECTABLE = ${JSON.stringify(select ? [...SELECTABLE_RESULT_CONTROLS] : [])};
   const ID = ${JSON.stringify(salesId)};
   const HOST = ${JSON.stringify(PILOT_ALLOWED_DOMAINS[0])};
   const HEAD = ${JSON.stringify(SEARCH_FIELD_LABEL.toLowerCase())};
@@ -458,11 +532,11 @@ export function resultDiagnosticsScript(salesId: string): string {
   };
   const cands = [row, ...Array.from(row.querySelectorAll("*"))];
   for (let x = row.parentElement, i = 0; x && x !== list && x !== document.body && i < 3; x = x.parentElement, i++) cands.push(x);
-  const kinds = new Set(); let count = 0;
-  for (const e of cands) { const k = kindsOf(e); if (k.length) { count++; k.forEach((v) => kinds.add(v)); } }
+  const kinds = new Set(); let count = 0; const acts = [];
+  for (const e of cands) { const k = kindsOf(e); if (k.length) { count++; acts.push(e); k.forEach((v) => kinds.add(v)); } }
   d.actionableCount = count;
   d.controlKinds = Array.from(kinds);
-  return d;
+${select ? SELECT_TAIL : "  return d;"}
 })()`;
 }
 
@@ -552,6 +626,13 @@ export interface Inspection {
     label: string; typedSalesId: string | null; otherResultsIgnored: number; diagnostics?: SearchDiagnostics;
     /** Only when the Sales ID showed as text, not as a link: structure of that row (no click was made). */
     resultRow?: ResultRowDiagnostics & { verdict: { candidate: boolean; reason: string } };
+    /** The separately approved selection step, when permitted for this inspection. */
+    selection?: {
+      attempted: boolean; clicked: boolean; reason: string;
+      /** Fresh re-check made immediately before the click (same page turn). */
+      recheck: ResultRowDiagnostics | null;
+      destination: string | null; destinationVerified: boolean;
+    };
   } | null;
   parsed: { salesIds: string[]; storeName: string | null; status: string | null; finalizedAt: string | null; fundraisingTotal: string | null; notesFound: boolean } | null;
   stop: Stop | null;

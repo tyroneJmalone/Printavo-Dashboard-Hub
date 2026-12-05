@@ -1,8 +1,8 @@
 import { createBrowserbaseClient, ReportBrowserError, scrub, type CdpSocket, type OpenSocket } from "./browserbase";
 import type { Stop } from "./chipplyReportCheck";
 import {
-  buildInspection, classify, countNameOnlyLinks, describeUrl, eventIdOf, FOCUS_SEARCH_SCRIPT, onAllowedHost, parseReport, planHop, planSearchResult,
-  READ_PAGE_SCRIPT, READY_SCRIPT, REPORT_PATH, resultDiagnosticsScript, resultSelectionVerdict, sanitizeResultDiagnostics, sanitizeSearchDiagnostics, SEARCH_CONTROL_LABEL, SEARCH_FIELD_LABEL, searchBlocker, toSnapshot, type Inspection, type PageRead, type ParsedReport,
+  buildInspection, checkSelectionDestination, classify, countNameOnlyLinks, describeUrl, eventIdOf, FOCUS_SEARCH_SCRIPT, onAllowedHost, parseReport, planHop, planSearchResult,
+  READ_PAGE_SCRIPT, READY_SCRIPT, REPORT_PATH, resultDiagnosticsScript, resultSelectScript, resultSelectionVerdict, sanitizeSelectResult, selectionAllowedVerdict, sanitizeResultDiagnostics, sanitizeSearchDiagnostics, SEARCH_CONTROL_LABEL, SEARCH_FIELD_LABEL, searchBlocker, toSnapshot, type Inspection, type PageRead, type ParsedReport,
 } from "./chipplyReportPage";
 import {
   FETCH_SESSION_SECONDS, PILOT_SIGNIN_URL, pilotFetchSessionBody, pilotSignInSessionBody,
@@ -142,7 +142,7 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
    * "Find a store or batch" field, types only the Sales ID digits, then waits
    * for a single result link carrying exactly that Sales ID.
    */
-  async function searchOnce(cdp: Cdp, tab: string, salesId: string, where: string): Promise<
+  async function searchOnce(cdp: Cdp, tab: string, salesId: string, where: string, allowSelect = false): Promise<
     { steps: Inspection["steps"]; search: Inspection["search"]; last: PageRead | null } &
     ({ kind: "hop"; href: string } | { kind: "stop"; stop: Stop })> {
     const steps: Inspection["steps"] = [];
@@ -176,11 +176,76 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
         const verdict = resultSelectionVerdict(row);
         steps.push({ page: w, note: `Result row checked without clicking: ${row.rowsWithId} visible row(s) with this Sales ID, kind ${row.rowKind ?? "unknown"}, ${row.actionableCount} actionable control(s)${row.controlKinds.length ? ` (${row.controlKinds.join(", ")})` : ""}; ${verdict.candidate ? "uniquely actionable" : "not uniquely actionable"}` });
         const message = `${p.stop.message} Row check (no click): ${verdict.reason}`;
-        return stop({ code: verdict.candidate || row.rowsWithId <= 1 ? p.stop.code : "ambiguous", message }, { ...info(), resultRow: { ...row, verdict } }, last);
+        const rowInfo = { ...info(), resultRow: { ...row, verdict } };
+        if (!allowSelect) return stop({ code: verdict.candidate || row.rowsWithId <= 1 ? p.stop.code : "ambiguous", message }, rowInfo, last);
+        return selectOnce(cdp, tab, salesId, w, row, rowInfo, last, steps);
       }
     }
     steps.push({ page: where, note: "No search result carrying this exact Sales ID appeared" });
     return stop({ code: "search_not_verified", message: "No search result link carrying this exact Sales ID appeared (name or other-ID results are never used). Stopped." }, info(), last);
+  }
+
+  /**
+   * The separately approved result-selection step. Only after the no-click row
+   * check found one uniquely actionable option: re-read the page, re-run the
+   * exact-ID/one-row/one-control check and click that one control in the same
+   * page turn (at most once), then verify the destination carries the same Sales
+   * ID and STOP for review. The report is never opened here.
+   */
+  async function selectOnce(cdp: Cdp, tab: string, salesId: string, where: string, row: ReturnType<typeof sanitizeResultDiagnostics>,
+    rowInfo: NonNullable<Inspection["search"]>, before: PageRead, steps: Inspection["steps"]) {
+    const done = (s: Stop, selection: NonNullable<NonNullable<Inspection["search"]>["selection"]>, last: PageRead) =>
+      ({ kind: "stop" as const, stop: s, steps, search: { ...rowInfo, selection }, last });
+    const sel = { attempted: false, clicked: false, reason: "", recheck: null as ReturnType<typeof sanitizeResultDiagnostics> | null, destination: null as string | null, destinationVerified: false };
+    const pre = selectionAllowedVerdict(row);
+    if (!pre.ok) {
+      steps.push({ page: where, note: "Selection not attempted: the row is not uniquely selectable" });
+      return done({ code: row.rowsWithId > 1 || row.hiddenRowsWithId > 0 ? "ambiguous" : "search_not_verified", message: `The selection step was not attempted: ${pre.reason} Nothing was clicked.` }, { ...sel, reason: pre.reason }, before);
+    }
+    // Fresh read immediately before acting: same site, still signed in, still no link carrying the ID, still shown as text.
+    const fresh = await read(cdp, tab);
+    if (!onAllowedHost(fresh.url)) return done({ code: "unapproved_redirect", message: "The page left manage.chipply.com before the selection. Nothing was clicked." }, { ...sel, reason: "left the allowlist" }, fresh);
+    if (classify(fresh) !== "page") return done({ code: "login_challenge", message: "Chipply asked to sign in or verify before the selection. Nothing was clicked." }, { ...sel, reason: "sign-in or challenge" }, fresh);
+    const again = planSearchResult(fresh, salesId);
+    if (again.kind !== "stop" || !again.idShownAsText) {
+      return done({ code: "search_not_verified", message: "The search results changed before the selection. Nothing was clicked." }, { ...sel, reason: "results changed" }, fresh);
+    }
+    // The script re-checks and clicks in one page turn; nothing can change between its check and its click.
+    sel.attempted = true;
+    const out = sanitizeSelectResult((await cdp.call("Runtime.evaluate", { expression: resultSelectScript(salesId), returnByValue: true }, tab))?.result?.value);
+    sel.recheck = out.row; sel.clicked = out.clicked;
+    const re = selectionAllowedVerdict(out.row);
+    if (!out.clicked) {
+      steps.push({ page: where, note: "Selection re-check failed; nothing clicked" });
+      return done({ code: out.row.rowsWithId > 1 || out.row.hiddenRowsWithId > 0 ? "ambiguous" : "search_not_verified", message: `The fresh re-check right before selecting did not confirm one exact option${re.ok ? "" : `: ${re.reason}`} Nothing was clicked.` }, { ...sel, reason: re.ok ? "page refused" : re.reason }, fresh);
+    }
+    steps.push({ page: where, note: `Selected the single option carrying this exact Sales ID (${out.row.controlKinds.join(", ").replace(/-/g, " ")}), once` });
+    if (!re.ok) {
+      // The page reported a click but its own re-check no longer qualifies: never continue.
+      return done({ code: "ambiguous", message: `The selection's re-check does not match the approved rules (${re.reason}). Stopped without reading further.` }, { ...sel, reason: re.reason }, fresh);
+    }
+    let last = fresh;
+    for (let k = 0; k < 10; k++) {
+      await sleep(k === 0 ? 1500 : 1000);
+      last = await read(cdp, tab);
+      const w = describeUrl(last.url, salesId);
+      sel.destination = w;
+      const d = checkSelectionDestination(last, salesId);
+      if (d.kind === "stop") {
+        steps.push({ page: w, note: "Destination not accepted" });
+        // Off-site, sign-in and challenge pages are never read into the record; keep the last approved page instead.
+        const keep = d.stop.code === "changed_store" ? last : fresh;
+        return done(d.stop, { ...sel, reason: d.stop.message }, keep);
+      }
+      if (d.kind === "verified") {
+        sel.destinationVerified = true;
+        steps.push({ page: w, note: "Destination shows this exact Sales ID; stopped for review before the report" });
+        return done({ code: "selection_review_required", message: `Selected the one search result for Sales ID ${salesId}; the page it opened shows that Sales ID. Stopped for review — the report was not opened.` },
+          { ...sel, reason: "destination verified" }, last);
+      }
+    }
+    steps.push({ page: describeUrl(last.url, salesId), note: "No page for this Sales ID opened after the selection" });
+    return done({ code: "search_not_verified", message: "The selection did not open a page showing this exact Sales ID. Stopped; nothing else was clicked." }, { ...sel, reason: "destination not verified" }, last);
   }
 
   /** Walks Chipply's normal UI to the Fundraising page for one exact Sales ID. */
@@ -238,7 +303,7 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
             steps.push({ page: where, note: "No link carrying the Sales ID; search step not permitted" });
             return stopWith({ code: "path_not_verified", message: "No site link carrying this exact Sales ID was on the first page, and the store search step is not permitted for this read. Stopped." });
           }
-          const r = await searchOnce(cdp, tab, req.salesId, where);
+          const r = await searchOnce(cdp, tab, req.salesId, where, req.mode === "inspect" && req.allowSelect === true);
           steps.push(...r.steps);
           search = r.search;
           if (r.last) last = r.last;

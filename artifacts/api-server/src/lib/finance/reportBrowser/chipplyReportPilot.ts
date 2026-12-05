@@ -44,6 +44,7 @@ export const PILOT_SAFEGUARDS = [
   "Disconnect deletes the profile at Browserbase and then checks it is gone; an unconfirmed deletion is shown and retried",
   "Browserbase has no autofill switch: the profile starts empty and the Hub never enters credentials, so nothing is autofilled by the Hub",
   "The only typing is the separately allowed search step: the consented Sales ID digits into the \"Name or Sale Order Number\" field of Chipply's \"Find A Store Or Batch\" card (never \"Find An Order\") — no Enter, no submit, no other control, and only a single result carrying that exact Sales ID is opened",
+  "The only click is the separately allowed, single-use selection step: when the search shows the Sales ID as text, the one verified option carrying exactly that ID is selected once, after a fresh re-check; the destination must show the same Sales ID, and the read then stops for review before any report is opened",
   "No payment, vendor or check is created, and QuickBooks is never called",
 ];
 
@@ -84,6 +85,12 @@ export interface PilotRecord {
   approval?: PathApproval | null;
   /** Admin permission for the one search step (typing the consented Sales ID into "Find a store or batch"). */
   searchConsent?: { by: string; at: string; salesId: string } | null;
+  /**
+   * Separate, single-use admin permission for the result-selection step (next
+   * inspection only): select the one verified search option carrying the
+   * consented Sales ID, verify the destination, then stop for review.
+   */
+  selectConsent?: { by: string; at: string; salesId: string } | null;
   /** Profiles whose deletion Browserbase has not yet confirmed; retried lazily. */
   pendingDeletes?: Array<{ contextId: string; mode: "synthetic" | "live"; since: string; lastTry: string }>;
   events: Array<{ at: string; by: string; action: string }>;
@@ -221,6 +228,12 @@ export function createChipplyReportPilot(deps: PilotDeps) {
         at: searchOk(r) ? r.searchConsent!.at : null,
         controlLabel: SEARCH_CONTROL_LABEL,
         description: `Inside Chipply's "${SEARCH_FIELD_LABEL}" card only, type the consented Sales ID digits into its single "${SEARCH_CONTROL_LABEL}" field, then open only a single result link carrying that exact Sales ID. Never the "Find An Order" field. No Enter, no click, no form submit, no other text or control, no other stores.`,
+      } : null,
+      selectStep: mode === "live" ? {
+        allowed: selectOk(r),
+        at: selectOk(r) ? r.selectConsent!.at : null,
+        requiresSearchStep: !searchOk(r),
+        description: `Next inspection only: if Chipply's "${SEARCH_FIELD_LABEL}" results show the consented Sales ID as text rather than a link, re-check right before acting that exactly one visible option carries that whole Sales ID inside this search's own list, then select that one option once. The page it opens must stay on manage.chipply.com, not ask to sign in, and show the same Sales ID; the read then stops for your review. The report is not opened, nothing else is clicked or typed, and the permission is used up by that inspection.`,
       } : null,
       inspectionRequired: mode === "live" && !(r.approval && r.consent && r.approval.salesId === r.consent.salesId),
       pendingDeletes: (r.pendingDeletes ?? []).map(p => ({ ref: ref(p.contextId), since: p.since, lastTry: p.lastTry })),
@@ -378,6 +391,28 @@ export function createChipplyReportPilot(deps: PilotDeps) {
     });
   }
 
+  /** Counts only for the current consent and search permission: same admin, same Sales ID, given after both. */
+  function selectOk(r: PilotRecord): boolean {
+    const s = r.selectConsent, c = r.consent;
+    return searchOk(r) && !!s && !!c && s.by === c.by && s.salesId === c.salesId && s.at >= c.at && s.at >= r.searchConsent!.at;
+  }
+
+  /** Live mode: the consenting admin permits the single-use result-selection step for the next inspection. */
+  async function allowResultSelection(adminId: string, input: { acknowledged?: unknown }) {
+    devOnly();
+    return serial(async () => {
+      const r = await load(); needEnabled(r);
+      if (modeOf(r) !== "live") throw err("live_only", "The selection step applies only to Live mode");
+      const consent = needOwner(r, adminId);
+      if (!searchOk(r)) throw err("search_consent_required", "Allow the store-search step first; selection only follows that search");
+      if (input.acknowledged !== true) throw err("not_acknowledged", "Tick the selection-step permission first", 400);
+      r.selectConsent = { by: adminId, at: now().toISOString(), salesId: consent.salesId };
+      log(r, adminId, `Allowed the one result-selection step for Sales ID ${consent.salesId} (next inspection only; stops for review before the report)`);
+      await deps.store.save(r); emit("select_step_allowed");
+      return view(r, adminId);
+    });
+  }
+
   const record = (r: PilotRecord, o: FetchOutcome) => { r.lastResult = o; r.history = [o, ...(r.history ?? [])].slice(0, 10); };
 
   /** Session 2: a new headless session reads one exact Sales ID. No live view, no person involved. */
@@ -406,11 +441,15 @@ export function createChipplyReportPilot(deps: PilotDeps) {
 
       const at = now().toISOString();
       let fetchSessionId: string | null = null;
+      // Single use: consumed (and saved) before the browser opens, so a crash or provider error cannot reuse it.
+      const allowSelect = live && mode === "inspect" && selectOk(r);
+      if (allowSelect) { r.selectConsent = null; log(r, adminId, "Result-selection permission used by this inspection"); await deps.store.save(r); }
       const fail = (stop: Stop): FetchOutcome => ({ ok: false, at, salesId, fetchSessionRef: ref(fetchSessionId), stop });
       try {
         const res = await prov(r).fetchReport(r.context.contextId, {
           salesId, storeName: consent.storeName, mode, accountMarker: approval?.accountMarker ?? null,
-          allowSearch: live && searchOk(r) && (mode === "inspect" || approval?.usedSearch === true), scenario,
+          allowSearch: live && searchOk(r) && (mode === "inspect" || approval?.usedSearch === true),
+          allowSelect, scenario,
         });
         fetchSessionId = res.sessionId;
         if (r.context.signInSessionIds.includes(res.sessionId)) {
@@ -500,11 +539,11 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       const r = await load();
       await dropContext(r, adminId, "Disconnected; saved profile deleted");
       if (r.consent) { r.consent = null; r.inspection = null; log(r, adminId, "Consent cleared"); }
-      r.searchConsent = null;
+      r.searchConsent = null; r.selectConsent = null;
       await deps.store.save(r); emit("disconnected");
       return view(r, adminId);
     });
   }
 
-  return { status, setEnabled, giveConsent, createProfile, startSignIn, reissueLink, finishSignIn, fetchReport, approveInspection, allowSearchStep, disconnect };
+  return { status, setEnabled, giveConsent, createProfile, startSignIn, reissueLink, finishSignIn, fetchReport, approveInspection, allowSearchStep, allowResultSelection, disconnect };
 }

@@ -25,3 +25,9 @@ Staff edits are an overlay on the source-built draft, never a mutation of the so
 - Statuses stay distinct: queued = QuickBooks read-back confirmed (Print Later; never "paid"/"printed"), held, failed (definite rejection), unconfirmed = reconciliation needed, purchase never retried.
 - Shared inbox ⇒ aggregate-only email: batch reference, when, verified queued count + total, held/failed/uncertain counts, Hub link. No per-item lines (no store/payee names, event ids, addresses, notes, banking, credentials). The link carries only the batch id and must never confer access.
 - Development uses a preview mailer (message stored on the batch, nothing sent). A live sender and the Hub base URL for the link are not approved yet.
+
+## Money-safety holds (2026-12-05)
+- Safety lookups validate EACH record: an open bill/payment whose balance, amount, vendor or payee can't be read confidently holds the draft; it is never skipped as "probably unrelated".
+- The duplicate-check marker search spans ALL payees, so an earlier check to a different payee still blocks after Hub state loss.
+- The uncertain lock is persisted BEFORE the request is sent (attempt counted); it blocks edit/stage/approve/confirm/create across restarts. Only a read-only reconcile that finds the record clears it; not finding it keeps the lock.
+**Why:** Tyler required that an uncertain write is a stop for reconciliation, never permission to send a duplicate.

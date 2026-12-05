@@ -217,6 +217,8 @@ export interface ChecksProvider {
   findAccountsByName(name: string): Promise<ProviderAccount[]>;
   findOpenBills(vendorId: string): Promise<Array<{ id: string; balance: string }>>;
   findPaymentsToVendorSince(vendorId: string, since: string): Promise<ProviderPayment[]>;
+  /** Every check/purchase since a date whose private note carries the marker, whatever its payee. */
+  findMarkedChecksSince(marker: string, since: string): Promise<ProviderPayment[]>;
   createCheck(input: CheckInput, requestId: string): Promise<CreateResult>;
   getCheck(id: string): Promise<ProviderCheck | null>;
 }
@@ -242,7 +244,12 @@ export interface Review {
   check: { id: string; amount: string; printStatus: string; verifiedAt: string; intuitTid?: string | null; confirmedBy?: string | null } | null;
   sandboxCompany: string | null;
   attempts: { vendor: number; check: number };
-  uncertain: { stage: "vendor" | "check"; intentId: string; at: string } | null;
+  /**
+   * Set durably BEFORE any write request is sent (inFlight) and kept when the outcome is unknown.
+   * While set, the review cannot be re-staged, edited, approved or written; only a read-only
+   * reconcile clears it. priorState is informational only.
+   */
+  uncertain: { stage: "vendor" | "check"; intentId: string; at: string; inFlight?: boolean; priorState?: ReviewState } | null;
   events: ReviewEvent[];
   /** The draft built from the source alone, before staff edits (null on older records). */
   sourceDraft?: PayoutDraft | null;
@@ -312,6 +319,8 @@ export interface ChecksStore {
   claimIntent(intent: Intent): Promise<{ claimed: boolean; intent: Intent }>;
   saveIntent(intent: Intent): Promise<void>;
   getIntent(id: string): Promise<Intent | null>;
+  /** All write intents ever claimed for one store, whatever draft hash they were bound to. */
+  listIntentsForStore(storeId: string): Promise<Intent[]>;
   /** Serializes all workflow actions for one store across requests/processes. */
   withStoreLock<T>(storeId: string, fn: () => Promise<T>): Promise<T>;
   /** Inserts the batch only when its id is absent; returns the existing batch otherwise. */

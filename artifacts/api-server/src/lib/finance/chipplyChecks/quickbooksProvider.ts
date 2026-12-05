@@ -55,6 +55,31 @@ export interface ChecksTransport {
 /** QuickBooks caps one query page at 1000 rows; a full page cannot prove absence, so it fails closed. */
 const QUERY_PAGE = 1000;
 
+/** QuickBooks ids arrive as strings (occasionally numbers); anything else is unreadable. */
+const refId = (v: unknown): string | null =>
+  typeof v === "string" && v.trim() ? v.trim() : typeof v === "number" && Number.isFinite(v) ? String(v) : null;
+/** Money in integer cents; missing, empty or non-numeric values are unreadable (null), never zero. */
+const amountOf = (v: unknown): number | null => {
+  if (typeof v === "number") return Number.isFinite(v) ? Math.round(v * 100) : null;
+  if (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim())) return Math.round(Number(v.trim()) * 100);
+  return null;
+};
+const UNVERIFIABLE = Symbol("unverifiable");
+/**
+ * The payee of a Purchase. No payee at all is normal for card/cash expenses, but a check
+ * (or a purchase of unknown type, or one carrying a Hub marker) without a readable payee
+ * could be a payment to the organization, so it is unverifiable.
+ */
+function purchasePayee(p: Json): string | null | typeof UNVERIFIABLE {
+  const ref = p?.EntityRef;
+  if (ref === undefined || ref === null) {
+    const type = p?.PaymentType;
+    const marked = typeof p?.PrivateNote === "string" && p.PrivateNote.includes("[hub-chipply-check:");
+    return typeof type !== "string" || type === "Check" || marked ? UNVERIFIABLE : null;
+  }
+  return refId(ref?.value) ?? UNVERIFIABLE;
+}
+
 export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvider {
   const label = t.mode === "sandbox" ? "The QuickBooks sandbox" : "QuickBooks";
   const query = async (sql: string): Promise<Json> => {
@@ -75,6 +100,13 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
   const complete = (rows: Json[]) => {
     if (rows.length >= QUERY_PAGE) throw t.readError(413);
     return rows;
+  };
+  const paymentFrom = (p: Json, kind: ProviderPayment["kind"]): ProviderPayment => {
+    const id = refId(p?.Id), amount = amountOf(p?.TotalAmt);
+    if (!id || amount === null || typeof p?.TxnDate !== "string") throw t.readError(502);
+    const note = p.PrivateNote;
+    if (note !== undefined && note !== null && typeof note !== "string") throw t.readError(502);
+    return { id, kind, amount: fromCents(amount), txnDate: p.TxnDate, privateNote: note ?? null };
   };
   const create = async (path: string, body: Json, requestId: string): Promise<{ body: Json; intuitTid: string | null }> => {
     const res = await t.request("POST", `${path}?requestid=${requestId}`, body);
@@ -114,20 +146,42 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
     },
     async findOpenBills(vendorId) {
       const bills = complete(rows(await query(`select * from Bill where VendorRef = '${q(vendorId)}' MAXRESULTS 1000`), "Bill"));
-      return bills.filter((b: Json) => Number(b.Balance) > 0).map((b: Json) => ({ id: String(b.Id), balance: String(b.Balance) }));
+      // Every bill returned for this vendor is relevant: an unreadable balance or vendor cannot prove "not open".
+      const out: Array<{ id: string; balance: string }> = [];
+      for (const b of bills) {
+        const id = refId(b?.Id), vendor = refId(b?.VendorRef?.value), balance = amountOf(b?.Balance);
+        if (!id || vendor !== vendorId || balance === null) throw t.readError(502);
+        if (balance > 0) out.push({ id, balance: fromCents(balance) });
+      }
+      return out;
     },
     async findPaymentsToVendorSince(vendorId, since) {
       const out: ProviderPayment[] = [];
       const purchases = complete(rows(await query(`select * from Purchase where TxnDate >= '${q(since)}' MAXRESULTS 1000`), "Purchase"));
       for (const p of purchases) {
-        if (p.EntityRef?.value !== vendorId) continue;
-        out.push({ id: String(p.Id), kind: p.PaymentType === "Check" ? "check" : "other_purchase", amount: String(p.TotalAmt ?? ""),
-          txnDate: p.TxnDate ?? "", privateNote: p.PrivateNote ?? null });
+        const payee = purchasePayee(p);
+        if (payee === UNVERIFIABLE) throw t.readError(502);
+        if (payee !== vendorId) continue;
+        out.push(paymentFrom(p, p.PaymentType === "Check" ? "check" : "other_purchase"));
       }
       const payments = complete(rows(await query(`select * from BillPayment where TxnDate >= '${q(since)}' MAXRESULTS 1000`), "BillPayment"));
       for (const p of payments) {
-        if (p.VendorRef?.value !== vendorId) continue;
-        out.push({ id: String(p.Id), kind: "bill_payment", amount: String(p.TotalAmt ?? ""), txnDate: p.TxnDate ?? "", privateNote: p.PrivateNote ?? null });
+        // A bill payment always names its vendor; one that does not could be a payment to this payee.
+        const payee = refId(p?.VendorRef?.value);
+        if (!payee) throw t.readError(502);
+        if (payee !== vendorId) continue;
+        out.push(paymentFrom(p, "bill_payment"));
+      }
+      return out;
+    },
+    async findMarkedChecksSince(marker, since) {
+      const purchases = complete(rows(await query(`select * from Purchase where TxnDate >= '${q(since)}' MAXRESULTS 1000`), "Purchase"));
+      const out: ProviderPayment[] = [];
+      for (const p of purchases) {
+        const note = p?.PrivateNote;
+        if (note !== undefined && note !== null && typeof note !== "string") throw t.readError(502);
+        if (!(note ?? "").includes(marker)) continue;
+        out.push(paymentFrom(p, p.PaymentType === "Check" ? "check" : "other_purchase"));
       }
       return out;
     },

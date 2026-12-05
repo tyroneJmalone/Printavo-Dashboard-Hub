@@ -239,6 +239,10 @@ $2,500 per-check limit, batches off, accounts picked from the live list, and a l
   explicit 0 means "no fee".
 - If QuickBooks answers a safety lookup (vendor, open bills, checks, bill payments) with a damaged or incomplete
   response, the Hub treats it as a failed read and writes nothing.
+- **Record-level checks (added 2026-12-05):** a single open bill or payment record whose balance, amount, vendor or
+  payee cannot be read with confidence holds the draft ("cannot verify") instead of being skipped. Records that are
+  clearly about other vendors still pass. The duplicate-check search for this store's Hub marker now looks across all
+  payees, so a check written earlier to a different payee still blocks a new one even if Hub records were lost.
 
 **What a write needs (all of these, every time):**
 1. The published Hub (`REPLIT_DEPLOYMENT=1`) **and** `CHIPPLY_CHECKS_PRODUCTION_WRITES=true`. This is a separate
@@ -254,10 +258,14 @@ $2,500 per-check limit, batches off, accounts picked from the live list, and a l
 **What the Hub can send to QuickBooks:** create a vendor, and create a Print Later check. Nothing else: no updates,
 voids, deletes, bill payments, printing or sending. Every other request is refused before it leaves the Hub. Any
 result the Hub cannot confirm (timeout, server error) locks that store; it is cleared only by reading QuickBooks
-("Reconcile"), never by sending again. Each write records who approved, who confirmed, the company, the result id and
+("Reconcile"), never by sending again. The lock is saved **before** each request leaves the Hub, so a crash or
+restart mid-write still leaves the store locked; while locked, draft edits, re-staging, approval, confirmation and
+both writes are refused. Reconcile adopts a record it finds; if it finds nothing, the store stays locked, because
+absence is not proof the request failed. Each write records who approved, who confirmed, the company, the result id and
 Intuit's intuit_tid. Batches stay off (`CHIPPLY_CHECKS_PRODUCTION_BATCHES` unset).
 
-**Tests:** fake QuickBooks only (`pnpm --filter @workspace/api-server run test:chipply-checks-production`, 30 tests),
+**Tests:** fake QuickBooks only (`pnpm --filter @workspace/api-server run test:chipply-checks-production`, 47 tests, including damaged
+records and a restart plus draft edit after an unconfirmed write),
 plus the existing Chipply Checks (42) and QuickBooks production (25) suites.
 
 ### First live check (checklist for Tyler)

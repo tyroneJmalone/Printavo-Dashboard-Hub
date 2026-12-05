@@ -39,6 +39,12 @@ export function createPgChecksStore(prefix = "chipply_checks_development"): Chec
       const { rows } = await pool.query<{ value: Intent }>(`SELECT value FROM app_settings WHERE key = $1`, [intentKey(id)]);
       return rows[0]?.value ?? null;
     },
+    async listIntentsForStore(storeId) {
+      const { rows } = await pool.query<{ value: Intent }>(
+        `SELECT value FROM app_settings WHERE starts_with(key, $1) OR starts_with(key, $2)`,
+        [intentKey(`vendor:${storeId}:`), intentKey(`check:${storeId}:`)]);
+      return rows.map(r => r.value).filter(i => i.storeId === storeId);
+    },
     async claimBatch(batch) {
       const inserted = await pool.query(
         `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2::jsonb, now())
