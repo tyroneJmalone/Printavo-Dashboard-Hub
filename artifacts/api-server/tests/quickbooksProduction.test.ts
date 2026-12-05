@@ -92,11 +92,18 @@ async function connectedProd() {
 }
 
 // ---------------- fail-closed gates ----------------
-test("the code gate is off, so no environment can enable production", () => {
-  assert.equal(PRODUCTION_CONNECTION_REVIEWED, false);
-  const real = readProductionConfig(PROD_ENV); // uses the real code gate
-  assert.equal(real.enabled, false);
-  assert.ok(real.disabledReasons.some(r => r.includes("not been reviewed")));
+test("code gate: approved for go-live 2026-12-05; with it off, nothing can enable production", () => {
+  assert.equal(PRODUCTION_CONNECTION_REVIEWED, true);
+  assert.equal(readProductionConfig(PROD_ENV).enabled, true, "published env with all settings enables");
+  const off = readProductionConfig(PROD_ENV, false);
+  assert.equal(off.enabled, false);
+  assert.ok(off.disabledReasons.some(r => r.includes("not been reviewed")));
+});
+
+test("the development workspace stays disabled even with production keys present", () => {
+  const dev = readProductionConfig({ ...PROD_ENV, REPLIT_DEPLOYMENT: undefined });
+  assert.equal(dev.enabled, false);
+  assert.ok(dev.disabledReasons.some(r => r.includes("published Hub")));
 });
 
 test("disabled in the development workspace even with every other gate satisfied", () => {
@@ -137,7 +144,7 @@ test("disabled service refuses connect, callback and verification without consum
   const store = memoryStore<ProductionConnection>();
   store.state = { stateHash: "h", bindingHash: "b", staffId: "7", expiresAt: new Date(Date.now() + 60_000).toISOString() };
   const { f, calls } = fakeFetch(providerHandler);
-  const svc = createProductionService({ config: readProductionConfig(PROD_ENV), store: store as ProductionStore, fetch: f });
+  const svc = createProductionService({ config: readProductionConfig(PROD_ENV, false), store: store as ProductionStore, fetch: f });
   await assert.rejects(svc.startAuthorization("7"), { code: "disabled" });
   await assert.rejects(svc.completeAuthorization({ state: "s", code: "c", realmId: REALM, staffId: "7", binding: "b" }), { code: "disabled" });
   await assert.rejects(svc.verifyIdentity(), { code: "disabled" });
@@ -146,11 +153,11 @@ test("disabled service refuses connect, callback and verification without consum
   const st = await svc.status();
   assert.equal(st.enabled, false);
   assert.equal(st.writeCapability, false);
-  assert.ok(st.readinessGaps.every(g => g.state === "unknown"));
+  assert.ok(st.readinessGaps.some(g => g.id === "hosting-region" && g.state === "unknown"));
 });
 
-test("readiness gaps stay unknown — no invented policy URLs or region", () => {
-  for (const id of ["privacy-policy-url", "terms-url", "hosting-region"]) {
+test("readiness gaps never invent policy URLs or region", () => {
+  for (const id of ["hosting-region"]) {
     const g = PRODUCTION_READINESS_GAPS.find(x => x.id === id)!;
     assert.equal(g.state, "unknown");
     assert.ok(!/https?:\/\//.test(g.note));
@@ -273,7 +280,7 @@ const logs = () => (globalThis as unknown as { __qbLogs: { level: string; args: 
 test("routes are admin-only and fail closed when disabled (default wiring config)", async () => {
   const store = memoryStore<ProductionConnection>();
   const { f, calls } = fakeFetch(providerHandler);
-  const router = createQuickBooksProductionRouter(() => createProductionService({ config: readProductionConfig(PROD_ENV), store: store as ProductionStore, fetch: f }));
+  const router = createQuickBooksProductionRouter(() => createProductionService({ config: readProductionConfig(PROD_ENV, false), store: store as ProductionStore, fetch: f }));
   await withServer(router, async base => {
     for (const [m, p] of [["GET", "status"], ["POST", "connect"], ["GET", "callback"], ["POST", "verify"], ["POST", "disconnect"]]) {
       const r = await fetch(`${base}/api/auth/quickbooks/${p}`, { method: m, redirect: "manual" });
@@ -398,7 +405,7 @@ test("disabled connection never fetches the discovery document", async () => {
   resetDiscoveryCacheForTests();
   const { f, calls } = fakeFetch(() => json(DISCOVERY));
   const store = memoryStore<ProductionConnection>();
-  const svc = createProductionService({ config: readProductionConfig(PROD_ENV), store: store as ProductionStore, fetch: f });
+  const svc = createProductionService({ config: readProductionConfig(PROD_ENV, false), store: store as ProductionStore, fetch: f });
   await assert.rejects(svc.startAuthorization("7"));
   await svc.status();
   assert.equal(calls.length, 0);

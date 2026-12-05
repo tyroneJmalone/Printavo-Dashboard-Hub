@@ -6,6 +6,14 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 5 — QuickBooks production go-live approved
+Tyler finished Intuit's questionnaire and received the production keys, then approved go-live.
+- **Live after publishing:** the published Hub can connect to the real QuickBooks file, verify it (company name and
+  account list, read-only) and disconnect.
+- **Development:** the workspace still can't touch the real books.
+- **Legal pages:** /terms and /privacy now show "Effective December 5, 2026".
+- **Not included:** creating checks or vendors in real QuickBooks is a separate step that needs its own approval.
+
 ### Dec 5 — Intuit questionnaire answers, and discovery-document support added
 Tyler filled in Intuit's app questionnaire with these answers:
 - **Generative AI:** No. The QuickBooks integration uses no AI, and no QuickBooks data reaches AI features.

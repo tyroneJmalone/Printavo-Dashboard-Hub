@@ -12,7 +12,7 @@
 export const COMPANY = "Mint Printworks LLC";
 export const CONTACT_EMAIL = "it@mintprintworks.com";
 /** Set only when Tyler approves publishing. Null means no date is shown. */
-export const EFFECTIVE_DATE: string | null = null;
+export const EFFECTIVE_DATE: string | null = "December 5, 2026";
 
 export type PolicySection = { heading: string; paragraphs: string[] };
 export type PolicyDocument = { id: "terms" | "privacy"; path: "/terms" | "/privacy"; title: string; sections: PolicySection[] };

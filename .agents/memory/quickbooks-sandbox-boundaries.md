@@ -12,7 +12,10 @@ The QuickBooks connection is development-only and sandbox-only. It is off unless
 
 **Source scope (Tyler, 2026-12-04):** QuickBooks is the only new connection. Reuse the existing Missive mirror read-only for close-email intake and source links; never change the Printavo connection or claim a Chipply integration. A close-email amount is never a payout. Sales → Chipply Stores is the future home for payee, status and check history; link to it only by the exact store id (never by name) and never create a competing store registry.
 
-## Production connection (prepared 2026-12-05, off)
+## Production connection (go-live approved 2026-12-05)
+Update: Tyler approved go-live. The code gate is on and the routes are mounted everywhere, but the connection only enables in the published Hub, so development can never touch the real books. Production scope is READ-ONLY (connect, verify, disconnect). OAuth endpoints come from Intuit's discovery document, and failed calls keep the intuit_tid. The Intuit questionnaire answers depend on these: on-demand calls only, no webhooks, CDC or AI, and QuickBooks data shown only to admins.
+**How to apply:** any production write (checks/vendors) or any scheduled call needs a new review, and would contradict the submitted Intuit answers until they're updated.
+Earlier state (history):
 Production lives beside the sandbox, never inside it: separate routes, cookie, storage prefix, env vars, token key (no SESSION_SECRET fallback) and HKDF context. It is locked by a code constant that only a reviewed change may flip, plus published-only enablement, while the routes are mounted dev-only.
 **Why:** Tyler wanted reviewable Intuit production readiness without anything live, and approval must come first.
 **How to apply:** do not flip the code gate or mount it in production without Tyler's explicit approval after review. Keep the first live step to GET CompanyInfo + Account metadata, and keep policy/terms/region "unknown" until he confirms them.
@@ -21,4 +24,4 @@ Production lives beside the sandbox, never inside it: separate routes, cookie, s
 Public legal text may state only code-verified practices. Unverified items (region, provider retention, backups, whole-Hub scope, legal terms) stay in the admin checklist. Contact is it@; batch summaries stay info@. Drafts are dev/admin-only and compiled out of the published bundle.
 **Why:** Tyler forbade invented compliance facts and placeholder policies.
 **How to apply:** re-run the production-bundle marker check after touching the preview, and never add /terms or /privacy public routes without approval.
-Update 2026-12-05: Tyler approved the pages. Scope is QuickBooks ONLY (no Browserbase/Chipply pilot or other Hub services). "We do not sell or share data" is an approved statement. The public text lives in the hub front end; the review checklist stays dev/admin-only. Legal terms and the effective date are still undecided.
+Update 2026-12-05: Tyler approved the pages. Scope is QuickBooks ONLY (no Browserbase/Chipply pilot or other Hub services). "We do not sell or share data" is an approved statement. The public text lives in the hub front end; the review checklist stays dev/admin-only. Legal terms are still undecided; the effective date is December 5, 2026.

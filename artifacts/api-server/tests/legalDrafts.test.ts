@@ -31,8 +31,8 @@ test("company, contact and paths are as approved; batch summaries stay at info@"
   assert.match(batch, /CHECK_BATCH_SUMMARY_RECIPIENT = "info@mintprintworks\.com"/);
 });
 
-test("effective date stays unset until publishing is approved", () => {
-  assert.equal(EFFECTIVE_DATE, null);
+test("effective date is the approved go-live date", () => {
+  assert.equal(EFFECTIVE_DATE, "December 5, 2026");
 });
 
 test("scope is QuickBooks only: no Browserbase, Chipply pilot or other Hub services", () => {
@@ -80,7 +80,8 @@ test("public routes are outside the sign-in gate; checklist screen is dev-only",
 test("checklist keeps unverified items and records the resolved decisions", () => {
   const by = Object.fromEntries(REVIEW_CHECKLIST.map(c => [c.id, c.state]));
   for (const id of ["hosting-region", "provider-retention", "backups"]) assert.equal(by[id], "unknown", id);
-  for (const id of ["legal-terms", "effective-date", "publish"]) assert.equal(by[id], "decision_needed", id);
+  for (const id of ["legal-terms", "publish"]) assert.equal(by[id], "decision_needed", id);
+  assert.equal(by["effective-date"], "resolved");
   assert.equal(by["whole-hub-scope"], "resolved");
   assert.equal(by["sharing-statement"], "resolved");
   assert.equal(legalReviewPayload().published, false);

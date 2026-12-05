@@ -1,12 +1,12 @@
 /**
  * QuickBooks Online PRODUCTION connection — reviewable development implementation.
  *
- * Status (2026-12-05): prepared for review only. It is OFF everywhere:
- *  - PRODUCTION_CONNECTION_REVIEWED is false in code, so no environment variable can enable it;
- *  - it is enabled only inside the published Hub (REPLIT_DEPLOYMENT=1), and its routes are
- *    currently mounted only in the development workspace, so the two conditions never meet;
- *  - it also needs its own flag, its own Intuit production app keys, its own token
- *    encryption key and an explicit published-host redirect URI.
+ * Status (2026-12-05): go-live approved by Tyler. Enabled only when ALL of these hold:
+ *  - PRODUCTION_CONNECTION_REVIEWED is true in code (flipping it back off disables it everywhere);
+ *  - it runs inside the published Hub (REPLIT_DEPLOYMENT=1) — the development workspace always
+ *    reports disabled, so it can never connect to the real books;
+ *  - its own flag, its own Intuit production app keys, its own token encryption key and an
+ *    explicit published-host redirect URI are set.
  *
  * Separation from the sandbox connection (lib/quickbooks/sandbox.ts):
  *  - different routes (/api/auth/quickbooks/* vs /api/auth/quickbooks-sandbox/*), browser-binding
@@ -27,8 +27,8 @@ import { z } from "zod/v4";
 import { openSecret, QB_SCOPE, safeEqual, sealSecret, sha256, type PendingState } from "./sandbox";
 import type { ConnectionStore } from "./sandboxStore";
 
-/** Flip only in a reviewed code change after Tyler's explicit approval. */
-export const PRODUCTION_CONNECTION_REVIEWED = false;
+/** Approved by Tyler for go-live on 2026-12-05 (read-only connect, verify, disconnect). */
+export const PRODUCTION_CONNECTION_REVIEWED = true;
 
 export const QB_PRODUCTION_API_BASE = "https://quickbooks.api.intuit.com";
 export const QB_PROD_ROUTE_BASE = "/api/auth/quickbooks";
@@ -71,12 +71,8 @@ const MINOR_VERSION = "75";
  * "unknown" until Tyler supplies confirmed facts; nothing here is a placeholder policy.
  */
 export const PRODUCTION_READINESS_GAPS = [
-  { id: "privacy-policy-url", label: "Privacy policy URL", state: "unknown", note: "Approved and built at /privacy (2026-12-05); live only after the Hub is published." },
-  { id: "terms-url", label: "End-user license agreement / terms URL", state: "unknown", note: "Approved and built at /terms (2026-12-05); live only after the Hub is published." },
-  { id: "hosting-region", label: "Hosting / data region", state: "unknown", note: "Not visible to the agent; confirm in the Publishing tool (Advanced) before answering Intuit." },
-  { id: "compliance-questionnaire", label: "Intuit compliance questionnaire answers", state: "unknown", note: "Not drafted or submitted; answers need confirmed facts." },
-  { id: "production-keys", label: "Intuit production app keys", state: "unknown", note: "Not set in any environment." },
-  { id: "redirect-registered", label: "Production redirect URI registered at Intuit", state: "unknown", note: "Not confirmed." },
+  { id: "hosting-region", label: "Hosting / data region", state: "unknown", note: "Not visible to the agent; confirm in the Publishing tool (Advanced)." },
+  { id: "redirect-registered", label: "Production redirect URI registered at Intuit", state: "unknown", note: "Confirm the exact callback address is saved under the Intuit app's Production settings." },
 ] as const;
 
 export type Env = Record<string, string | undefined>;

@@ -9,6 +9,8 @@ import { useToast } from "@/hooks/use-toast";
  * every action while disabled. Kept fully separate from the sandbox card.
  */
 type Gap = { id: string; label: string; state: "unknown"; note: string };
+/** Shown when the card loads in the development workspace, where production can never enable. */
+const IS_DEV = import.meta.env.DEV === true;
 type Status = {
   enabled: boolean;
   disabledReasons: string[];
@@ -101,9 +103,9 @@ export function QuickBooksProductionCard() {
     <div>
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-xl font-semibold text-white">QuickBooks production connection</h2>
-        <span className="rounded bg-rose-500/20 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-rose-200" data-testid="badge-qb-prod-environment">Production · For review · Off</span>
+        <span className="rounded bg-rose-500/20 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-rose-200" data-testid="badge-qb-prod-environment">{s.enabled ? "Production · Read-only" : "Production · Off"}</span>
       </div>
-      <p className="mt-2 text-sm text-slate-400">Prepared for review only and switched off. Separate from the sandbox connection. When approved, the first check reads only the company's identity and its list of accounts. It cannot write anything to QuickBooks.</p>
+      <p className="mt-2 text-sm text-slate-400">Connects Mint Hub to the company's live QuickBooks Online file. Verification reads only the company's identity and its list of accounts. This connection cannot write anything to QuickBooks.{IS_DEV && " In the development workspace it always stays off; use the published Hub."}</p>
     </div>
 
     {!s.enabled ? (
@@ -143,7 +145,7 @@ export function QuickBooksProductionCard() {
     </div>
 
     <div className="rounded-lg border border-amber-700/50 bg-amber-950/20 p-4 text-sm" data-testid="list-qb-prod-gaps">
-      <p className="font-medium text-amber-200">Not yet confirmed</p>
+      <p className="font-medium text-amber-200">Still to confirm</p>
       <ul className="mt-2 space-y-1 text-slate-300">{s.readinessGaps.map(g => <li key={g.id}><span className="text-amber-300">Unknown</span> · {g.label}<span className="text-slate-500"> — {g.note}</span></li>)}</ul>
     </div>
     <div className="rounded-lg border border-slate-700 bg-slate-900/40 p-4 text-sm" data-testid="list-qb-prod-intuit-tids">
@@ -161,6 +163,6 @@ export function QuickBooksProductionCard() {
       {" "}<a className="text-slate-400 underline" href={`${import.meta.env.BASE_URL}terms`} target="_blank" rel="noreferrer">License agreement</a>
       {" · "}<a className="text-slate-400 underline" href={`${import.meta.env.BASE_URL}privacy`} target="_blank" rel="noreferrer">Privacy policy</a>
     </p>
-    <p className="text-xs text-slate-400">Admins only. Proposed Intuit redirect URI: <code className="break-all text-slate-300">{s.redirectUri ?? "not configured"}</code></p>
+    <p className="text-xs text-slate-400">Admins only. Intuit redirect URI: <code className="break-all text-slate-300">{s.redirectUri ?? "not configured"}</code></p>
   </section>;
 }

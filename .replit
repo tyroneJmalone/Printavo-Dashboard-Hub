@@ -37,3 +37,5 @@ MINTBUCKS_APP_URL = "https://mintbucks.replit.app"
 [userenv.production]
 KB_DRIVE_SYNC_ENABLED = "true"
 VENDOR_SUBMIT_ENABLED = "true"
+QUICKBOOKS_PRODUCTION_ENABLED = "true"
+QUICKBOOKS_PRODUCTION_REDIRECT_URI = "https://minthub.replit.app/api/auth/quickbooks/callback"

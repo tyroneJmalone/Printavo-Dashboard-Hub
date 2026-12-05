@@ -107,11 +107,10 @@ router.use(printavoConnectionRouter);
 // Development-only QuickBooks SANDBOX connection (admin-only per route; disabled
 // unless QUICKBOOKS_SANDBOX_DEV_ENABLED=true). Never mounted in a published deployment.
 if (process.env.REPLIT_DEPLOYMENT !== "1") router.use(createQuickBooksSandboxRouter());
-// QuickBooks PRODUCTION connection — reviewable implementation, OFF everywhere. Mounted only in
-// the development workspace for review, where it always reports disabled (it can enable only in a
-// published deployment AND after the reviewed code gate flips). Making the proposed public URLs
-// real requires removing this guard in a separately reviewed change, then publishing.
-if (process.env.REPLIT_DEPLOYMENT !== "1") router.use(createQuickBooksProductionRouter());
+// QuickBooks PRODUCTION connection (admin-only per route; go-live approved 2026-12-05). Mounted
+// everywhere; it can enable only in the published Hub with its own settings, and always reports
+// disabled in the development workspace. Read-only: connect, verify, disconnect.
+router.use(createQuickBooksProductionRouter());
 // DRAFT legal documents preview (admin-only, development-only). Never the public /terms or /privacy.
 if (shouldMountLegalDraftPreview()) router.use(createLegalDraftsRouter());
 // Development-only Finance → Chipply Checks (admin-only per route; sandbox writes

@@ -16,13 +16,13 @@ export type ChecklistItem = { id: string; topic: string; state: "unknown" | "dec
 
 export const REVIEW_CHECKLIST: ChecklistItem[] = [
   { id: "publish", topic: "Publishing the pages", state: "decision_needed", detail: "Built but not published. /terms and /privacy go live only when the Hub is published, which needs its own approval." },
-  { id: "effective-date", topic: "Effective date", state: "decision_needed", detail: "Not set, so the pages show no date. Set it when publishing is approved." },
+  { id: "effective-date", topic: "Effective date", state: "resolved", detail: "December 5, 2026 (Tyler, 2026-12-05). Shown on /terms and /privacy." },
   { id: "legal-terms", topic: "Governing law, warranties, liability, changes to terms", state: "decision_needed", detail: "Intentionally not in the EULA. Add only with counsel or owner approval." },
   { id: "hosting-region", topic: "Hosting and data region", state: "unknown", detail: "Not verified (Publishing tool → Advanced). Not stated publicly." },
   { id: "provider-retention", topic: "Provider retention (Intuit, Clerk, hosting)", state: "unknown", detail: "Their own retention and deletion practices are not verified; the pages make no claim about them." },
   { id: "backups", topic: "Database backups and how long they are kept", state: "unknown", detail: "Not verified; the pages say nothing about backups." },
   { id: "automatic-deletion", topic: "Retention period", state: "decision_needed", detail: "No automatic deletion exists: QuickBooks tokens stay until disconnect. Decide whether a retention period is needed." },
-  { id: "production-scope", topic: "Production capabilities described", state: "decision_needed", detail: "Production is built but switched off and read-only. Vendor and Print Later check creation exist only in the sandbox today; the pages describe them as 'where allowed'." },
+  { id: "production-scope", topic: "Production capabilities described", state: "decision_needed", detail: "Production go-live approved 2026-12-05; read-only (connect, verify, disconnect). Vendor and Print Later check creation exist only in the sandbox today; the pages describe them as 'where allowed'." },
   { id: "intuit-forms", topic: "Intuit app profile and questionnaire", state: "unknown", detail: "Not submitted. Fill in only after the pages are live at their final URLs." },
   { id: "final-urls", topic: "Final URLs", state: "unknown", detail: "Planned https://MintHub.replit.app/terms and /privacy. A custom domain would change them." },
   { id: "whole-hub-scope", topic: "Scope", state: "resolved", detail: "Tyler (2026-12-05): the public policy covers QuickBooks only. The Browserbase/Chipply pilot and other Hub services are out of scope." },

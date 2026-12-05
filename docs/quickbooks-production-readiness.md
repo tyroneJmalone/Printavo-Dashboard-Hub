@@ -199,3 +199,24 @@ Tyler chose both so the Intuit questionnaire answers "Yes" are true once the Hub
 - **Support contact:** the same card shows "Need help with the QuickBooks connection? Contact it@mintprintworks.com",
   with links to /terms and /privacy.
 - **Tests:** 24/24 production tests pass, using fake responses only.
+
+## 12. Go-live approved (2026-12-05)
+
+Tyler finished Intuit's questionnaire, received the production keys and approved go-live. The changes:
+- **Keys:** the production Client ID, Client Secret and token encryption key were saved by Tyler as secrets through
+  the secure form. The agent checked their shape only, never their values.
+- **Settings for the published app only:** `QUICKBOOKS_PRODUCTION_ENABLED=true` and
+  `QUICKBOOKS_PRODUCTION_REDIRECT_URI=https://minthub.replit.app/api/auth/quickbooks/callback`.
+- **Code gate:** `PRODUCTION_CONNECTION_REVIEWED = true`. The production routes are now mounted everywhere.
+- **Settings screen:** Settings → Connections → "QuickBooks" now ships in the published build, admins only.
+- **Development stays off:** the development workspace always reports "Runs only in the published Hub", so it
+  cannot connect to the real books.
+- **Legal pages:** effective date set to December 5, 2026 on /terms and /privacy.
+- **Scope:** still read-only (connect, verify company and accounts, disconnect). Production check or vendor writes
+  need their own review.
+- **Remaining for Tyler:**
+  1. Confirm the redirect URI is saved under Intuit's Production settings.
+  2. Publish.
+  3. Connect and verify as an admin on the live Hub.
+
+Sections 1–3 and 6 above describe the earlier "off" state and are kept as history.
