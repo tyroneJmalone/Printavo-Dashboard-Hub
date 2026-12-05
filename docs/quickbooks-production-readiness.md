@@ -1,0 +1,125 @@
+# QuickBooks production connection: readiness handoff (DEV-ONLY)
+
+> **DEV-ONLY. Prepared 2026-12-05 for review.** This code is not published, not pushed and not enabled anywhere.
+> No Intuit credentials exist for it, no OAuth call has been made, no company is connected, and nothing has been
+> submitted to Intuit. The proposed URLs below do **not** work today. Every item marked *Unknown* stays unknown
+> until Tyler confirms it.
+
+## 1. What exists now (development workspace only)
+
+| Piece | Where | State |
+|---|---|---|
+| Production connection logic | `artifacts/api-server/src/lib/quickbooks/production.ts` | Built; off |
+| Admin-only routes | `artifacts/api-server/src/routes/quickbooksProduction.ts` | Mounted **only in development**; every action answers "disabled" |
+| Settings screen | Settings → Connections → "QuickBooks (production · review)" | Development preview only; buttons disabled |
+| Synthetic tests | `artifacts/api-server/test-quickbooks-production.mjs` (16 tests) | Passing |
+
+The existing sandbox connection, the Chipply Checks sandbox workflow and the Fuel Summer no-click diagnostic have
+not changed in behavior (sandbox 13/13, Chipply Checks 42/42 and report-browser 55/55 tests still pass).
+
+### Why it cannot turn on (four separate locks, all must open)
+1. **Code gate:** `PRODUCTION_CONNECTION_REVIEWED = false` in `production.ts`. No setting can override it. Only a
+   reviewed code change after Tyler's approval can flip it.
+2. **Published-only:** the connection enables only when `REPLIT_DEPLOYMENT=1` (the published Hub).
+3. **Mounted dev-only:** the routes are currently mounted only when `REPLIT_DEPLOYMENT !== "1"`. Because 2 and 3
+   contradict each other, the connection cannot enable anywhere until the mount guard is changed in a reviewed change.
+4. **Own settings:** `QUICKBOOKS_PRODUCTION_ENABLED=true`, production client ID and secret (must differ from the
+   sandbox ID), a dedicated `QUICKBOOKS_PRODUCTION_TOKEN_ENCRYPTION_KEY` (32+ characters, no fallback, must not reuse
+   the sandbox or session key) and an explicit `QUICKBOOKS_PRODUCTION_REDIRECT_URI` on the published host. Dev
+   (`*.replit.dev`), local and IP hosts are refused. None of these settings exist today.
+
+When disabled: connect, callback and verify refuse, no cookie is set, no pending authorization is consumed and no
+outbound request is made (each of these is covered by a test).
+
+## 2. Proposed public URLs (proposed only, not live)
+
+Published host, confirmed via Replit's deployment service on 2026-12-05: **https://MintHub.replit.app**
+(public, VM deployment, no custom domain). If a custom domain is added later, these URLs must change to match it.
+
+| Purpose | Proposed URL | Method | Notes |
+|---|---|---|---|
+| Launch | `https://MintHub.replit.app/` | Browser | The Hub home page (sign-in required). No separate launch page exists. |
+| Connect / settings screen | `https://MintHub.replit.app/settings?group=connections&section=quickbooks` | Browser | Admin only |
+| Connect (starts Intuit) | `https://MintHub.replit.app/api/auth/quickbooks/connect` | POST | Admin only; returns the Intuit authorize link |
+| Reconnect | Same as Connect | POST | Shown as "Reconnect QuickBooks" when connected or when Intuit rejected the saved authorization |
+| **Redirect URI (callback)** | `https://MintHub.replit.app/api/auth/quickbooks/callback` | GET | Register this exact value at Intuit (production keys) |
+| Disconnect | `https://MintHub.replit.app/api/auth/quickbooks/disconnect` | POST | Admin only; revokes at Intuit, always removes locally |
+| Status | `https://MintHub.replit.app/api/auth/quickbooks/status` | GET | Admin only |
+| First verification | `https://MintHub.replit.app/api/auth/quickbooks/verify` | POST | Admin only; read-only (section 5) |
+
+Intuit's "Disconnect URL" field generally expects a page a user can open in a browser. The disconnect route is a
+POST from the settings screen, so the settings screen URL above is the proposed page for that field. This is
+unconfirmed against Intuit's current form and should be checked when filling it in.
+
+Development sandbox routes (unchanged, never published): `/api/auth/quickbooks-sandbox/{status,connect,callback,verify,disconnect}`.
+
+## 3. What must be deployed to make those URLs real
+
+All of the following, in order, each only after Tyler's explicit approval:
+1. Close the gaps in section 6 (policy and terms URLs, hosting region, compliance answers).
+2. Create Intuit **production** app keys and register the exact redirect URI from section 2.
+3. A reviewed code change that (a) sets `PRODUCTION_CONNECTION_REVIEWED = true` and (b) mounts the production router
+   in the published Hub (currently dev-only in `routes/index.ts`). The sandbox mount guard stays as it is.
+4. Production secrets set only in the published environment: `QUICKBOOKS_PRODUCTION_ENABLED`,
+   `QUICKBOOKS_PRODUCTION_CLIENT_ID`, `QUICKBOOKS_PRODUCTION_CLIENT_SECRET`, `QUICKBOOKS_PRODUCTION_TOKEN_ENCRYPTION_KEY`,
+   `QUICKBOOKS_PRODUCTION_REDIRECT_URI`.
+5. Show the settings section in the published Hub (it is currently development-only in `settingsNavigation.ts`).
+6. Publish. No database schema change is needed: it uses the existing `app_settings` table under its own keys.
+7. First live connection and the read-only verification, done by Tyler as admin.
+
+## 4. How production and sandbox stay separate
+
+| | Sandbox (dev) | Production (proposed) |
+|---|---|---|
+| Routes | `/api/auth/quickbooks-sandbox/*` | `/api/auth/quickbooks/*` |
+| Browser-binding cookie | `hub_qb_sandbox_bind` | `hub_qb_prod_bind` (scoped to its own callback path) |
+| Storage keys (`app_settings`) | `quickbooks_sandbox_development_*` | `quickbooks_production_*` |
+| App keys | `QUICKBOOKS_SANDBOX_*` | `QUICKBOOKS_PRODUCTION_*` (same client ID refused) |
+| Token encryption key | `QUICKBOOKS_TOKEN_ENCRYPTION_KEY` or `SESSION_SECRET` | `QUICKBOOKS_PRODUCTION_TOKEN_ENCRYPTION_KEY` only |
+| Key-derivation context | `hub-quickbooks-sandbox` | `hub-quickbooks-production` |
+| Accounting host | `sandbox-quickbooks.api.intuit.com` | `quickbooks.api.intuit.com` |
+| Where it can run | Development only | Published only (after review) |
+| Writes | Sandbox Chipply Checks allowlist | **None** |
+
+Tests show that a sandbox-sealed token cannot be opened as production, that a sandbox record placed in the
+production store is refused as "not connected", that each side's callback address is rejected by the other's
+settings, and that disconnecting production leaves the sandbox untouched.
+
+## 5. Credentials, tokens and logs
+
+- Tokens are sealed with AES-256-GCM, bound to the company ID, before storage. Raw tokens are never stored.
+- The OAuth `state` and browser binding are stored only as hashes. They are single-use and expire after 10 minutes.
+  The callback must come from the same admin in the same browser.
+- Status responses never contain tokens. The company ID is masked to its last 4 digits.
+- Logs record only fixed messages and error codes. A test runs a full synthetic connect → callback → verify →
+  disconnect and confirms that no token, authorization code, client value, encryption key, company ID or state value
+  appears in any log line.
+- Responses are `no-store` and the callback sends `Referrer-Policy: no-referrer`.
+
+### First live verification (read-only)
+Exactly two GET requests, both enforced by an allowlist that refuses everything else (POST, other entities, the
+sandbox host, another company ID):
+1. `CompanyInfo` returns the company name, legal name and country.
+2. `select * from Account` returns ID, name, type, subtype, classification and active flag. Balances and account
+   numbers are dropped before the response.
+
+Nothing from this check is stored. The production service has no write or generic request method (a test confirms
+its exposed methods). Note: Intuit's `com.intuit.quickbooks.accounting` scope itself allows writes, so read-only is
+enforced by this code, not by Intuit. Any future write path (checks, vendors) needs its own separate review.
+
+## 6. Gaps: unknown until confirmed
+
+| Item | State |
+|---|---|
+| Privacy policy URL | **Unknown.** None exists; no text drafted or published. |
+| End-user license agreement / terms URL | **Unknown.** None exists. |
+| Hosting / data region | **Unknown.** Not visible to the agent. Check the Publishing tool (Advanced). The region is fixed at first publish. |
+| Intuit compliance questionnaire answers | **Unknown.** Not drafted or submitted. |
+| Intuit production app keys | **Unknown.** Not set anywhere. |
+| Redirect URI registered at Intuit | **Unknown.** Not confirmed. |
+| Custom domain plans | **Unknown.** If one is added, every URL in section 2 changes. |
+
+## 7. Explicitly not done
+No live credentials, no OAuth calls, no company connection, no check or vendor writes, no publish, no push, no
+Intuit questionnaire submission, no legal or policy text. The Fuel Summer no-click result-row diagnostic is untouched
+and still loaded in development.

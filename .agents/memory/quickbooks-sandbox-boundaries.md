@@ -11,3 +11,8 @@ The QuickBooks connection is development-only and sandbox-only. It is off unless
 **Chipply Checks rules (user-specified 2026-12-04):** notes are the primary payee source; a verified prior check is the only fallback; deduct verified org fees but NEVER card fees; per-stage explicit approval pinned to a draft hash; stop if the approved draft changes; uncertain writes are reconciled by reading, never retried. The candidate source is a synthetic fixture until an authorized Chipply source exists — do not swap in real customer data without Tyler's approval.
 
 **Source scope (Tyler, 2026-12-04):** QuickBooks is the only new connection. Reuse the existing Missive mirror read-only for close-email intake and source links; never change the Printavo connection or claim a Chipply integration. A close-email amount is never a payout. Sales → Chipply Stores is the future home for payee, status and check history; link to it only by the exact store id (never by name) and never create a competing store registry.
+
+## Production connection (prepared 2026-12-05, off)
+Production lives beside the sandbox, never inside it: separate routes, cookie, storage prefix, env vars, token key (no SESSION_SECRET fallback) and HKDF context. It is locked by a code constant that only a reviewed change may flip, plus published-only enablement, while the routes are mounted dev-only.
+**Why:** Tyler wanted reviewable Intuit production readiness without anything live, and approval must come first.
+**How to apply:** do not flip the code gate or mount it in production without Tyler's explicit approval after review. Keep the first live step to GET CompanyInfo + Account metadata, and keep policy/terms/region "unknown" until he confirms them.

@@ -1,11 +1,23 @@
 import { pool } from "@workspace/db";
 import type { PendingState, SandboxStore, StoredConnection } from "./sandbox";
 
+/** Same persistence contract for any OAuth connection kind; the key prefix keeps connections apart. */
+export interface ConnectionStore<C> {
+  putState(state: PendingState): Promise<void>;
+  takeState(): Promise<PendingState | null>;
+  read(): Promise<C | null>;
+  withConnectionLock<T>(fn: (current: C | null, tx: { save(next: C): Promise<void>; remove(): Promise<void> }) => Promise<T>): Promise<T>;
+}
+
 /**
  * Uses the existing app_settings table (no schema change, nothing for a
  * production migration). Keys are development-scoped; tests pass their own prefix.
  */
 export function createPgSandboxStore(prefix = "quickbooks_sandbox_development"): SandboxStore {
+  return createPgConnectionStore<StoredConnection>(prefix);
+}
+
+export function createPgConnectionStore<C>(prefix: string): ConnectionStore<C> {
   const connectionKey = `${prefix}_connection`;
   const stateKey = `${prefix}_oauth_state`;
   return {
@@ -22,7 +34,7 @@ export function createPgSandboxStore(prefix = "quickbooks_sandbox_development"):
       return rows[0]?.value ?? null;
     },
     async read() {
-      const { rows } = await pool.query<{ value: StoredConnection }>(
+      const { rows } = await pool.query<{ value: C }>(
         `SELECT value FROM app_settings WHERE key = $1`, [connectionKey]);
       return rows[0]?.value ?? null;
     },
@@ -32,7 +44,7 @@ export function createPgSandboxStore(prefix = "quickbooks_sandbox_development"):
         await client.query("BEGIN");
         // Serializes renewals/saves across processes even before the row exists.
         await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [connectionKey]);
-        const { rows } = await client.query<{ value: StoredConnection }>(
+        const { rows } = await client.query<{ value: C }>(
           `SELECT value FROM app_settings WHERE key = $1 FOR UPDATE`, [connectionKey]);
         const result = await fn(rows[0]?.value ?? null, {
           async save(next) {

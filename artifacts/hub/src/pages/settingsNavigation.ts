@@ -17,6 +17,7 @@ export const settingsSections: readonly SettingsSection[] = [
   { id: "ai-connections", label: "AI Connections", group: "connections", adminOnly: true },
   { id: "printavo-connection", label: "Printavo", group: "connections", adminOnly: true },
   { id: "quickbooks-sandbox", label: "QuickBooks (sandbox)", group: "connections", adminOnly: true, devOnly: true },
+  { id: "quickbooks", label: "QuickBooks (production · review)", group: "connections", adminOnly: true, devOnly: true },
   { id: "knowledge-base", label: "Knowledge Base", group: "connections", module: "knowledge" },
   { id: "email-access", label: "Email Access", group: "connections", adminOnly: true },
   { id: "voice-profiles", label: "Voice Profiles", group: "connections" },

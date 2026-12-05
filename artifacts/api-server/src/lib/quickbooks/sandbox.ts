@@ -62,21 +62,22 @@ export function readSandboxConfig(env: Env = process.env): SandboxConfig {
 }
 
 // ---------- token sealing ----------
-function sealKey(secret: string): Buffer {
-  return Buffer.from(hkdfSync("sha256", secret, "hub-quickbooks-sandbox", "token-seal:v1", 32));
+/** `context` separates key derivation per connection kind; the sandbox keeps its original context. */
+function sealKey(secret: string, context: string): Buffer {
+  return Buffer.from(hkdfSync("sha256", secret, context, "token-seal:v1", 32));
 }
 /** AES-256-GCM; `aad` binds the ciphertext to its realm so a sealed blob cannot be swapped between connections. */
-export function sealSecret(secret: string, plaintext: string, aad: string): string {
+export function sealSecret(secret: string, plaintext: string, aad: string, context = "hub-quickbooks-sandbox"): string {
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", sealKey(secret), iv);
+  const cipher = createCipheriv("aes-256-gcm", sealKey(secret, context), iv);
   cipher.setAAD(Buffer.from(aad));
   const data = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
   return ["v1", iv, cipher.getAuthTag(), data].map(p => typeof p === "string" ? p : p.toString("base64url")).join(".");
 }
-export function openSecret(secret: string, sealed: string, aad: string): string {
+export function openSecret(secret: string, sealed: string, aad: string, context = "hub-quickbooks-sandbox"): string {
   const [version, iv, tag, data] = sealed.split(".");
   if (version !== "v1" || !iv || !tag || !data) throw new Error("Unsupported sealed token format");
-  const decipher = createDecipheriv("aes-256-gcm", sealKey(secret), Buffer.from(iv, "base64url"));
+  const decipher = createDecipheriv("aes-256-gcm", sealKey(secret, context), Buffer.from(iv, "base64url"));
   decipher.setAAD(Buffer.from(aad));
   decipher.setAuthTag(Buffer.from(tag, "base64url"));
   return Buffer.concat([decipher.update(Buffer.from(data, "base64url")), decipher.final()]).toString("utf8");
@@ -84,7 +85,7 @@ export function openSecret(secret: string, sealed: string, aad: string): string 
 export function sha256(value: string): string {
   return createHash("sha256").update(value).digest("base64url");
 }
-function safeEqual(a: string, b: string): boolean {
+export function safeEqual(a: string, b: string): boolean {
   const x = Buffer.from(a), y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 }
