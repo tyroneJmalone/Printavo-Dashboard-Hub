@@ -123,3 +123,25 @@ enforced by this code, not by Intuit. Any future write path (checks, vendors) ne
 No live credentials, no OAuth calls, no company connection, no check or vendor writes, no publish, no push, no
 Intuit questionnaire submission, no legal or policy text. The Fuel Summer no-click result-row diagnostic is untouched
 and still loaded in development.
+
+## 8. Draft EULA and privacy policy (DEV-ONLY preview, added 2026-12-05)
+
+- **Status:** clearly marked drafts for Mint Printworks LLC, contact it@mintprintworks.com. Not published.
+  Check batch summaries still go to info@mintprintworks.com (unchanged).
+- **Where the text lives:** `artifacts/api-server/src/lib/legal/drafts.ts`, along with the admin review checklist of
+  unverified items. Legal terms (governing law, warranties, liability, effective date) are intentionally absent.
+- **How Tyler opens it:** sign in to the development Hub preview as an admin, then go to Settings → General →
+  "Legal drafts (preview)" (`/settings?group=general&section=legal-drafts`). It has three tabs: EULA, privacy policy
+  and the admin checklist.
+- **Why it can't be viewed signed out or ship:**
+  - The API route `/api/legal-drafts` sits behind sign-in (signed-out requests get 401) and is admin-only (403 for
+    other staff).
+  - The route is mounted only when not published and not in production mode.
+  - The front end holds none of the text. The preview screen and its menu entry are compiled out of the production
+    build.
+  - `node artifacts/api-server/test-legal-drafts.mjs` builds the Hub in production mode and confirms 0 draft markers
+    in the bundle. It also runs 8 synthetic tests (draft marking, admin-only access, no mount in production, and no
+    unverified claims in the public text).
+  - The draft text does exist in the server's compiled code, but no route serves it in production.
+- **Planned final URLs:** `/terms` and `/privacy` on the published Hub domain. Neither route exists. Making them real
+  needs approval, public (signed-out) pages, an effective date and publishing.

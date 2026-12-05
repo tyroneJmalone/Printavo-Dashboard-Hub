@@ -6,6 +6,20 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 5 — Draft EULA and privacy policy for Intuit review (development only, not published)
+**Drafts only. Not published, and not visible to anyone signed out.** Tyler asked for private, admin-only previews of Mint Hub's end-user license agreement and privacy policy for Mint Printworks LLC, with it@mintprintworks.com as the contact. The plan is for them to live at /terms and /privacy on the Hub's real domain once approved. Both drafts state only practices the code actually follows:
+- role-based access;
+- separate test and switched-off production QuickBooks connections;
+- consent at Intuit;
+- check edits that need a reason and a fresh approval;
+- "Print Later" checks only, with no printing, mailing or moving money;
+- encrypted connection secrets;
+- a read-only verification that drops balances and account numbers and isn't stored;
+- disconnect that always removes the connection, with revocation at Intuit as best effort;
+- browser profiles that expire the next time someone uses the page.
+
+Anything not verified sits in an admin-only checklist instead of the public text: hosting region, provider retention, backups, whether the policy should cover the whole Hub, and legal terms. A production-build check proves the drafts cannot ship in the published Hub. Batch summaries still go to info@. Details are in `docs/quickbooks-production-readiness.md`, section 8.
+
 ### Dec 5 — QuickBooks production connection prepared for review (development only, switched off)
 **Prepared for review. Not published, not enabled anywhere, and not connected to any company.** Tyler asked to move Mint Hub toward Intuit's production requirements without turning anything on. The Hub now has a separate, admin-only "QuickBooks (production · review)" settings section with connect/reconnect, callback, verify and disconnect. Four independent locks keep it off: a code switch that only a reviewed change can flip, a rule that it only runs in the published Hub, routes that are currently mounted only in development, and its own production keys and settings, none of which exist. It is kept fully apart from the sandbox connection (different addresses, storage, keys, encryption and QuickBooks host), so testing one can never touch the other. The first live check, once approved, reads only the company's identity and its list of accounts (no balances), and the code has no way to write to QuickBooks. Synthetic tests (16) prove these boundaries, including that no token or secret ever reaches the logs.
 **Proposed (not live) addresses**, based on the confirmed published host https://MintHub.replit.app: callback `/api/auth/quickbooks/callback`, connect/disconnect under `/api/auth/quickbooks/`, settings screen `/settings?group=connections&section=quickbooks`. **Still unknown until confirmed:** privacy policy and terms URLs (none exist), hosting region, Intuit compliance answers, production keys and redirect registration. Full handoff: `docs/quickbooks-production-readiness.md`.

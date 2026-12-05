@@ -108,6 +108,6 @@
 - [Calculator multi-style direction](calculator-multi-style-direction.md) — shared-artwork garments, single Printavo target, and explicit alternative-style versus mixed-order pricing modes.
 - [Breezy artwork reporting](breezy-artwork-report.md) — proposed invoice-level attachment proxy for artwork methods; absence is not proof of another method.
 - [AutoPrint manual batches](autoprint-manual-batch.md) — same pipeline as AutoPrint; status moves only from source statuses; counts as printed; dev clicks print for real.
-- [QuickBooks sandbox/production boundaries](quickbooks-sandbox-boundaries.md) — sandbox dev-only; production prepared but code-gated off, fully separate; policy URLs/region unknown until confirmed.
+- [QuickBooks boundaries & legal drafts](quickbooks-sandbox-boundaries.md) — sandbox dev-only; production code-gated off; legal drafts state only verified practices, gaps stay in admin checklist.
 - [Browserbase report-browser pilot](browserbase-report-browser.md) — always send recording/log/captcha false; Hub enforces profile expiry; live Chipply reads follow site links by exact Sales ID, inspect first.
 - [Chipply Checks draft edits](chipply-check-draft-edits.md) — review≠approval permissions; edits overlay source; internal notes append-only and never sent/printed.

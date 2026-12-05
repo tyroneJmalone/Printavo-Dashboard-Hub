@@ -16,3 +16,8 @@ The QuickBooks connection is development-only and sandbox-only. It is off unless
 Production lives beside the sandbox, never inside it: separate routes, cookie, storage prefix, env vars, token key (no SESSION_SECRET fallback) and HKDF context. It is locked by a code constant that only a reviewed change may flip, plus published-only enablement, while the routes are mounted dev-only.
 **Why:** Tyler wanted reviewable Intuit production readiness without anything live, and approval must come first.
 **How to apply:** do not flip the code gate or mount it in production without Tyler's explicit approval after review. Keep the first live step to GET CompanyInfo + Account metadata, and keep policy/terms/region "unknown" until he confirms them.
+
+## Legal drafts (EULA/privacy, 2026-12-05)
+Public legal text may state only code-verified practices. Unverified items (region, provider retention, backups, whole-Hub scope, legal terms) stay in the admin checklist. Contact is it@; batch summaries stay info@. Drafts are dev/admin-only and compiled out of the published bundle.
+**Why:** Tyler forbade invented compliance facts and placeholder policies.
+**How to apply:** re-run the production-bundle marker check after touching the preview, and never add /terms or /privacy public routes without approval.

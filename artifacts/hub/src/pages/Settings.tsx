@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { Link, useSearch } from "wouter";
 import { AppShell, SettingsEmbed } from "@/components/layout/AppShell";
 import { canOpenSettingsSection, resolveSettingsSection, settingsHref, settingsSections, type SettingsGroup } from "./settingsNavigation";
@@ -26,6 +26,8 @@ import { AdminPinCard } from "@/components/settings/AdminPinCard";
 import { PrintavoConnectionCard } from "@/components/settings/PrintavoConnectionCard";
 import { QuickBooksSandboxCard } from "@/components/settings/QuickBooksSandboxCard";
 import { QuickBooksProductionCard } from "@/components/settings/QuickBooksProductionCard";
+// Dev-only: the published build replaces import.meta.env.DEV with false and drops this import entirely.
+const LegalDraftsPreview = import.meta.env.DEV ? lazy(() => import("@/components/settings/LegalDraftsPreview")) : null;
 import { UpdatesPlansCard } from "@/components/settings/UpdatesPlansCard";
 import { Settings as SettingsIcon, Loader2, Truck, Save } from "lucide-react";
 
@@ -336,6 +338,10 @@ export default function Settings() {
   const accessDenied = requested && !available.some((section) => section.id === requested.id);
 
   const content = () => {
+    // Dev-only draft preview; compiled out of the published build (DEV is false there).
+    if (import.meta.env.DEV && LegalDraftsPreview && active?.id === "legal-drafts") {
+      return <Suspense fallback={<p className="text-slate-400">Loading drafts…</p>}><LegalDraftsPreview /></Suspense>;
+    }
     switch (active?.id) {
       case "staff-access": return <StaffAccessCard />;
       case "module-access": return <ModuleAccessCard />;

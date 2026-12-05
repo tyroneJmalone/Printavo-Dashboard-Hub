@@ -12,6 +12,7 @@ import printavoRouter from "./printavo";
 import printavoConnectionRouter from "./printavoConnection";
 import { createQuickBooksSandboxRouter } from "./quickbooksSandbox";
 import { createQuickBooksProductionRouter } from "./quickbooksProduction";
+import { createLegalDraftsRouter, shouldMountLegalDraftPreview } from "./legalDrafts";
 import { createFinanceChipplyChecksRouter } from "./financeChipplyChecks";
 import { createFinanceReportBrowserRouter } from "./financeReportBrowser";
 import adminUpdatesRouter from "./adminUpdates";
@@ -111,6 +112,8 @@ if (process.env.REPLIT_DEPLOYMENT !== "1") router.use(createQuickBooksSandboxRou
 // published deployment AND after the reviewed code gate flips). Making the proposed public URLs
 // real requires removing this guard in a separately reviewed change, then publishing.
 if (process.env.REPLIT_DEPLOYMENT !== "1") router.use(createQuickBooksProductionRouter());
+// DRAFT legal documents preview (admin-only, development-only). Never the public /terms or /privacy.
+if (shouldMountLegalDraftPreview()) router.use(createLegalDraftsRouter());
 // Development-only Finance → Chipply Checks (admin-only per route; sandbox writes
 // need CHIPPLY_CHECKS_SANDBOX_WRITES=true). Never mounted in a published deployment.
 if (process.env.REPLIT_DEPLOYMENT !== "1") router.use(createFinanceChipplyChecksRouter());
