@@ -205,7 +205,8 @@ export interface IntakeRecord {
   id: string;
   reference: string;
   /** hub_pilot: the one approved Beercelona pilot, created by an admin in the Hub (never by an assistant). */
-  sourceKind: "voice" | "missive_comment" | "hub_pilot";
+  /** direct_request: an explicit, token-authenticated request from a trusted assistant (development only). */
+  sourceKind: "voice" | "missive_comment" | "hub_pilot" | "direct_request";
   sourceRef: string;
   threadRef: string | null;
   synthetic: boolean;
@@ -230,7 +231,9 @@ export interface IntakeEvent {
     | "draft_created" | "draft_updated" | "approved" | "reference_only_notice"
     | "printavo_mock_created" | "printavo_mock_rejected" | "printavo_mock_unknown"
     | "pilot_created" | "pilot_reviewed" | "printavo_live_created" | "printavo_live_rejected" | "printavo_live_unknown"
-    | "pilot_status_readback" | "pilot_reconciled" | "pilot_reconcile_unresolved";
+    | "pilot_status_readback" | "pilot_reconciled" | "pilot_reconcile_unresolved"
+    | "direct_requested" | "direct_duplicate" | "direct_preview" | "direct_create_refused" | "direct_create_authorized" | "direct_created"
+    | "direct_rejected" | "direct_unknown" | "direct_status_readback" | "direct_reconciled" | "direct_reconcile_unresolved";
   messageRef: string | null;
   actor: string;
   detail: Record<string, unknown> | null;

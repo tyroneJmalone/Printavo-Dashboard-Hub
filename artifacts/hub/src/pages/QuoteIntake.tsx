@@ -24,7 +24,7 @@ interface MissingItem { code: string; message: string; answerableByEmail: boolea
 interface IntakeRecord {
   id: string;
   reference: string;
-  sourceKind: "voice" | "missive_comment" | "hub_pilot";
+  sourceKind: "voice" | "missive_comment" | "hub_pilot" | "direct_request";
   sourceRef: string;
   threadRef: string | null;
   synthetic: boolean;
@@ -275,7 +275,7 @@ export function QuoteIntakeList() {
                       <span className="font-mono text-xs text-slate-500">{r.reference}</span>
                       <Badge variant="outline" className={`text-[10px] uppercase font-bold py-0 h-5 border ${STATUS[r.status].cls}`}>{STATUS[r.status].label}</Badge>
                       {r.synthetic && <Badge variant="outline" className="text-[10px] uppercase py-0 h-5 border-amber-500/30 text-amber-300">synthetic</Badge>}
-                      <span className="text-[10px] text-slate-500 flex items-center gap-1"><SourceIcon kind={r.sourceKind} />{r.sourceKind === "voice" ? "Voice" : r.sourceKind === "hub_pilot" ? "Hub pilot" : "Missive comment"}</span>
+                      <span className="text-[10px] text-slate-500 flex items-center gap-1"><SourceIcon kind={r.sourceKind} />{r.sourceKind === "voice" ? "Voice" : r.sourceKind === "hub_pilot" ? "Hub pilot" : r.sourceKind === "direct_request" ? "Direct request" : "Missive comment"}</span>
                       <span className="text-[10px] text-slate-500 flex items-center gap-1"><Clock className="w-3 h-3" />{formatDistanceToNow(new Date(r.createdAt), { addSuffix: true })}</span>
                     </div>
                     <p className="text-sm text-slate-200">{r.shortJobName}</p>
@@ -364,7 +364,7 @@ export function QuoteIntakeDetail() {
         <div className="grid gap-5 md:grid-cols-2">
           <Section title="Source">
             <dl className="grid grid-cols-[110px_1fr] gap-y-1.5 text-sm">
-              <dt className="text-slate-500">Type</dt><dd className="text-slate-200 flex items-center gap-1.5"><SourceIcon kind={r.sourceKind} />{r.sourceKind === "voice" ? "Spoken request" : r.sourceKind === "hub_pilot" ? "Approved Beercelona pilot (created in the Hub)" : "Tyler's Missive comment"}</dd>
+              <dt className="text-slate-500">Type</dt><dd className="text-slate-200 flex items-center gap-1.5"><SourceIcon kind={r.sourceKind} />{r.sourceKind === "voice" ? "Spoken request" : r.sourceKind === "hub_pilot" ? "Approved Beercelona pilot (created in the Hub)" : r.sourceKind === "direct_request" ? "Explicit assistant request (token-authenticated)" : "Tyler's Missive comment"}</dd>
               <dt className="text-slate-500">Source ref</dt><dd className="font-mono text-xs text-slate-300 break-all">{r.sourceRef}</dd>
               <dt className="text-slate-500">Thread</dt><dd className="font-mono text-xs text-slate-300 break-all">{r.threadRef ?? "Not bound yet"}</dd>
               <dt className="text-slate-500">Handed in by</dt><dd className="text-slate-300">{r.submittedBy}</dd>

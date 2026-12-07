@@ -1,0 +1,425 @@
+/**
+ * Direct unsent-quote path — MOCK ONLY. No database, no network, no Printavo.
+ * The quoteCreate text comes from the real @workspace/printavo builder so the
+ * shape checks run against the exact request.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { quoteCreateMutation } from "@workspace/printavo";
+import type { AiQuoteCustomerCandidate, AiQuoteDraftData } from "@workspace/db";
+import {
+  CREATE_SCOPE, DIRECT_CREATE_FLAG, DIRECT_CREATE_FLAG_VALUE, PREVIEW_SCOPE, createUnsentQuote, directGateBlockers, payloadDigest, previewDirectQuote,
+  type DirectCaller, type DirectDeps, type DirectPreview,
+} from "../src/lib/quoteIntake/directQuote";
+import {
+  WriterRejectedError, type HandoffLedger, type HandoffRow, type LiveQuoteWriter, type PilotCandidate, type SafeStateEvidence,
+} from "../src/lib/quoteIntake/printavoHandoff";
+import { createDirectQuoteTools } from "../src/lib/quoteIntake/contextTools";
+import { IntakeError, type IntakeEvent, type IntakeRecord, type IntakeStore, type IntakeTx } from "../src/lib/quoteIntake/types";
+
+const EVIDENCE: SafeStateEvidence = {
+  verifiedAt: "2026-12-08", verifiedBy: "test", startingStatusId: "23946", startingStatusName: "Quote",
+  noAutomationsOnStartingStatus: true, notListedInCustomerPortal: true, noProductionRouting: true, notes: "fixture",
+};
+const OPEN_ENV = { [DIRECT_CREATE_FLAG]: DIRECT_CREATE_FLAG_VALUE };
+const NOW = "2026-12-07T15:00:00Z";
+
+const TYRONE: DirectCaller = { consumerId: "c-tyrone", name: "Tyrone", tier: "internal", scopes: [PREVIEW_SCOPE, CREATE_SCOPE] };
+
+function request(overrides: Record<string, unknown> = {}) {
+  return {
+    requestRef: "tyrone-req-0001",
+    customer: { printavoCustomerId: "900001", name: "Acme Soccer Club" },
+    contact: { printavoContactId: "800001", name: "Pat Rivera" },
+    nickname: "Spring Kickoff",
+    customerDueDate: "2026-12-18",
+    garments: [{ brand: "Sport-Tek", style: "ST350", color: "Maroon", sizes: [{ size: "M", quantity: 20 }, { size: "L", quantity: 30 }] }],
+    decorations: [{ location: "Front", method: "Screen print", colorCount: 2 }],
+    instruction: "Tyrone, create the Spring Kickoff quote for Acme Soccer Club exactly as previewed.",
+    ...overrides,
+  };
+}
+
+function memory() {
+  const records = new Map<string, IntakeRecord>();
+  const events: Array<IntakeEvent & { intakeId: string }> = [];
+  const drafts = new Map<string, { id: string; status: string; revision: number; draft: AiQuoteDraftData }>();
+  const rows = new Map<string, HandoffRow>();
+  let seq = 0;
+  const tx: IntakeTx = {
+    async findBySource(kind, ref) { return [...records.values()].find((r) => r.sourceKind === kind && r.sourceRef === ref) ?? null; },
+    async findByReference(reference) { return [...records.values()].find((r) => r.reference === reference) ?? null; },
+    async findById(id) { return records.get(id) ?? null; },
+    async insert(rec) { const r = { ...rec, id: `i${++seq}`, createdAt: NOW, updatedAt: NOW } as IntakeRecord; records.set(r.id, r); return r; },
+    async update(r) { records.set(r.id, r); return r; },
+    async addEvent(intakeId, e) { events.push({ ...e, intakeId, createdAt: NOW }); return true; },
+    async hasEvent() { return false; },
+    async getDraft(id) { const d = drafts.get(id); return d ? { id: d.id, status: d.status, revision: d.revision } : null; },
+    async createDraft(input) { const d = { id: `d${++seq}`, status: "draft", revision: 1, draft: input.draft }; drafts.set(d.id, d); return { id: d.id, status: d.status, revision: d.revision }; },
+    async updateDraftIfRevision() { return null; },
+  };
+  const store: IntakeStore = {
+    async run(_k, fn) { return fn(tx); },
+    async list() { return [...records.values()]; },
+    async get(id) {
+      const record = records.get(id); if (!record) return null;
+      return { record, events: events.filter((e) => e.intakeId === id), draft: null };
+    },
+  };
+  const ledger: HandoffLedger = {
+    async get(intakeId, mode) { return [...rows.values()].find((r) => r.intakeId === intakeId && r.mode === mode) ?? null; },
+    async getLive() { return null; },
+    async claim() { throw new Error("generic claim must not be used by the direct path"); },
+    async claimDirect(input, max) {
+      // No await between check and insert: atomic like the advisory-locked SQL version.
+      const mine = [...rows.values()].find((r) => r.intakeId === input.intakeId && r.mode === "direct");
+      if (mine) return { claimed: false, existing: mine, capReached: false };
+      if ([...rows.values()].filter((r) => r.mode === "direct").length >= max) return { claimed: false, existing: null, capReached: true };
+      const row: HandoffRow = { ...input, mode: "direct", id: `h${++seq}`, status: "claimed", resultQuoteId: null, resultVisualId: null, error: null, createdAt: "2026-12-07T16:00:00.000Z", updatedAt: "2026-12-07T16:00:00.000Z" };
+      rows.set(row.id, row);
+      return { claimed: true, row };
+    },
+    async complete(id, result) { const r = rows.get(id)!; Object.assign(r, { status: "created", resultQuoteId: result.quoteId, resultVisualId: result.visualId }); return r; },
+    async markUnknown(id, error) { Object.assign(rows.get(id)!, { status: "unknown", error }); },
+    async resolveUnknown(id, result) { const r = rows.get(id)!; Object.assign(r, { status: "created", resultQuoteId: result.quoteId, resultVisualId: result.visualId }); return r; },
+    async latestReview() { return null; },
+    async release(id) { rows.delete(id); },
+    async addEvent(intakeId, kind, actor, detail) { events.push({ intakeId, kind: kind as IntakeEvent["kind"], actor, detail, messageRef: null, createdAt: NOW }); },
+  };
+  return { records, events, drafts, rows, store, ledger };
+}
+
+interface Opts {
+  env?: NodeJS.ProcessEnv; evidence?: SafeStateEvidence | null; enabled?: boolean;
+  trust?: { createdByEmail: string | null; active?: boolean; revoked?: boolean; scopes?: string[] } | null;
+  writer?: "succeed" | "reject" | "uncertain"; status?: { id: string; name: string } | null;
+  customerName?: string; contactName?: string; price?: { value: number };
+  recent?: { complete: boolean; orders: PilotCandidate[] };
+}
+
+function harness(o: Opts = {}) {
+  const m = memory();
+  const calls = { write: [] as string[], verify: 0, build: 0, statusReads: 0 };
+  const writer: LiveQuoteWriter = {
+    mode: "live",
+    async createQuote(req) {
+      calls.write.push(req);
+      if (o.writer === "reject") throw new WriterRejectedError("bad request");
+      if (o.writer === "uncertain") throw new Error("socket hang up");
+      return { quoteId: `q${calls.write.length}`, visualId: 30000 + calls.write.length };
+    },
+  };
+  const deps: DirectDeps = {
+    enabled: () => o.enabled ?? true,
+    env: () => o.env ?? OPEN_ENV,
+    evidence: () => (o.evidence === undefined ? EVIDENCE : o.evidence),
+    now: () => new Date(NOW),
+    store: m.store,
+    async consumerTrust(id) {
+      if (o.trust === null) return null;
+      const t = o.trust ?? { createdByEmail: "tyler@mintprintworks.com" };
+      return id === "c-tyrone" || id === "c-other" ? { createdByEmail: t.createdByEmail, active: t.active ?? true, revoked: t.revoked ?? false, scopes: t.scopes ?? [PREVIEW_SCOPE, CREATE_SCOPE] } : null;
+    },
+    async verifyCustomer(sel: AiQuoteCustomerCandidate) {
+      calls.verify++;
+      return { ...sel, companyName: o.customerName ?? "Acme Soccer Club", contactName: o.contactName ?? "Pat Rivera" };
+    },
+    async buildDraft(facts, selected) {
+      calls.build++;
+      return {
+        customerQuery: facts.companyCustomerName ?? "", contactQuery: facts.contactName, customerCandidates: [], selectedCustomer: selected,
+        nickname: facts.nickname!, dueDate: facts.dueDate, markup: 1.75, garmentPriceBasis: "regular", customerNote: "", productionNote: facts.productionNote,
+        garments: facts.garments.map((g, i) => ({ id: `g${i}`, ...g, productOptions: [], selectedProduct: { vendor: "sanmar", styleName: g.style, brand: g.brand, title: "Tee", color: g.color, garmentCost: 3.1, image: null } as never })),
+        decorations: facts.decorations.map((d, i) => ({ id: `d${i}`, ...d, matrixId: "m", matrixColumnIndex: 1 })),
+        pricing: [{ garmentId: "g0", quantity: 50, garmentCost: 3.1, garmentMarkup: 5.43, decorationCost: 4, unitPrice: 9.43, total: 471.5 }],
+        uncertainties: [], warnings: [],
+      } as AiQuoteDraftData;
+    },
+    handoff: {
+      enabled: () => o.enabled ?? true,
+      async loadIntake(id) {
+        const r = m.records.get(id); if (!r) return null;
+        const d = r.draftId ? m.drafts.get(r.draftId) : undefined;
+        return { record: r, draft: d ? { id: d.id, status: d.status, revision: d.revision, draft: d.draft } : null };
+      },
+      async verifyCustomerContact() { return { code: "customer_contact", ok: true, message: "unique in mirror" }; },
+      async prepare(draftId, _rev, productionDueAt) {
+        const d = m.drafts.get(draftId)!;
+        const price = o.price?.value ?? 9.43;
+        const fresh = { ...d.draft, pricing: d.draft.pricing.map((p) => ({ ...p, unitPrice: price, total: Math.round(price * p.quantity * 100) / 100 })) };
+        const mutation = productionDueAt ? quoteCreateMutation({
+          contactId: fresh.selectedCustomer!.contactId!, customerDueAt: fresh.dueDate!, dueAt: productionDueAt, nickname: fresh.nickname,
+          productionNote: "Front — Screen print — 2 color",
+          lineItemGroups: [{ position: 1, lineItems: [{ position: 1, itemNumber: "ST350", productId: "p1", description: "Tee", color: "Maroon", price, markupPercentage: 175, productStatus: null, sizes: [{ size: "size_m", count: 20 }, { size: "size_l", count: 30 }] } as never],
+            imprints: [{ details: "Front — Screen print — 2 color", pricingMatrixColumnId: "col-2" }] }],
+        }) : null;
+        return { freshDraft: fresh, mutation };
+      },
+      async productionDueAt() { return null; },
+      safeStateEvidence: () => (o.evidence === undefined ? EVIDENCE : o.evidence),
+      liveGateBlockers: () => [],
+      now: () => Date.parse(NOW),
+      ledger: m.ledger,
+    },
+    writer,
+    reader: {
+      async recentOrders() { return o.recent ?? { complete: true, orders: [] }; },
+      async quoteStatus() { calls.statusReads++; return o.status === undefined ? { id: "23946", name: "Quote" } : o.status; },
+    },
+    newReference: () => "QI-D1RECT",
+  };
+  return { deps, m, calls };
+}
+
+const approve = (p: DirectPreview, extra: Record<string, unknown> = {}) => ({
+  requestRef: "tyrone-req-0001", previewDigest: p.preview!.requestDigest, previewTotal: p.preview!.total,
+  instruction: "Yes, create it.", ...extra,
+});
+
+async function rejects(p: Promise<unknown>, re: RegExp) {
+  await assert.rejects(p, (e: unknown) => e instanceof IntakeError && re.test(e.message));
+}
+
+// ── Intake + preview (read-only except the Hub draft) ──────────────────────
+
+test("preview: real customer, exact ids, Hub draft only, no Printavo write", async () => {
+  const h = harness();
+  const p = await previewDirectQuote(h.deps, TYRONE, request());
+  assert.equal(p.outcome, "previewed");
+  assert.equal(p.readyToCreate, true, JSON.stringify(p.createBlockers));
+  assert.equal(p.preview!.total, "471.50");
+  assert.equal(p.preview!.productionDueAt, "2026-12-16T17:00:00-05:00", "default: 2 calendar days earlier, 5 p.m. Eastern");
+  assert.equal(h.calls.write.length, 0);
+  assert.equal(h.m.drafts.size, 1);
+  const rec = [...h.m.records.values()][0]!;
+  assert.equal(rec.sourceKind, "direct_request");
+  assert.equal(rec.synthetic, false);
+  const audit = h.m.events.find((e) => e.kind === "direct_requested")!;
+  assert.equal(audit.detail!.consumerId, "c-tyrone");
+  assert.equal(audit.detail!.scope, PREVIEW_SCOPE);
+  assert.match(String(audit.detail!.instruction), /Spring Kickoff/);
+  assert.ok(h.m.events.some((e) => e.kind === "direct_preview"));
+});
+
+test("preview: explicit production due time is used as given", async () => {
+  const h = harness();
+  const p = await previewDirectQuote(h.deps, TYRONE, request({ productionDueAt: "2026-12-15T12:00:00-05:00" }));
+  assert.equal(p.preview!.productionDueAt, "2026-12-15T12:00:00-05:00");
+});
+
+test("preview: missing details are refused by the schema (no draft)", async () => {
+  for (const drop of ["customerDueDate", "contact", "garments", "decorations", "instruction"]) {
+    const h = harness();
+    const r = request(); delete (r as Record<string, unknown>)[drop];
+    await assert.rejects(previewDirectQuote(h.deps, TYRONE, r));
+    assert.equal(h.m.drafts.size, 0, drop);
+  }
+});
+
+test("preview: customer or contact name mismatch with the mirror is refused", async () => {
+  await rejects(previewDirectQuote(harness({ customerName: "Acme Soccer Club North" }).deps, TYRONE, request()), /not "Acme Soccer Club"/);
+  await rejects(previewDirectQuote(harness({ contactName: "Pat Rivers" }).deps, TYRONE, request()), /not "Pat Rivera"/);
+});
+
+test("preview: a past production date blocks create", async () => {
+  const h = harness();
+  const p = await previewDirectQuote(h.deps, TYRONE, request({ customerDueDate: "2026-12-08" }));
+  assert.equal(p.readyToCreate, false);
+  assert.ok(p.createBlockers.some((b) => /already passed/.test(b)));
+});
+
+test("preview: same requestRef + same details is idempotent; different details refused", async () => {
+  const h = harness();
+  const a = await previewDirectQuote(h.deps, TYRONE, request());
+  const b = await previewDirectQuote(h.deps, TYRONE, request({ instruction: "different words, same facts" }));
+  assert.equal(b.outcome, "duplicate");
+  assert.equal(b.intakeId, a.intakeId);
+  assert.equal(h.m.drafts.size, 1);
+  await rejects(previewDirectQuote(h.deps, TYRONE, request({ nickname: "Other Job" })), /already used/);
+  await rejects(previewDirectQuote(h.deps, { ...TYRONE, consumerId: "c-other" }, request()), /different assistant token/);
+});
+
+test("payload digest ignores key order and the free-text instruction", () => {
+  const r = request();
+  const reordered = { instruction: "x", decorations: r.decorations, garments: r.garments, nickname: r.nickname, requestRef: "zzzzzz", customerDueDate: r.customerDueDate, contact: r.contact, customer: r.customer };
+  assert.equal(payloadDigest(r as never), payloadDigest(reordered as never));
+});
+
+// ── Trusted authorization ──────────────────────────────────────────────────
+
+test("authorization: no token, external tier, wildcard, or missing scope are refused", async () => {
+  const h = harness();
+  await rejects(previewDirectQuote(h.deps, { ...TYRONE, consumerId: null }, request()), /token-authenticated/);
+  await rejects(previewDirectQuote(h.deps, { ...TYRONE, tier: "external" }, request()), /internal-tier/);
+  await rejects(previewDirectQuote(h.deps, { ...TYRONE, scopes: ["*"] }, request()), /wildcard/);
+  await rejects(previewDirectQuote(h.deps, { ...TYRONE, scopes: ["submit_quote_intake", "answer_quote_intake"] }, request()), /preview_direct_quote/);
+  const p = await previewDirectQuote(h.deps, TYRONE, request());
+  await rejects(createUnsentQuote(h.deps, { ...TYRONE, scopes: [PREVIEW_SCOPE] }, approve(p)), /create_unsent_quote/);
+  await rejects(createUnsentQuote(h.deps, { ...TYRONE, scopes: ["*", CREATE_SCOPE] }, approve(p)), /wildcard/);
+  assert.equal(h.calls.write.length, 0);
+});
+
+test("authorization: preview-only token sees the missing create scope as a blocker", async () => {
+  const p = await previewDirectQuote(harness().deps, { ...TYRONE, scopes: [PREVIEW_SCOPE] }, request());
+  assert.equal(p.readyToCreate, false);
+  assert.ok(p.createBlockers.some((b) => /create_unsent_quote/.test(b)));
+});
+
+test("authorization: token not created by the approver, revoked, or a different consumer is refused", async () => {
+  for (const [trust, re] of [
+    [{ createdByEmail: "someone@else.com" }, /approved requester/],
+    [{ createdByEmail: "tyler@mintprintworks.com", revoked: true }, /not active/],
+    [{ createdByEmail: "tyler@mintprintworks.com", scopes: ["*"] }, /Wildcard/],
+  ] as const) {
+    const h = harness({ trust });
+    const p = await previewDirectQuote(h.deps, TYRONE, request());
+    await rejects(createUnsentQuote(h.deps, TYRONE, approve(p)), re);
+    assert.equal(h.calls.write.length, 0);
+    assert.ok(h.m.events.some((e) => e.kind === "direct_create_refused"));
+  }
+  const h = harness();
+  const p = await previewDirectQuote(h.deps, TYRONE, request());
+  await rejects(createUnsentQuote(h.deps, { ...TYRONE, consumerId: "c-other" }, approve(p)), /Only the assistant token that previewed/);
+  assert.equal(h.calls.write.length, 0);
+});
+
+// ── Capability switch defaults OFF ─────────────────────────────────────────
+
+test("capability: off by default; missing evidence or production keeps it off", async () => {
+  assert.ok(directGateBlockers({ enabled: () => true, env: () => ({}), evidence: () => EVIDENCE }).some((b) => b.includes(DIRECT_CREATE_FLAG)));
+  assert.ok(directGateBlockers({ enabled: () => true, env: () => ({ [DIRECT_CREATE_FLAG]: "true" }), evidence: () => EVIDENCE }).length === 1, "only the exact value opens it");
+  assert.ok(directGateBlockers({ enabled: () => true, env: () => OPEN_ENV, evidence: () => null }).some((b) => /safe starting-state/.test(b)));
+  assert.ok(directGateBlockers({ enabled: () => false, env: () => OPEN_ENV, evidence: () => EVIDENCE }).some((b) => /development-only/.test(b)));
+  for (const o of [{ env: {} }, { evidence: null }] as Opts[]) {
+    const h = harness(o);
+    const p = await previewDirectQuote(h.deps, TYRONE, request());
+    assert.equal(p.readyToCreate, false);
+    await rejects(createUnsentQuote(h.deps, TYRONE, approve(p)), /Direct creation is off/);
+    assert.equal(h.calls.write.length, 0);
+  }
+  await rejects(previewDirectQuote(harness({ enabled: false }).deps, TYRONE, request()), /development-only/);
+});
+
+// ── Create: explicit request is the approval ───────────────────────────────
+
+test("create: one unsent quote, no status/send ops, goods status unset, Quote read back, audited", async () => {
+  const h = harness();
+  const p = await previewDirectQuote(h.deps, TYRONE, request());
+  const out = await createUnsentQuote(h.deps, TYRONE, approve(p));
+  assert.equal(out.outcome, "created");
+  assert.equal(h.calls.write.length, 1);
+  const req = h.calls.write[0]!;
+  assert.match(req, /^\s*mutation\s*\{\s*quoteCreate\(input:/);
+  assert.doesNotMatch(req, /\bstatus\s*:/);
+  assert.doesNotMatch(req, /statusUpdate|Send|email|invoice/i);
+  assert.match(req, /productStatus:\s*null/);
+  assert.match(req, /dueAt: "2026-12-16T17:00:00-05:00"/);
+  if (out.outcome === "created") { assert.equal(out.status?.name, "Quote"); assert.equal(out.statusWarning, null); }
+  const kinds = h.m.events.map((e) => e.kind);
+  for (const k of ["direct_requested", "direct_preview", "direct_create_authorized", "direct_created", "direct_status_readback"]) assert.ok(kinds.includes(k as never), k);
+  const auth = h.m.events.find((e) => e.kind === "direct_create_authorized")!;
+  assert.equal(auth.detail!.requestDigest, p.preview!.requestDigest);
+  assert.equal(auth.detail!.instruction, "Yes, create it.");
+});
+
+test("create: replay returns the same quote and never writes again", async () => {
+  const h = harness();
+  const p = await previewDirectQuote(h.deps, TYRONE, request());
+  const a = await createUnsentQuote(h.deps, TYRONE, approve(p));
+  const b = await createUnsentQuote(h.deps, TYRONE, approve(p));
+  assert.equal(b.outcome, "duplicate");
+  assert.equal(a.outcome === "created" && b.quoteId, a.outcome === "created" && a.quoteId);
+  assert.equal(h.calls.write.length, 1);
+});
+
+test("create: concurrent calls write at most once", async () => {
+  const h = harness();
+  const p = await previewDirectQuote(h.deps, TYRONE, request());
+  const results = await Promise.allSettled([1, 2, 3].map(() => createUnsentQuote(h.deps, TYRONE, approve(p))));
+  assert.equal(h.calls.write.length, 1);
+  assert.ok(results.some((r) => r.status === "fulfilled"));
+});
+
+test("create: trial cap allows one direct quote across requests", async () => {
+  const h = harness();
+  const p1 = await previewDirectQuote(h.deps, TYRONE, request());
+  await createUnsentQuote(h.deps, TYRONE, approve(p1));
+  const p2 = await previewDirectQuote(h.deps, TYRONE, request({ requestRef: "tyrone-req-0002", nickname: "Second Job" }));
+  await rejects(createUnsentQuote(h.deps, TYRONE, approve(p2, { requestRef: "tyrone-req-0002" })), /trial limit/);
+  assert.equal(h.calls.write.length, 1);
+});
+
+test("create: digest or total that differ from the current request are refused", async () => {
+  const h = harness();
+  const p = await previewDirectQuote(h.deps, TYRONE, request());
+  await rejects(createUnsentQuote(h.deps, TYRONE, approve(p, { previewDigest: "0".repeat(64) })), /differs from the preview/);
+  await rejects(createUnsentQuote(h.deps, TYRONE, approve(p, { previewTotal: "1.00" })), /differs from the preview|total changed/);
+  const price = { value: 9.43 };
+  const h2 = harness({ price });
+  const p2 = await previewDirectQuote(h2.deps, TYRONE, request());
+  price.value = 9.99;
+  await rejects(createUnsentQuote(h2.deps, TYRONE, approve(p2)), /differs from the preview|total changed/);
+  assert.equal(h.calls.write.length + h2.calls.write.length, 0);
+});
+
+test("create: unknown request reference is refused", async () => {
+  const h = harness();
+  await rejects(createUnsentQuote(h.deps, TYRONE, { requestRef: "never-previewed", previewDigest: "a".repeat(64), previewTotal: "1.00", instruction: "create" }), /No previewed direct request/);
+});
+
+test("create: definitive rejection releases the claim; nothing recorded as created", async () => {
+  const h = harness({ writer: "reject" });
+  const p = await previewDirectQuote(h.deps, TYRONE, request());
+  await rejects(createUnsentQuote(h.deps, TYRONE, approve(p)), /refused the request before creating/);
+  assert.equal(h.m.rows.size, 0);
+  assert.ok(h.m.events.some((e) => e.kind === "direct_rejected"));
+});
+
+test("create: uncertain result is locked, reconciled read-only, never retried", async () => {
+  const h = harness({ writer: "uncertain" });
+  const p = await previewDirectQuote(h.deps, TYRONE, request());
+  await rejects(createUnsentQuote(h.deps, TYRONE, approve(p)), /uncertain result and is locked/);
+  await rejects(createUnsentQuote(h.deps, TYRONE, approve(p)), /uncertain result and is locked until reconciled/);
+  assert.equal(h.calls.write.length, 1);
+  const row = [...h.m.rows.values()][0]!;
+  assert.equal(row.status, "unknown");
+});
+
+test("create: uncertain result resolved when exactly one matching quote exists", async () => {
+  const h = harness({ writer: "uncertain", recent: { complete: true, orders: [
+    { id: "q-found", visualId: 31234, kind: "quote", nickname: "Spring Kickoff", customerId: "900001", contactId: "800001", createdAt: "2026-12-07T16:00:05Z", statusName: "Quote" },
+    { id: "q-old", visualId: 20000, kind: "quote", nickname: "Spring Kickoff", customerId: "900001", contactId: "800001", createdAt: "2025-01-01T00:00:00Z", statusName: "Quote" },
+  ] } });
+  const p = await previewDirectQuote(h.deps, TYRONE, request());
+  const out = await createUnsentQuote(h.deps, TYRONE, approve(p));
+  assert.equal(out.outcome, "created");
+  assert.equal(out.outcome === "created" && out.quoteId, "q-found");
+  assert.equal(h.calls.write.length, 1);
+});
+
+test("create: a status other than Quote is reported and never changed", async () => {
+  const h = harness({ status: { id: "1", name: "Approved" } });
+  const p = await previewDirectQuote(h.deps, TYRONE, request());
+  const out = await createUnsentQuote(h.deps, TYRONE, approve(p));
+  assert.equal(out.outcome, "created");
+  assert.match(out.outcome === "created" ? out.statusWarning ?? "" : "", /not the required "Quote".*did not change/);
+  assert.equal(h.calls.write.length, 1, "no follow-up status write");
+});
+
+// ── Tool registration ──────────────────────────────────────────────────────
+
+test("tools: both need explicit scopes, internal tier, never cached; refusals come back as data", async () => {
+  const h = harness({ env: {} });
+  const tools = createDirectQuoteTools(() => h.deps);
+  assert.deepEqual(tools.map((t) => t.name), [PREVIEW_SCOPE, CREATE_SCOPE]);
+  for (const t of tools) {
+    assert.equal(t.requiresExplicitScope, true);
+    assert.deepEqual(t.allowedTiers, ["internal"]);
+    assert.equal(t.cacheTtlSeconds, 0);
+  }
+  const preview = (await tools[0]!.handler(request(), { ...TYRONE, rateLimitPerMin: 60 })) as DirectPreview;
+  const created = (await tools[1]!.handler(approve(preview), { ...TYRONE, rateLimitPerMin: 60 })) as { outcome: string; message: string };
+  assert.equal(created.outcome, "rejected");
+  assert.match(created.message, /Direct creation is off/);
+  assert.equal(h.calls.write.length, 0);
+});

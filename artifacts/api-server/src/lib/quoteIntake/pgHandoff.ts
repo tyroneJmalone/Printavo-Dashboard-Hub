@@ -65,6 +65,20 @@ export function createPgHandoffLedger(): HandoffLedger {
     async addEvent(intakeId, kind, actor, detail) {
       await db.insert(quoteIntakeEventsTable).values({ intakeId, kind, actor, detail, messageRef: null });
     },
+    // Serialized by a transaction-scoped advisory lock so the trial cap and
+    // the per-intake uniqueness hold under concurrent calls.
+    async claimDirect(input, max) {
+      return db.transaction(async (trx) => {
+        await trx.execute(sql`select pg_advisory_xact_lock(hashtext('quote_intake_direct_claim'))`);
+        const [mine] = await trx.select().from(t).where(and(eq(t.intakeId, input.intakeId), eq(t.mode, "direct"))).limit(1);
+        if (mine) return { claimed: false as const, existing: toRow(mine), capReached: false };
+        const [{ n }] = await trx.select({ n: sql<number>`count(*)::int` }).from(t).where(eq(t.mode, "direct"));
+        if ((n ?? 0) >= max) return { claimed: false as const, existing: null, capReached: true };
+        const [inserted] = await trx.insert(t).values({ ...input, mode: "direct", status: "claimed" }).onConflictDoNothing().returning();
+        if (!inserted) return { claimed: false as const, existing: null, capReached: false };
+        return { claimed: true as const, row: toRow(inserted) };
+      });
+    },
   };
 }
 

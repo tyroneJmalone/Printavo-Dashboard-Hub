@@ -3,6 +3,8 @@ import { getQuoteIntakeService, IntakeError } from "./index";
 import { answerIntakeSchema, missiveCommentEvidenceSchema, submitIntakeSchema, type IntakeRecord, type SourceVerification } from "./types";
 import type { IntakeOutcome, IntakeService } from "./service";
 import { liveAssistantVerifierDeps, verifyAssistantComment, type AssistantVerifierDeps } from "./missiveHandoff";
+import { CREATE_SCOPE, PREVIEW_SCOPE, createUnsentQuote, directCreateSchema, directPreviewSchema, previewDirectQuote, type DirectDeps } from "./directQuote";
+import { createPgDirectDeps } from "./pgDirect";
 
 /**
  * Assistant-facing quote intake tools (development only, synthetic only).
@@ -133,4 +135,38 @@ export function createQuoteIntakeTools(deps: QuoteIntakeToolDeps = liveDeps): Co
   ];
 }
 
-export const QUOTE_INTAKE_TOOLS: ContextTool[] = createQuoteIntakeTools();
+/**
+ * Direct unsent-quote tools (development only). Each needs its own explicit
+ * scope; a wildcard token never gets them, and no existing token is granted
+ * them automatically. Create stays off until every gate in directQuote.ts passes.
+ */
+export function createDirectQuoteTools(deps: () => DirectDeps = (() => { let d: DirectDeps | null = null; return () => (d ??= createPgDirectDeps()); })()): ContextTool[] {
+  return [
+    {
+      name: PREVIEW_SCOPE,
+      title: "Preview a quote for a real customer (development only)",
+      description:
+        "Build a priced preview from an explicit, complete quote request: exact Printavo customer and contact ids and names, nickname, customer due date, garments (style, color, sizes) and decorations. Verifies the customer and contact in the Printavo mirror and prices with the existing Hub rules. Its only write is a Hub intake and a Hub AI Quote Draft; nothing is written to Printavo or sent. Idempotent on requestRef. Returns the request digest and total that a later create_unsent_quote call must echo.",
+      schema: directPreviewSchema,
+      allowedTiers: ["internal"],
+      isAction: true,
+      requiresExplicitScope: true,
+      cacheTtlSeconds: 0,
+      handler: (args, caller) => guarded(() => previewDirectQuote(deps(), caller, args)),
+    },
+    {
+      name: CREATE_SCOPE,
+      title: "Create one unsent Printavo quote from an approved preview (development only)",
+      description:
+        "Create exactly one unsent Printavo quote for a previewed request. Your explicit call, echoing the preview's requestDigest and total, is the requester's approval. The Hub re-checks every gate (capability switch, Printavo safe-state evidence, trusted token, exact digest and total, customer, pricing, production date) and never sets a status, sends email or routes to Purchasing. A duplicate call returns the existing quote; an uncertain result is locked, never retried. Currently off by default.",
+      schema: directCreateSchema,
+      allowedTiers: ["internal"],
+      isAction: true,
+      requiresExplicitScope: true,
+      cacheTtlSeconds: 0,
+      handler: (args, caller) => guarded(() => createUnsentQuote(deps(), caller, args)),
+    },
+  ];
+}
+
+export const QUOTE_INTAKE_TOOLS: ContextTool[] = [...createQuoteIntakeTools(), ...createDirectQuoteTools()];

@@ -54,7 +54,9 @@
     "printscope:pilot-browser-cleanup": "node ./printscope-pilot-browser-seed.mjs --cleanup",
     "test:printscope-retention-integration": "node ./test-printscope-retention-integration.mjs",
     "test:printscope-review-history-integration": "node ./test-printscope-review-history-integration.mjs",
-    "harness:quote-intake-voice": "node ./run-quote-intake-voice-harness.mjs"
+    "harness:quote-intake-voice": "node ./run-quote-intake-voice-harness.mjs",
+    "test:quote-intake-direct": "node ./test-quote-intake-direct.mjs",
+    "probe:quote-intake-direct": "NODE_ENV=development node ./probe-quote-intake-direct.mjs"
   },
   "dependencies": {
     "@clerk/express": "^2.1.42",

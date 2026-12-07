@@ -112,7 +112,8 @@ export interface HandoffRow {
   updatedAt: string;
 }
 
-export type HandoffMode = "mock" | "live";
+/** direct = the explicit-request path (one write per intake, capped trial count). */
+export type HandoffMode = "mock" | "live" | "direct";
 
 export interface HandoffLedger {
   get(intakeId: string, mode: HandoffMode): Promise<HandoffRow | null>;
@@ -130,6 +131,12 @@ export interface HandoffLedger {
   /** Only for a definitive rejection before anything could have been created. */
   release(id: string): Promise<void>;
   addEvent(intakeId: string, kind: string, actor: string, detail: Record<string, unknown>): Promise<void>;
+  /**
+   * Direct path only: atomically claims (intake, "direct") unless a row exists,
+   * or unless `max` direct rows already exist across all intakes (trial cap).
+   */
+  claimDirect?(row: Pick<HandoffRow, "intakeId" | "draftId" | "draftRevision" | "requestDigest" | "requestPreview" | "actor">, max: number):
+    Promise<{ claimed: true; row: HandoffRow } | { claimed: false; existing: HandoffRow | null; capReached: boolean }>;
 }
 
 export class WriterRejectedError extends Error {}
