@@ -10,9 +10,12 @@ Tyler asks for a quote in one of two ways:
 
 1. **By voice.** An approved assistant turns the spoken request into a small
    structured hand-in with a stable request reference.
-2. **By flagging his own work email in Missive.** The assistant hands in the
-   facts plus the Missive conversation id and message id. Only
-   `tyler@mintprintworks.com` flags are accepted.
+2. **By an internal comment in a Missive work conversation**, for example
+   "Tyrone, please create a quote" followed by labeled lines
+   (`Customer:`, `Contact:`, `Style:`, `Color:`, `Qty:`, `Sizes: S 8, M 14`,
+   `Decoration: Front, Screen print, 2 colors`, `Due: 2026-12-30`,
+   `Reorder of:`, `Changes:`, `Same as before: yes`). See
+   "Missive handoff" below.
 
 The Hub then:
 
@@ -25,8 +28,8 @@ The Hub then:
   `tyler@mintprintworks.com`, with the subject `New quote request | <short job name>`
   and the request reference (for example `QI-A1B2C3`) in the body;
 - applies a later answer to the **same request and the same draft**. A replayed
-  answer, or a duplicate hand-in, is recorded and ignored. An answer from a
-  different email thread is refused;
+  answer, or a duplicate hand-in, is ignored. An answer from a different
+  conversation is refused;
 - when everything is known, **hands off to the existing AI Quote Drafts
   review** as a normal draft. The usual review, pricing, customer verification
   and the typed `CONFIRM QUOTE` step stay exactly as they are.
@@ -34,6 +37,63 @@ The Hub then:
 Email and reply text is **reference data only**. Phrases such as "approved",
 "go ahead" or "send the quote" are logged as reference-only notices and change
 nothing.
+
+## Missive handoff (December 7, 2026)
+
+The earlier "flagged email" source was retired. The only Missive source is now
+an **internal comment by the verified account owner** (Tyler) in one
+**explicitly selected** work conversation.
+
+What counts:
+
+- **A new request**: Tyler's own comment with a line addressed to Tyrone asking
+  for a quote ("Tyrone, create a quote", "@Tyrone please make a quote", "Hi
+  Tyrone: draft a new quote"). A mention such as "did Tyrone create a quote?" or
+  "Tyrone, don't create a quote" does not count.
+- **An answer**: Tyler's own later comment in the **same conversation** that
+  includes **exactly one** request reference (`QI-XXXXXX`).
+
+What never counts: labels (including the private @Tyrone label, which the Hub
+cannot see and does not use), other teammates' or customers' comments, quoted
+lines (`>`), email messages and headers, display names, comments older than 7
+days or written before December 7, 2026, comments from another conversation,
+and comments with two different references.
+
+Identity is the comment author's **Missive user id** as returned by the
+connection, compared with the owner's own user id. Names and email text are
+never used.
+
+Comment text is **quote information only**: labeled lines fill in fields, the
+rest is kept as reference text, and anything it asks for (send, approve, go
+ahead) is ignored and logged. Parsing is fixed rules, with no AI; a label the
+Hub cannot read (for example `Sizes: a few smalls`) is listed as "could not
+read" instead of guessed.
+
+Two paths, and which one works:
+
+- **Direct path (works in development, needs one live check):** on the Quote
+  Intake page an admin pastes one Missive conversation link or ID and presses
+  **Check comments**. The Hub confirms the conversation is already in Hub
+  correspondence and that this admin is allowed to read it, then reads only
+  that conversation's recent comments through the **existing** Missive
+  connection (read-only). It finds which existing connection belongs to Tyler
+  by asking Missive "who am I" for each one. If none of them is Tyler's, it
+  stops with a clear message and reads nothing. Each check is one manual
+  action; nothing scans in the background and the hourly automation is not
+  involved.
+- **Assistant path (fallback):** the existing scoped assistant tools accept a
+  `missiveComment` evidence block (conversation id, comment id, author user id,
+  created time, text) from an authorized reader such as Dot. The Hub checks the
+  author id against Tyler's Missive id in its own directory copy, checks the
+  wording and age, and compares with its own copy of the comment if it has one
+  (a mismatch is refused). The history shows whether the comment was
+  "matched against the Hub's own copy" or only "author id matched".
+
+Duplicates: one request per conversation. Re-checking the same conversation,
+two checks at the same time, or a replayed assistant hand-in change nothing. A
+second request comment in the same conversation points back to the open
+request. Manual draft edits, exact customer and prior-job matching and Hub-only
+reorder approval are unchanged.
 
 ## Reorders
 
@@ -94,16 +154,45 @@ never overwrites a human edit.
 ## Where to see it
 
 Development Hub, admin only: **Quoting → Quote Intake (dev)**
-(`/ai-quotes/intake`). "Run synthetic demo" replays the scripted voice and
-email hand-ins. Running it twice shows every repeat being ignored.
+(`/ai-quotes/intake`). "Run synthetic demo" replays the scripted voice
+hand-ins and synthetic Missive conversations (shaped like what the connection
+returns). Running it twice shows every repeat being ignored. "Check one
+Missive conversation" is the direct path described above.
 
 ## Tests
 
-- `pnpm --filter @workspace/api-server run test:quote-intake` — 13 tests with
-  in-memory storage; the database module is blocked.
+- `pnpm --filter @workspace/api-server run test:quote-intake` — 22 tests with
+  in-memory storage; the database, Missive client and mailbox permission
+  modules are blocked, and the Missive reader is tested with a stubbed
+  transport.
 - `pnpm --filter @workspace/api-server run test:quote-intake-db` — the real
   Postgres store, unique indexes and locks, inside a transaction that is always
   rolled back.
+
+## Simulated voice test (Dec 7, 2026)
+
+`pnpm --filter @workspace/api-server run harness:quote-intake-voice` runs the
+Soccer Palooza voice payload against the **development** database. It first
+proves unauthorized callers are refused, then hands the exact payload in
+through the tool's own checks, replays it, and reads everything back. It is
+labeled a simulated hand-in because no assistant token exists in development.
+Re-running it only adds "duplicate" results; it never creates a second request.
+
+### Giving an assistant access for a real end-to-end test
+
+1. An admin signs in to the **development** Hub and creates a consumer in
+   **Settings → AI context**: internal tier, scopes exactly
+   `submit_quote_intake` and `answer_quote_intake` (no `*`), and a low rate limit.
+2. The token is shown once. The admin pastes it directly into the assistant's
+   own secret store or connector settings. It is never pasted into chat, email,
+   documents or code.
+3. The assistant reaches the development Hub through its URL at
+   `/api/context/mcp`. The development URL is private and only works while the
+   API server is running. If the assistant runs outside Replit, use a
+   development external access token rather than making the development URL
+   public.
+4. After the test, revoke the consumer in Settings → AI context. A published
+   deployment never exposes these tools, even with a valid token.
 
 ## Printavo: what must be verified before any live test
 
@@ -140,5 +229,8 @@ separate, approved test. Before it:
 3. Separately decide whether to connect real customer and prior-job lookups
    (today they are synthetic).
 4. Separately decide on a real assistant token (explicit scopes only).
-5. Sending the clarification email, or watching a mailbox, would each be a
-   separate decision. Neither exists in this pass.
+5. Sending the clarification email, posting Missive comments, or watching a
+   mailbox would each be a separate decision. None exists in this pass.
+6. One controlled, signed-in development check of a single Missive
+   conversation, to confirm which existing connection is Tyler's and that his
+   comment author id matches.

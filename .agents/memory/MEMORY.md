@@ -111,4 +111,4 @@
 - [QuickBooks boundaries & legal drafts](quickbooks-sandbox-boundaries.md) — sandbox dev-only; real-file Chipply checks need a separate OFF-by-default switch; legal drafts state only verified practices.
 - [Browserbase report-browser pilot](browserbase-report-browser.md) — always send recording/log/captcha false; Hub enforces profile expiry; exact-ID links, inspect first; result selection is single-use and stops before the report.
 - [Chipply Checks draft edits](chipply-check-draft-edits.md) — review≠approval; edits overlay source; per-record validation holds; uncertain lock persisted before send.
-- [Quote intake policy](quote-intake-policy.md) — dev-only voice/flagged-email intake: reference-only email, Hub-bound reorder approval, explicit-scope tools, no live writes.
+- [Quote intake policy](quote-intake-policy.md) — dev-only voice/owner-Missive-comment intake: author-id identity, no labels, Hub-bound reorder approval, no live writes.

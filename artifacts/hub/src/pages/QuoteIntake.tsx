@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
 import { formatDistanceToNow } from "date-fns";
 import {
-  AlertTriangle, ArrowLeft, CheckCircle2, ChevronRight, Clock, FlaskConical, Inbox, Loader2, Mail, Mic, ShieldCheck,
+  AlertTriangle, ArrowLeft, CheckCircle2, ChevronRight, Clock, FlaskConical, Inbox, Loader2, MessageSquare, Mic, ShieldCheck,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { useStaff } from "@/components/auth/StaffGate";
@@ -23,7 +23,7 @@ interface MissingItem { code: string; message: string; answerableByEmail: boolea
 interface IntakeRecord {
   id: string;
   reference: string;
-  sourceKind: "voice" | "missive_flag";
+  sourceKind: "voice" | "missive_comment";
   sourceRef: string;
   threadRef: string | null;
   synthetic: boolean;
@@ -53,6 +53,30 @@ interface IntakeRecord {
   createdAt: string;
 }
 interface IntakeEvent { kind: string; messageRef: string | null; actor: string; detail: Record<string, unknown> | null; createdAt: string }
+interface MissiveCheckResult {
+  conversationId: string;
+  owner: { userId: string; email: string };
+  verificationMethod: string;
+  commentsRead: number;
+  results: Array<{
+    commentId: string;
+    createdAt: string;
+    decision: "request" | "answer" | "ignored";
+    reason: string | null;
+    outcome: string | null;
+    intakeReference: string | null;
+    intakeId: string | null;
+    draftAction: string | null;
+    unreadable: string[];
+    message: string | null;
+  }>;
+}
+const VERIFICATION_LABEL: Record<string, string> = {
+  hub_connector: "Hub read the comment through the Missive connection; author matched the owner",
+  assistant_mirror_confirmed: "Assistant hand-in, matched against the Hub's own copy of the comment",
+  assistant_attested: "Assistant hand-in; author id matched the owner, comment not yet in the Hub's copy",
+  synthetic_connector: "Synthetic connector-shaped test comment",
+};
 interface DemoStep { label: string; outcome: string; reference: string | null; draftAction: string; detail?: string }
 
 const api = (path: string) => `${import.meta.env.BASE_URL}api/quote-drafts/intake/${path}`;
@@ -70,14 +94,105 @@ function DevBanner() {
       <FlaskConical className="mt-0.5 h-4 w-4 shrink-0" />
       <span>
         Development only, synthetic examples only. Nothing here sends email, contacts a customer or writes to Printavo.
-        Email and reply text is reference data only — it never approves anything.
+        Email and comment text is reference data only — it never approves anything.
       </span>
     </div>
   );
 }
 
 function SourceIcon({ kind }: { kind: IntakeRecord["sourceKind"] }) {
-  return kind === "voice" ? <Mic className="h-3.5 w-3.5" /> : <Mail className="h-3.5 w-3.5" />;
+  return kind === "voice" ? <Mic className="h-3.5 w-3.5" /> : <MessageSquare className="h-3.5 w-3.5" />;
+}
+
+/** Reads ONE conversation the admin picks. No scanning, no labels, nothing posted or sent. */
+function MissiveCheckPanel() {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const [conversation, setConversation] = useState("");
+  const [result, setResult] = useState<MissiveCheckResult | null>(null);
+  const check = useMutation({
+    mutationFn: () => customFetch<MissiveCheckResult>(api("missive/check"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversation }),
+    }),
+    onSuccess: (res) => {
+      setResult(res);
+      void qc.invalidateQueries({ queryKey: ["quote-intake"] });
+    },
+    onError: (err: Error) => toast({ title: "Could not check the conversation", description: err.message, variant: "destructive" }),
+  });
+  return (
+    <div className="bg-[#0f172a] border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
+      <div>
+        <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Check one Missive conversation</div>
+        <p className="text-xs text-slate-400 mt-1">
+          Paste a Missive conversation link or ID. The Hub reads that conversation's recent internal comments only. A request
+          counts when Tyler's own comment asks Tyrone to create a quote; answers are Tyler's comments that include the QI reference.
+          Labels, other people's comments, quoted text and the email itself never count. Nothing is posted or sent.
+        </p>
+      </div>
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => { e.preventDefault(); if (conversation.trim()) check.mutate(); }}
+      >
+        <input
+          value={conversation}
+          onChange={(e) => setConversation(e.target.value)}
+          placeholder="https://mail.missiveapp.com/#inbox/conversations/…"
+          aria-label="Missive conversation link or ID"
+          className="flex-1 min-w-0 rounded-lg bg-[#020617] border border-slate-700 px-3 py-2 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-emerald-500"
+        />
+        <Button type="submit" disabled={check.isPending || !conversation.trim()} className="bg-[#059669] hover:bg-[#047857] text-white shrink-0">
+          {check.isPending ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <MessageSquare className="w-4 h-4 mr-2" />}
+          Check comments
+        </Button>
+      </form>
+      {result && (
+        <div className="text-sm">
+          <p className="text-xs text-slate-500 mb-2">
+            Read {result.commentsRead} recent comment{result.commentsRead === 1 ? "" : "s"} · owner verified as {result.owner.email}
+          </p>
+          {result.results.length === 0 ? (
+            <p className="text-xs text-slate-400">No recent comments in this conversation.</p>
+          ) : (
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-slate-500">
+                  <th className="py-1 pr-3 font-medium">Comment</th>
+                  <th className="py-1 pr-3 font-medium">Counted as</th>
+                  <th className="py-1 font-medium">Result</th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.results.map((r) => (
+                  <tr key={r.commentId} className="border-t border-slate-800 align-top">
+                    <td className="py-1.5 pr-3 text-slate-400 whitespace-nowrap">{new Date(r.createdAt).toLocaleString()}</td>
+                    <td className="py-1.5 pr-3 text-slate-300">{r.decision === "ignored" ? "Not eligible" : r.decision === "request" ? "Quote request" : `Answer to ${r.intakeReference}`}</td>
+                    <td className="py-1.5 text-slate-300">
+                      {r.decision === "ignored" ? (
+                        <span className="text-slate-500">{r.reason}</span>
+                      ) : (
+                        <span className="flex flex-col gap-0.5">
+                          <span>
+                            {(r.outcome ?? "").replace(/_/g, " ")}
+                            {r.intakeId && <> · <Link href={`/ai-quotes/intake/${r.intakeId}`} className="text-emerald-400 hover:underline">{r.intakeReference}</Link></>}
+                            {r.draftAction && r.draftAction !== "none" && <span className="text-emerald-400"> · draft {r.draftAction.replace(/_/g, " ")}</span>}
+                          </span>
+                          {r.message && <span className="text-amber-300">{r.message}</span>}
+                          {r.unreadable.length > 0 && <span className="text-amber-300">Could not read: {r.unreadable.join(", ")}</span>}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function QuoteIntakeList() {
@@ -112,7 +227,7 @@ export function QuoteIntakeList() {
               <Inbox className="text-[#10b981]" size={26} /> Quote Intake
             </h1>
             <p className="text-sm text-slate-400 mt-1">
-              Spoken requests and emails Tyler flags in Missive, handed in by an approved assistant. Complete requests
+              Spoken requests and Tyler's own Missive comments asking Tyrone for a quote. Complete requests
               go to <Link href="/ai-quotes" className="text-emerald-400 hover:underline">AI Quote Drafts</Link> for review.
             </p>
           </div>
@@ -122,6 +237,7 @@ export function QuoteIntakeList() {
           </Button>
         </div>
         <DevBanner />
+        <MissiveCheckPanel />
 
         {steps && (
           <div className="bg-[#0f172a] border border-slate-800 rounded-2xl p-4">
@@ -158,7 +274,7 @@ export function QuoteIntakeList() {
                       <span className="font-mono text-xs text-slate-500">{r.reference}</span>
                       <Badge variant="outline" className={`text-[10px] uppercase font-bold py-0 h-5 border ${STATUS[r.status].cls}`}>{STATUS[r.status].label}</Badge>
                       {r.synthetic && <Badge variant="outline" className="text-[10px] uppercase py-0 h-5 border-amber-500/30 text-amber-300">synthetic</Badge>}
-                      <span className="text-[10px] text-slate-500 flex items-center gap-1"><SourceIcon kind={r.sourceKind} />{r.sourceKind === "voice" ? "Voice" : "Flagged email"}</span>
+                      <span className="text-[10px] text-slate-500 flex items-center gap-1"><SourceIcon kind={r.sourceKind} />{r.sourceKind === "voice" ? "Voice" : "Missive comment"}</span>
                       <span className="text-[10px] text-slate-500 flex items-center gap-1"><Clock className="w-3 h-3" />{formatDistanceToNow(new Date(r.createdAt), { addSuffix: true })}</span>
                     </div>
                     <p className="text-sm text-slate-200">{r.shortJobName}</p>
@@ -244,7 +360,7 @@ export function QuoteIntakeDetail() {
         <div className="grid gap-5 md:grid-cols-2">
           <Section title="Source">
             <dl className="grid grid-cols-[110px_1fr] gap-y-1.5 text-sm">
-              <dt className="text-slate-500">Type</dt><dd className="text-slate-200 flex items-center gap-1.5"><SourceIcon kind={r.sourceKind} />{r.sourceKind === "voice" ? "Spoken request" : "Email Tyler flagged in Missive"}</dd>
+              <dt className="text-slate-500">Type</dt><dd className="text-slate-200 flex items-center gap-1.5"><SourceIcon kind={r.sourceKind} />{r.sourceKind === "voice" ? "Spoken request" : "Tyler's Missive comment"}</dd>
               <dt className="text-slate-500">Source ref</dt><dd className="font-mono text-xs text-slate-300 break-all">{r.sourceRef}</dd>
               <dt className="text-slate-500">Thread</dt><dd className="font-mono text-xs text-slate-300 break-all">{r.threadRef ?? "Not bound yet"}</dd>
               <dt className="text-slate-500">Handed in by</dt><dd className="text-slate-300">{r.submittedBy}</dd>
@@ -333,6 +449,11 @@ export function QuoteIntakeDetail() {
                 <span>{EVENT_LABEL[e.kind] ?? e.kind}</span>
                 {e.messageRef && <span className="font-mono text-[11px] text-slate-500">{e.messageRef}</span>}
                 {typeof e.detail?.reason === "string" && <span className="text-[11px] text-amber-300 w-full pl-[9.5rem]">{e.detail.reason}</span>}
+                {typeof (e.detail?.verification as { method?: string } | undefined)?.method === "string" && (
+                  <span className="text-[11px] text-emerald-300 w-full pl-[9.5rem]">
+                    Verified: {VERIFICATION_LABEL[(e.detail!.verification as { method: string }).method] ?? (e.detail!.verification as { method: string }).method}
+                  </span>
+                )}
                 {Array.isArray(e.detail?.phrases) && <span className="text-[11px] text-amber-300">“{(e.detail!.phrases as string[]).join("”, “")}”</span>}
               </li>
             ))}

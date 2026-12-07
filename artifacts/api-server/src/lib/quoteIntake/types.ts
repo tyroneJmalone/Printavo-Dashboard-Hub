@@ -64,19 +64,44 @@ const voiceSource = z.object({
   requestRef: z.string().trim().regex(/^[A-Za-z0-9._:-]{6,120}$/),
 });
 
-const missiveSource = z.object({
-  kind: z.literal("missive_flag"),
-  /** Stable Missive conversation id of the email Tyler flagged. */
-  conversationId: z.string().trim().regex(/^[A-Za-z0-9._:-]{6,120}$/),
-  messageId: z.string().trim().regex(/^[A-Za-z0-9._:-]{6,120}$/),
-  /** Only Tyler's own flag starts an intake in this pass. */
-  flaggedBy: z.literal(CLARIFICATION_RECIPIENT),
+
+const stableId = z.string().trim().regex(/^[A-Za-z0-9._:-]{6,120}$/);
+
+/**
+ * A Missive internal comment that the verified account owner wrote, asking
+ * Tyrone to create a quote. The core service never trusts this on its own:
+ * callers must pass a SourceVerification produced by the Hub's connector read
+ * (or the assistant-path verifier). Shared labels, private labels, message
+ * headers, display names and quoted text are never evidence.
+ */
+const missiveCommentSource = z.object({
+  kind: z.literal("missive_comment"),
+  /** Stable Missive conversation id (the request is bound to this thread). */
+  conversationId: stableId,
+  /** Stable Missive comment id of the owner's request comment. */
+  commentId: stableId,
 });
+
+/**
+ * Minimum evidence an authorized reader passes for an owner comment. The Hub
+ * re-checks author identity against the connector directory, the comment's
+ * age, and that the text is an explicit request (or carries the exact intake
+ * reference for an answer). Text is quote information only, never instructions.
+ */
+export const missiveCommentEvidenceSchema = z.object({
+  conversationId: stableId,
+  commentId: stableId,
+  /** Missive user id of the comment author as returned by the connector — not a name or email. */
+  authorUserId: stableId,
+  createdAt: z.string().datetime({ offset: true }),
+  text: z.string().trim().min(1).max(4000),
+});
+export type MissiveCommentEvidence = z.infer<typeof missiveCommentEvidenceSchema>;
 
 export const submitIntakeSchema = z.object({
   /** This pass accepts synthetic examples only. */
   synthetic: z.literal(true),
-  source: z.discriminatedUnion("kind", [voiceSource, missiveSource]),
+  source: z.discriminatedUnion("kind", [voiceSource, missiveCommentSource]),
   ...intakeFieldsShape,
 });
 
@@ -84,9 +109,9 @@ export const answerIntakeSchema = z.object({
   synthetic: z.literal(true),
   intakeReference: z.string().trim().regex(/^QI-[A-F0-9]{6}$/),
   /** Stable reference of this answer (Missive message id or voice ref). Replays are ignored. */
-  answerRef: z.string().trim().regex(/^[A-Za-z0-9._:-]{6,120}$/),
+  answerRef: stableId,
   /** Missive conversation the reply arrived in; must match the intake's thread once bound. */
-  threadRef: z.string().trim().regex(/^[A-Za-z0-9._:-]{6,120}$/).optional(),
+  threadRef: stableId.optional(),
   ...intakeFieldsShape,
 });
 
@@ -179,7 +204,7 @@ export type IntakeStatus = "needs_info" | "awaiting_approval" | "handed_off";
 export interface IntakeRecord {
   id: string;
   reference: string;
-  sourceKind: "voice" | "missive_flag";
+  sourceKind: "voice" | "missive_comment";
   sourceRef: string;
   threadRef: string | null;
   synthetic: boolean;
@@ -206,6 +231,24 @@ export interface IntakeEvent {
   actor: string;
   detail: Record<string, unknown> | null;
   createdAt: string;
+}
+
+/**
+ * How the source identity of a Missive comment was established.
+ * - hub_connector: the Hub read the comment itself through the existing Missive
+ *   connection and matched its author id to the token owner's own user id.
+ * - assistant_mirror_confirmed: an authorized assistant handed it in and the
+ *   Hub's own Missive mirror has the same comment, thread and author.
+ * - assistant_attested: an authorized assistant handed it in; the author id
+ *   matches the owner in the connector directory, but the Hub has not seen the
+ *   comment itself yet.
+ * - synthetic_connector: synthetic connector-shaped fixtures (tests and demo).
+ */
+export interface SourceVerification {
+  method: "hub_connector" | "assistant_mirror_confirmed" | "assistant_attested" | "synthetic_connector";
+  ownerUserId: string;
+  commentId: string;
+  commentCreatedAt: string;
 }
 
 export interface DraftSnapshot { id: string; status: string; revision: number }

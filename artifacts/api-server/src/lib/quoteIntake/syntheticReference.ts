@@ -21,6 +21,12 @@ export const SYNTHETIC_CUSTOMERS: Array<Omit<RefCustomer, "exact">> = [
     name: "Harbor Light Running Co (Synthetic)",
     contacts: [{ name: "Riley Placeholder", email: "riley@harborlight.invalid" }],
   },
+  {
+    // Test customer from the Soccer Palooza role-play (Dec 7, 2026). Not a Printavo record.
+    customerId: "syn-cust-beer-salona",
+    name: "Beer Salona (Synthetic)",
+    contacts: [{ name: "Tyler Gauthier", email: "tyler.gauthier@beer-salona.invalid" }],
+  },
 ];
 
 export const SYNTHETIC_PRIOR_JOBS: RefPriorJob[] = [

@@ -327,7 +327,9 @@ export function buildClarificationPreview(record: Pick<IntakeRecord, "reference"
   }
   lines.push(
     "",
-    `Reply in this same thread and keep ${record.reference} in the message. Replies only fill in details: they never approve a reorder, create a Printavo quote, or contact the customer.`,
+    record.sourceKind === "missive_comment"
+      ? `Answer with an internal comment in the same Missive conversation that includes ${record.reference}. Only your own comments count. Answers only fill in details: they never approve a reorder, create a Printavo quote, or contact the customer.`
+      : `Reply in this same thread and keep ${record.reference} in the message. Replies only fill in details: they never approve a reorder, create a Printavo quote, or contact the customer.`,
   );
   return {
     delivery: "preview_only",
@@ -335,7 +337,7 @@ export function buildClarificationPreview(record: Pick<IntakeRecord, "reference"
     subject: `${CLARIFICATION_SUBJECT_PREFIX}${sanitizeSubjectPart(record.shortJobName)}`,
     body: lines.join("\n"),
     thread: record.threadRef
-      ? `Reply into existing Missive conversation ${record.threadRef}`
+      ? `Answers go in Missive conversation ${record.threadRef}`
       : "New thread (voice request); the first reply binds the thread",
     generatedAt: now.toISOString(),
     missingCodes: record.missing.map((m) => m.code),

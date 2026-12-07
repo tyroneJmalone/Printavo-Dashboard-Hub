@@ -18,6 +18,7 @@ import {
   type IntakeTx,
   type MissingItem,
   type ReferencePort,
+  type SourceVerification,
   type SubmitIntakeInput,
 } from "./types";
 
@@ -149,13 +150,27 @@ export function createIntakeService(deps: IntakeServiceDeps) {
   }
 
   return {
-    async submit(input: SubmitIntakeInput, actor: string): Promise<IntakeOutcome> {
+    /**
+     * Missive comment sources need `verification`: the core never trusts an
+     * unverified comment id. Voice sources ignore it.
+     */
+    async submit(input: SubmitIntakeInput, actor: string, verification?: SourceVerification): Promise<IntakeOutcome> {
       const sourceRef = input.source.kind === "voice" ? input.source.requestRef : input.source.conversationId;
-      const messageRef = input.source.kind === "voice" ? input.source.requestRef : input.source.messageId;
+      const messageRef = input.source.kind === "voice" ? input.source.requestRef : input.source.commentId;
+      if (input.source.kind === "missive_comment") {
+        if (!verification || verification.commentId !== input.source.commentId) {
+          throw new IntakeError("invalid", "A Missive request needs a verified owner comment. Nothing was created.");
+        }
+      }
       return deps.store.run(`source:${input.source.kind}:${sourceRef}`, async (tx) => {
         const existing = await tx.findBySource(input.source.kind, sourceRef);
         if (existing) {
-          await tx.addEvent(existing.id, { kind: "duplicate_ignored", messageRef: null, actor, detail: { messageRef, note: "Same source already has an open request; nothing new was created." } });
+          // Exact replay of the comment/voice ref that created it: nothing to record.
+          if (await tx.hasEvent(existing.id, messageRef)) {
+            return { outcome: "duplicate", intake: existing, draftAction: "none" };
+          }
+          // Keyed by the new ref, so replaying this same hand-in later records nothing more.
+          await tx.addEvent(existing.id, { kind: "duplicate_ignored", messageRef, actor, detail: { messageRef, note: "Same source already has an open request; nothing new was created." } });
           return { outcome: "duplicate", intake: existing, draftAction: "none" };
         }
         const fields = pickFields(input);
@@ -164,7 +179,7 @@ export function createIntakeService(deps: IntakeServiceDeps) {
           reference: newReference(),
           sourceKind: input.source.kind,
           sourceRef,
-          threadRef: input.source.kind === "missive_flag" ? input.source.conversationId : null,
+          threadRef: input.source.kind === "missive_comment" ? input.source.conversationId : null,
           synthetic: input.synthetic,
           status: "needs_info",
           shortJobName: fields.shortJobName ? fields.shortJobName : deriveShortJobName(request, null),
@@ -178,7 +193,12 @@ export function createIntakeService(deps: IntakeServiceDeps) {
           revision: 1,
           submittedBy: actor,
         });
-        await tx.addEvent(inserted.id, { kind: "submitted", messageRef, actor, detail: { sourceKind: input.source.kind } });
+        await tx.addEvent(inserted.id, {
+          kind: "submitted",
+          messageRef,
+          actor,
+          detail: { sourceKind: input.source.kind, ...(verification ? { verification } : {}) },
+        });
         await noticeIfPermissionLike(tx, inserted.id, input.referenceText, actor, messageRef);
         const settled = await settle(tx, inserted, actor, messageRef);
         const saved = await tx.update(settled.record);
@@ -186,11 +206,20 @@ export function createIntakeService(deps: IntakeServiceDeps) {
       });
     },
 
-    async answer(input: AnswerIntakeInput, actor: string): Promise<IntakeOutcome> {
+    async answer(input: AnswerIntakeInput, actor: string, verification?: SourceVerification): Promise<IntakeOutcome> {
       return deps.store.run(`intake:${input.intakeReference}`, async (tx) => {
         const record = await tx.findByReference(input.intakeReference);
         if (!record) throw new IntakeError("not_found", `No quote intake ${input.intakeReference}.`);
         if (input.synthetic !== record.synthetic) throw new IntakeError("invalid", "Synthetic answers can only update synthetic requests.");
+        if (record.sourceKind === "missive_comment") {
+          // Answers to a Missive request must be the verified owner's own comment in the same conversation.
+          if (!verification || verification.commentId !== input.answerRef) {
+            throw new IntakeError("invalid", `Answers to ${record.reference} must be the verified owner's comment in the same Missive conversation. Nothing was applied.`);
+          }
+          if (!input.threadRef || input.threadRef !== record.threadRef) {
+            throw new IntakeError("conflict", `This answer came from a different conversation than ${record.reference}. It was not applied.`);
+          }
+        }
         if (await tx.hasEvent(record.id, input.answerRef)) {
           return { outcome: "answer_duplicate", intake: record, draftAction: "none" };
         }
@@ -205,7 +234,11 @@ export function createIntakeService(deps: IntakeServiceDeps) {
           kind: "answer_applied",
           messageRef: input.answerRef,
           actor,
-          detail: { threadRef: input.threadRef ?? null, fields: Object.keys(pickFields(input)).filter((k) => (pickFields(input) as Record<string, unknown>)[k] !== undefined) },
+          detail: {
+            threadRef: input.threadRef ?? null,
+            fields: Object.keys(pickFields(input)).filter((k) => (pickFields(input) as Record<string, unknown>)[k] !== undefined),
+            ...(verification ? { verification } : {}),
+          },
         });
         if (!claimed) return { outcome: "answer_duplicate", intake: record, draftAction: "none" };
         await noticeIfPermissionLike(tx, record.id, input.referenceText, actor, input.answerRef);

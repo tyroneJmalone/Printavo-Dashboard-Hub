@@ -6,6 +6,21 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 7 — Soccer Palooza voice request tested (simulated, development only)
+
+- **What ran:** the exact voice hand-in for the Soccer Palooza role-play (test customer Beer Salona, contact Tyler Gauthier, 100 maroon Sport-Tek ST350 — S 12, M 12, L 76 — two-color front and one-color back screen print, due Dec 11, 2026) went through the development intake and was saved as request QI-09C907 with one AI Quote Draft.
+- **Why "simulated":** no assistant token exists in development, so the assistant had no authenticated connection to the Hub. The same tool checks and storage were run internally and labeled "simulated-voice:dev-harness". This was not a live voice handoff.
+- **Checks:** callers without a valid token were refused (four HTTP attempts returned 401). A wildcard token, an external-tier caller and an internal call without a token were also refused, and none of them saved anything. Sending the same request three more times (including two at once) still left one request and one draft.
+- **Still open by design:** customer not selected, no product, no pricing, no stock, and CONFIRM QUOTE is blocked because the request is synthetic.
+
+### Dec 7 — Missive-to-Hub quote handoff built (development only)
+
+- **What changed:** Tyler can ask for a quote with an internal comment in a Missive work conversation ("Tyrone, please create a quote" plus labeled lines). Later comments in the same conversation that include the request reference (QI-…) fill in what is missing. The old "flagged email" source was removed.
+- **Which path works:** the **direct path** is built. An admin pastes one conversation link in the Hub, and the Hub reads that one conversation's recent comments through the existing Missive connection. It still needs one signed-in check to confirm which existing connection belongs to Tyler. The **assistant path** (Dot passes the comment's ids, author id and text) is built as a fallback; the Hub re-checks it against its own copy when it has one.
+- **Why labels are ignored:** the private @Tyrone label is visible only to Tyler and is not permission. Identity comes only from the comment author's Missive user id, never from names, email text or quoted lines.
+- **Safety:** no background scanning, no hourly automation, no comments posted, no email sent, no Printavo calls. The comment text is quote information only. "Approved" or "send it" in a comment is logged and ignored.
+- **Still blocking an unsent Printavo quote:** customer and prior-job lookups are still synthetic, so intake drafts can never be confirmed. A live quote also needs the Printavo status and automation checks, and Tyler noted that unsent quotes may be visible on the customer's public profile.
+
 ### Dec 7 — Quote intake built (development only, synthetic only)
 **What it is.** A way for an approved assistant to hand the Hub a quote request that Tyler spoke, or an email he
 flagged in Missive, without touching Printavo or sending anything. Full write-up: `docs/quote-intake.md`.

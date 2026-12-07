@@ -10,13 +10,13 @@ try {
   await build({ entryPoints: ["tests/quoteIntake.test.ts"], absWorkingDir: import.meta.dirname,
     outfile: `${dir}/test.mjs`, bundle: true, platform: "node", format: "esm", packages: "external",
     plugins: [{ name: "no-live-side-effects", setup(build) {
-      build.onResolve({ filter: /^(@workspace\/db|\.\.\/middlewares\/requireStaff|\.\.\/lib\/logger)$/ }, args => ({ path: args.path, namespace: "blocked" }));
+      build.onResolve({ filter: /^(@workspace\/db|\.\.\/middlewares\/requireStaff|\.\.\/lib\/logger|\.\.\/missive\/client|\.\.\/emailAccess\/authorization)$/ }, args => ({ path: args.path, namespace: "blocked" }));
       build.onLoad({ filter: /.*/, namespace: "blocked" }, () => ({
         contents: `const blocked=()=>{throw new Error("LIVE SIDE EFFECT BLOCKED IN TEST")};
         const table=new Proxy({}, {get:()=>blocked});
         export const db=new Proxy({}, {get:()=>blocked}); export const pool={query:blocked,connect:blocked};
         export const aiQuoteDraftsTable=table, quoteIntakeRequestsTable=table, quoteIntakeEventsTable=table;
-        export const requireAdmin=blocked; export const logger={info(){},warn(){},error(){}};`,
+        export const requireAdmin=blocked; export const missiveGet=blocked, missiveAccounts=blocked, canReadThread=blocked; export const logger={info(){},warn(){},error(){}};`,
       }));
     }}],
   });

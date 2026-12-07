@@ -23,7 +23,13 @@ test("synthetic demo against Postgres: one intake per source, one draft, replays
       const steps = await runSyntheticDemo(service, "synthetic-demo:db-test");
       assert.deepEqual(steps.map((s) => s.outcome), [
         "created", "duplicate", "answer_applied", "answer_duplicate", "answer_applied",
-        "created", "duplicate", "answer_applied", "rejected", "created",
+        "ignored",
+        "ignored", "ignored", "created",
+        "ignored", "ignored", "duplicate", "answer_applied",
+        "rejected",
+        "created",
+        "duplicate", "answer_applied",
+        "created",
       ]);
       const rerun = await runSyntheticDemo(service, "synthetic-demo:db-test");
       assert.ok(rerun.every((s) => s.outcome !== "created" && s.outcome !== "answer_applied"));
@@ -31,11 +37,15 @@ test("synthetic demo against Postgres: one intake per source, one draft, replays
         (select count(*) from quote_intake_requests where synthetic)::int as intakes,
         (select count(*) from quote_intake_requests where draft_id is not null)::int as with_draft,
         (select count(*) from quote_intake_events where kind = 'duplicate_ignored')::int as dups,
-        (select count(*) from quote_intake_events where kind = 'reference_only_notice')::int as notices`);
-      const c = counts.rows[0] as { intakes: number; with_draft: number; dups: number; notices: number };
-      assert.equal(c.intakes - (before.rows[0] as { i: number }).i >= 3, true);
-      assert.equal(c.with_draft >= 1, true);
-      assert.ok(c.dups >= 2);
+        (select count(*) from quote_intake_events where kind = 'reference_only_notice')::int as notices,
+        (select count(*) from quote_intake_requests where source_kind = 'missive_comment' and thread_ref = source_ref)::int as missive,
+        (select count(*) from quote_intake_events where detail->'verification'->>'method' = 'synthetic_connector')::int as verified`);
+      const c = counts.rows[0] as { intakes: number; with_draft: number; dups: number; notices: number; missive: number; verified: number };
+      assert.equal(c.intakes - (before.rows[0] as { i: number }).i >= 4, true);
+      assert.equal(c.with_draft >= 2, true);
+      assert.ok(c.missive >= 2, "Missive intakes are bound to their own conversation");
+      assert.ok(c.verified >= 4, "two requests + two answers carry their verification");
+      assert.equal(c.dups, 0, "exact replays add no events");
       assert.ok(c.notices >= 2);
       const draftId = steps.find((s) => s.draftId)!.draftId!;
       const draft = await outer.execute(sql`select status, revision, draft->>'nickname' as nickname, draft->'selectedCustomer' as sel from ai_quote_drafts where id = ${draftId}`);

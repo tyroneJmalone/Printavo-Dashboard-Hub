@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAdmin } from "../middlewares/requireStaff";
 import { getQuoteIntakeService, IntakeError, isQuoteIntakeEnabled } from "../lib/quoteIntake";
 import { runSyntheticDemo } from "../lib/quoteIntake/syntheticDemo";
+import { checkMissiveConversation, MissiveHandoffUnavailable, parseConversationId } from "../lib/quoteIntake/missiveHandoff";
 
 /**
  * Quote intake review (development only, admin only, synthetic only).
@@ -95,6 +96,48 @@ router.post("/quote-drafts/intake/synthetic-demo", async (req, res) => {
     res.json({ steps });
   } catch (err) {
     sendError(res, err, "Synthetic demo failed", req.log.error.bind(req.log));
+  }
+});
+
+const MissiveCheckRequest = z.object({ conversation: z.string().trim().min(1).max(500) });
+const missiveChecksInFlight = new Set<string>();
+
+/**
+ * Reads ONE explicitly selected Missive conversation's recent internal
+ * comments through the existing connection (GET only) and applies the
+ * verified owner's eligible comments. Never scans, labels, posts or sends.
+ */
+router.post("/quote-drafts/intake/missive/check", async (req, res) => {
+  const parsed = MissiveCheckRequest.safeParse(req.body);
+  const conversationId = parsed.success ? parseConversationId(parsed.data.conversation) : null;
+  if (!conversationId) {
+    res.status(400).json({ error: "Paste one Missive conversation ID or a mail.missiveapp.com conversation link." });
+    return;
+  }
+  if (!req.staff) {
+    res.status(401).json({ error: "Sign in required" });
+    return;
+  }
+  if (missiveChecksInFlight.has(conversationId)) {
+    res.status(409).json({ error: "This conversation is already being checked. Try again in a moment." });
+    return;
+  }
+  missiveChecksInFlight.add(conversationId);
+  try {
+    const result = await checkMissiveConversation(getQuoteIntakeService(), req.staff, conversationId);
+    req.log.info(
+      { conversationId, commentsRead: result.commentsRead, applied: result.results.filter((r) => r.decision !== "ignored").length },
+      "Quote intake Missive check",
+    );
+    res.json(result);
+  } catch (err) {
+    if (err instanceof MissiveHandoffUnavailable) {
+      res.status(503).json({ error: err.message });
+      return;
+    }
+    sendError(res, err, "Failed to check the Missive conversation", req.log.error.bind(req.log));
+  } finally {
+    missiveChecksInFlight.delete(conversationId);
   }
 });
 
