@@ -112,3 +112,4 @@
 - [Browserbase report-browser pilot](browserbase-report-browser.md) — always send recording/log/captcha false; Hub enforces profile expiry; exact-ID links, inspect first; result selection is single-use and stops before the report.
 - [Chipply Checks draft edits](chipply-check-draft-edits.md) — review≠approval; edits overlay source; per-record validation holds; uncertain lock persisted before send.
 - [Quote intake policy](quote-intake-policy.md) — dev-only intake; direct unsent-quote path is scope-gated, OFF, trial cap 1; never retry uncertain writes or reuse pilot approval.
+- [AI consumer token names](ai-consumer-names.md) — names unique among non-revoked tokens only; prod index needs manual recreate; empty scopes default to wildcard.

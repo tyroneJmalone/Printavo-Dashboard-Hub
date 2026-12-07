@@ -39,3 +39,10 @@ Create gates (all required): dev Hub, exact-value env switch, reviewed safe-stat
 ## Required starting status (Tyler, 2026-12-07)
 AI Quoting quotes must start in Printavo status "Quote" (id 23946). quoteCreate can't set status, so it is checked on read-back; a mismatch is reported, never changed. Automations/portal visibility remain unverified.
 **Why:** the user asked. **How to apply:** do not treat this as the full safe-state evidence.
+
+## Tyler's confirmations (2026-12-07, 4:30 p.m. Eastern)
+- No automations are attached to the Printavo "Quote" status (Tyler, in chat).
+- The one-quote direct trial is approved.
+- Customer portal visibility of unsent quotes: still unanswered, so the safe-state evidence constant stays null until it is.
+- The dev Printavo connection lives in app_settings (printavo_connection_development), not env vars; env-only checks falsely report "not connected".
+**Why:** the evidence constant must record only what Tyler actually confirmed.

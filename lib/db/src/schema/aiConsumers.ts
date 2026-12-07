@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
   index,
@@ -47,7 +48,10 @@ export const aiConsumersTable = pgTable(
   },
   (t) => [
     uniqueIndex("ai_consumers_token_hash_ux").on(t.tokenHash),
-    uniqueIndex("ai_consumers_name_ux").on(t.name),
+    // Names are unique among non-revoked consumers only, so a revoked
+    // token's name can be reused for its replacement. Drizzle push does not
+    // update an existing index's predicate; recreate it by hand if needed.
+    uniqueIndex("ai_consumers_name_ux").on(t.name).where(sql`${t.revokedAt} is null`),
   ],
 );
 

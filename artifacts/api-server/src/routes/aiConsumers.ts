@@ -86,13 +86,15 @@ router.post("/ai-context/consumers", async (req, res): Promise<void> => {
     })
     .returning()
     .catch((err: unknown) => {
-      if (err instanceof Error && err.message.includes("ai_consumers_name_ux")) {
+      // Drizzle wraps the driver error; the constraint name is on the cause.
+      const constraint = (err as { cause?: { constraint?: string } } | null)?.cause?.constraint;
+      if (constraint === "ai_consumers_name_ux" || (err instanceof Error && err.message.includes("ai_consumers_name_ux"))) {
         return [];
       }
       throw err;
     });
   if (!row) {
-    res.status(400).json({ error: "A consumer with this name already exists" });
+    res.status(400).json({ error: "An active consumer with this name already exists. Revoke it first or choose another name." });
     return;
   }
   req.log.info(
