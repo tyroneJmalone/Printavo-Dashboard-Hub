@@ -38,14 +38,31 @@ export interface SafeStateEvidence {
   noProductionRouting: true;
   notes: string;
 }
-export const LIVE_SAFE_STATE_EVIDENCE: SafeStateEvidence | null = null;
+/**
+ * Recorded from Tyler's answers in chat on 2026-12-07 (Printavo account
+ * settings, not checked by the Hub): no automations on "Quote", and the
+ * Printavo Customer Portal is not used. Every quote still has an
+ * unguessable public link, which is only shared when someone sends it.
+ * Shared by the direct path and the Beercelona pilot; each keeps its own
+ * switch and approval.
+ */
+export const LIVE_SAFE_STATE_EVIDENCE: SafeStateEvidence | null = {
+  verifiedAt: "2026-12-07",
+  verifiedBy: "tyler@mintprintworks.com (stated in chat)",
+  startingStatusId: "23946",
+  startingStatusName: "Quote",
+  noAutomationsOnStartingStatus: true,
+  notListedInCustomerPortal: true,
+  noProductionRouting: true,
+  notes: "No automations attached to the Quote status; Printavo Customer Portal not in use; goods status left unset so the quote stays out of Hub Purchasing. Public quote links exist but are only shared when sent.",
+};
 
 /**
  * Tyler's rule (2026-12-07): every quote created from AI Quoting must start in
  * the Printavo status "Quote" (status id 23946 in the mirror). quoteCreate has
  * no status field, so this is the expected account default, checked on
  * read-back after a write. A mismatch is reported, never changed by the Hub.
- * This does not cover automations or portal visibility (still unverified).
+ * Automations and portal visibility are covered by LIVE_SAFE_STATE_EVIDENCE.
  */
 export const REQUIRED_STARTING_STATUS = { id: "23946", name: "Quote" } as const;
 
