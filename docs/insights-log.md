@@ -6,6 +6,16 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 7 — Soccer Palooza for Beercelona: Printavo handoff built with a mock write (development only)
+
+- The quote intake can now hand a finished request to the same checks the "CONFIRM QUOTE" button uses: a unique, verified customer and contact, the exact product, vendor cost and Hub pricing, and the current Printavo pricing matrices. It then builds the exact Printavo request. In this step that request goes to a **mock**, so nothing reaches Printavo.
+- QI-09C907 (the role-play that used "Beer Salona") stays marked as test data and is refused before any lookup. The correct spelling, Beercelona, is now in the synthetic list too.
+- Read-only finding: Beercelona exists once in the Printavo copy, with exactly one "Tyler Gauthier" contact on it, so the customer/contact check passes for it. Two other "Tyler Gauthier" contacts belong to different customers and are refused.
+- Why a real quote is still blocked: the Hub's quote request has no way to set a status, so Printavo applies its default quote status ("Quote", inferred from the copy). Whether that status has automations, and whether new quotes show on the customer's portal or public profile, cannot be confirmed from code. Live creation stays off until someone checks those in Printavo settings.
+- The Hub's own Reorder Portal lists only invoices, and auto-print and the print-queue rules don't watch the "Quote" status, so a new quote would not appear there.
+- New finding: Hub Purchasing's "needs ordering" list **does** include quotes (5 old quotes are on it today). The quote request marks every new line "need ordering", so a test quote would show up there as something to order. That has to change before any live test, for example by creating quote lines with no goods status. This is a decision for Tyler, because it also changes the existing CONFIRM QUOTE button.
+- Smallest controlled proof, not yet done: (1) look up in Printavo's API documentation or a read-only schema query whether quote creation accepts a status; (2) in Printavo settings, check automations on the "Quote" status and whether the customer portal shows unsent quotes; (3) only then, with approval, create one quote for Beercelona, the test customer, and archive it afterward.
+
 ### Dec 7 — Soccer Palooza voice request tested (simulated, development only)
 
 - **What ran:** the exact voice hand-in for the Soccer Palooza role-play (test customer Beer Salona, contact Tyler Gauthier, 100 maroon Sport-Tek ST350 — S 12, M 12, L 76 — two-color front and one-color back screen print, due Dec 11, 2026) went through the development intake and was saved as request QI-09C907 with one AI Quote Draft.

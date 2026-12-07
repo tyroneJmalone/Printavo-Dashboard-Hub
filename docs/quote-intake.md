@@ -161,7 +161,7 @@ Missive conversation" is the direct path described above.
 
 ## Tests
 
-- `pnpm --filter @workspace/api-server run test:quote-intake` — 22 tests with
+- `pnpm --filter @workspace/api-server run test:quote-intake` — 35 tests (including 12 for the mock Printavo handoff) with
   in-memory storage; the database, Missive client and mailbox permission
   modules are blocked, and the Missive reader is tested with a stubbed
   transport.
@@ -194,6 +194,59 @@ Re-running it only adds "duplicate" results; it never creates a second request.
 4. After the test, revoke the consumer in Settings → AI context. A published
    deployment never exposes these tools, even with a valid token.
 
+## Printavo handoff with a mock write (Dec 7, 2026)
+
+On an intake's page, **Printavo handoff (development, mock write only)** has
+**Check readiness** and, when every check passes, a typed `CONFIRM QUOTE` field
+with **Run mock write**. It reuses the AI Quote Drafts preparation unchanged
+(recalculation, readiness, trusted-snapshot comparison, current Printavo
+matrix columns and products, the exact `quoteCreate` request). Checks, in
+order, cheapest first:
+
+1. development Hub only; 2. not synthetic; 3. nothing missing and handed off;
+4. the draft is still open (not already created through AI Quote Drafts);
+5. the draft still matches the request (nickname, due date, style, color,
+sizes, decorations, contact); 6. the selected customer is the **only**
+Printavo customer with that name, matches the requested name, and the
+contact is the only one with the requested name on that customer; 7. exact
+product and Hub pricing (the existing rules); 8. safe starting state in
+Printavo; 9. live writer; 10. no earlier handoff.
+
+Checks 6–7 make the same read-only lookups as CONFIRM QUOTE (Printavo copy,
+vendor pricing, Printavo matrices and products) and run only after 1–5 pass.
+Checks 8–9 always fail in this pass: the mock is the only writer.
+
+Duplicates and uncertain results: one handoff record per intake, claimed
+before the write. A replay returns the same record. A definitive rejection
+releases the claim; any other failure stays locked as "uncertain". The mock
+writer refuses any request that is not exactly one `quoteCreate`. Mock writes
+never change the AI Quote Draft. CONFIRM QUOTE still refuses intake drafts
+that are synthetic or not handed off.
+
+Current blockers for a real quote:
+
+- **Intake is synthetic-only.** A real Beercelona request cannot enter intake
+  yet; real customer lookup is a separate decision.
+- **No safe starting state.** The Hub's `quoteCreate` request sets no status,
+  so Printavo applies its default quote status (inferred as `Quote`); setting
+  a status needs a second call (`statusUpdate`), which is not atomic and is
+  itself a customer-visible change. Whether `QuoteCreateInput` accepts a
+  status is unverified.
+- **Purchasing would list it.** `quoteCreate` marks every line
+  `need_ordering`, and Hub Purchasing's needs-ordering scan does **not**
+  filter out quotes (5 quotes are on it today). A test quote would appear as
+  something to order. Fix options (needs a decision, since CONFIRM QUOTE uses
+  the same builder): create quote lines with no goods status, or exclude
+  quotes from the needs-ordering scan.
+- **Portal visibility unknown.** Every Printavo quote has a public link. Tyler
+  noted unsent quotes may appear on the customer's public profile. The Hub's
+  own Reorder Portal lists invoices only.
+
+Smallest controlled proof (nothing created): a read-only schema
+introspection of `QuoteCreateInput` for a status field; a manual review of
+Printavo automations on `Quote` and of customer-portal quote visibility; then
+one approved test quote for the Beercelona test customer, archived after.
+
 ## Printavo: what must be verified before any live test
 
 The eventual goal is an **editable, unsent Printavo quote**. That requires a
@@ -214,8 +267,9 @@ separate, approved test. Before it:
    email the contact (the "send quote" or approval email) and does not create
    anything in connected tools (seps.io statuses, merch store syncs).
 4. **Line items.** New line items are created with goods status
-   `need_ordering`. Confirm that Hub Purchasing ignores quotes (it scans
-   invoices) so a test quote cannot appear as something to order.
+   `need_ordering`. Checked Dec 7: Hub Purchasing's needs-ordering scan does
+   **not** ignore quotes, so this must be changed before a live test (see
+   "Current blockers" above).
 5. **Test target.** Real-write testing uses only order #22251
    ("TEST DO NOT ORDER") or a test customer Tyler names. Any new test quote
    should belong to a test customer, not a real one, and should be archived

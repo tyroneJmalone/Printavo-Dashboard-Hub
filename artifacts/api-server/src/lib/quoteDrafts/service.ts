@@ -1103,7 +1103,7 @@ async function resolveDraftPrintavoPricingColumns(draft: AiQuoteDraftData) {
   }
 }
 
-function buildPrintavoQuoteMutation(
+export function buildPrintavoQuoteMutation(
   draft: AiQuoteDraftData,
   draftId: string,
   resolvedColumns: Awaited<ReturnType<typeof resolveDraftPrintavoPricingColumns>>,
@@ -1226,11 +1226,13 @@ export async function persistConfirmedPrintavoQuote(input: {
   return quoteDraftDto(persisted.updated, [persisted.event]);
 }
 
-export async function createPrintavoQuote(
-  id: string,
-  expectedRevision: number,
-  actorEmail: string | null,
-) {
+/**
+ * Everything before the Printavo write: preflight checks, recalculation with
+ * the existing Hub rules, readiness and trusted-snapshot comparison, current
+ * Printavo matrix columns and products (read-only), and the exact quoteCreate
+ * mutation. Shared by CONFIRM QUOTE and the development quote-intake handoff.
+ */
+export async function preparePrintavoQuote(id: string, expectedRevision: number) {
   await recoverStaleCreatingDrafts();
   const [preflight] = await db
     .select()
@@ -1270,6 +1272,17 @@ export async function createPrintavoQuote(
     throw new QuoteDraftValidationError(err instanceof Error ? err.message : "Printavo products could not be verified.");
   }
   const mutation = buildPrintavoQuoteMutation(freshDraft, id, resolvedColumns, products.map((p) => p.id));
+  return { freshDraft, mutation };
+}
+
+export async function createPrintavoQuote(
+  id: string,
+  expectedRevision: number,
+  actorEmail: string | null,
+) {
+  const prepared = await preparePrintavoQuote(id, expectedRevision);
+  if (!prepared) return null;
+  const { freshDraft, mutation } = prepared;
 
   const claimed = await db.transaction(async (tx) => {
     const [row] = await tx

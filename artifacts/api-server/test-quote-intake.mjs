@@ -8,7 +8,8 @@ const dir = path.join(import.meta.dirname, ".quote-intake-test");
 mkdirSync(dir, { recursive: true });
 try {
   await build({ entryPoints: ["tests/quoteIntake.test.ts"], absWorkingDir: import.meta.dirname,
-    outfile: `${dir}/test.mjs`, bundle: true, platform: "node", format: "esm", packages: "external",
+    outfile: `${dir}/test.mjs`, bundle: true,
+    alias: { "@workspace/printavo": path.resolve(import.meta.dirname, "../../lib/printavo/src/index.ts") }, platform: "node", format: "esm", packages: "external",
     plugins: [{ name: "no-live-side-effects", setup(build) {
       build.onResolve({ filter: /^(@workspace\/db|\.\.\/middlewares\/requireStaff|\.\.\/lib\/logger|\.\.\/missive\/client|\.\.\/emailAccess\/authorization)$/ }, args => ({ path: args.path, namespace: "blocked" }));
       build.onLoad({ filter: /.*/, namespace: "blocked" }, () => ({

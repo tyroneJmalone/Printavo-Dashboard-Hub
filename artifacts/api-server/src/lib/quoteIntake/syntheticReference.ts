@@ -27,6 +27,13 @@ export const SYNTHETIC_CUSTOMERS: Array<Omit<RefCustomer, "exact">> = [
     name: "Beer Salona (Synthetic)",
     contacts: [{ name: "Tyler Gauthier", email: "tyler.gauthier@beer-salona.invalid" }],
   },
+  {
+    // Correct spelling of the same role-play customer (Dec 7, 2026). Synthetic stand-in only;
+    // the real Beercelona customer is never looked up by the synthetic intake.
+    customerId: "syn-cust-beercelona",
+    name: "Beercelona (Synthetic)",
+    contacts: [{ name: "Tyler Gauthier", email: "tyler.gauthier@beercelona.invalid" }],
+  },
 ];
 
 export const SYNTHETIC_PRIOR_JOBS: RefPriorJob[] = [

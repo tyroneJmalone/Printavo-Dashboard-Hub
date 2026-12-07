@@ -11,6 +11,7 @@ import { useStaff } from "@/components/auth/StaffGate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
+import { PrintavoHandoffPanel } from "@/components/quoteIntake/PrintavoHandoffPanel";
 
 /**
  * Quote intake review — development only, admin only, synthetic data only.
@@ -311,6 +312,9 @@ const EVENT_LABEL: Record<string, string> = {
   draft_updated: "AI Quote Draft updated",
   approved: "Reorder approved in the Hub",
   reference_only_notice: "Permission-like text treated as reference only",
+  printavo_mock_created: "Mock Printavo write recorded (nothing sent)",
+  printavo_mock_rejected: "Mock Printavo write rejected (nothing created)",
+  printavo_mock_unknown: "Mock Printavo write uncertain (locked)",
 };
 
 export function QuoteIntakeDetail() {
@@ -438,6 +442,12 @@ export function QuoteIntakeDetail() {
               <Link href={`/ai-quotes/${r.draftId}`} className="text-emerald-400 hover:underline">Open for review</Link>
             </div>
             {r.synthetic && <p className="mt-2 text-xs text-amber-300">Synthetic: CONFIRM QUOTE is refused for this draft.</p>}
+          </Section>
+        )}
+
+        {r.draftId && (
+          <Section title="Printavo handoff (development, mock write only)">
+            <PrintavoHandoffPanel intakeId={r.id} />
           </Section>
         )}
 

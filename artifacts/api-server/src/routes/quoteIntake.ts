@@ -4,6 +4,8 @@ import { requireAdmin } from "../middlewares/requireStaff";
 import { getQuoteIntakeService, IntakeError, isQuoteIntakeEnabled } from "../lib/quoteIntake";
 import { runSyntheticDemo } from "../lib/quoteIntake/syntheticDemo";
 import { checkMissiveConversation, MissiveHandoffUnavailable, parseConversationId } from "../lib/quoteIntake/missiveHandoff";
+import { checkReadiness, createMockQuoteWriter, runHandoff } from "../lib/quoteIntake/printavoHandoff";
+import { createPgHandoffDeps } from "../lib/quoteIntake/pgHandoff";
 
 /**
  * Quote intake review (development only, admin only, synthetic only).
@@ -138,6 +140,54 @@ router.post("/quote-drafts/intake/missive/check", async (req, res) => {
     sendError(res, err, "Failed to check the Missive conversation", req.log.error.bind(req.log));
   } finally {
     missiveChecksInFlight.delete(conversationId);
+  }
+});
+
+/**
+ * Printavo handoff readiness. Reads only: the intake, the draft, the Printavo
+ * mirror, vendor pricing and Printavo matrices/products (the same reads
+ * CONFIRM QUOTE makes). Never writes to Printavo.
+ */
+router.get("/quote-drafts/intake/requests/:id/printavo-handoff", async (req, res) => {
+  if (!UUID_RE.test(req.params.id)) {
+    res.status(404).json({ error: "Quote intake not found" });
+    return;
+  }
+  try {
+    const { readiness } = await checkReadiness(createPgHandoffDeps(), req.params.id);
+    res.json(readiness);
+  } catch (err) {
+    sendError(res, err, "Failed to check the Printavo handoff", req.log.error.bind(req.log));
+  }
+});
+
+const MockHandoffRequest = z.object({ confirmation: z.string().max(40), revision: z.number().int().min(1) });
+
+/**
+ * MOCK write only: runs every check, builds the exact quoteCreate request and
+ * hands it to a mock writer. Nothing reaches Printavo. There is no live route.
+ */
+router.post("/quote-drafts/intake/requests/:id/printavo-handoff/mock", async (req, res) => {
+  if (!UUID_RE.test(req.params.id)) {
+    res.status(404).json({ error: "Quote intake not found" });
+    return;
+  }
+  const parsed = MockHandoffRequest.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Include the reviewed draft revision and the confirmation phrase." });
+    return;
+  }
+  if (!req.staff?.email) {
+    res.status(401).json({ error: "Sign in required" });
+    return;
+  }
+  try {
+    const result = await runHandoff(createPgHandoffDeps(), createMockQuoteWriter("succeed"), req.params.id, {
+      confirmation: parsed.data.confirmation, expectedRevision: parsed.data.revision, actor: req.staff.email,
+    });
+    res.json(result);
+  } catch (err) {
+    sendError(res, err, "Mock Printavo handoff failed", req.log.error.bind(req.log));
   }
 });
 

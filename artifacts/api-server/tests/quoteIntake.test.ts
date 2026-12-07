@@ -489,3 +489,6 @@ test("Soccer Palooza voice payload: complete on first hand-in, one draft, replay
   assert.equal(d.dueDate, "2026-12-11");
   assert.deepEqual(d.decorations.map((x) => [x.location, x.colorCount, x.matrixId]), [["Front", 2, null], ["Back", 1, null]]);
 });
+
+// Printavo handoff (mock writer only).
+import "./quoteIntakePrintavoHandoff.test";

@@ -86,3 +86,36 @@ export const quoteIntakeEventsTable = pgTable(
 
 export type QuoteIntakeRequestRow = typeof quoteIntakeRequestsTable.$inferSelect;
 export type QuoteIntakeEventRow = typeof quoteIntakeEventsTable.$inferSelect;
+
+/**
+ * Development-only Printavo handoff ledger for quote intake. One row per
+ * intake and writer mode ("mock" only in this pass). The unique index is the
+ * duplicate guard; a row in "claimed" or "unknown" blocks every retry until a
+ * person verifies it. Mock rows never change ai_quote_drafts.
+ */
+export const quoteIntakePrintavoHandoffsTable = pgTable(
+  "quote_intake_printavo_handoffs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    intakeId: uuid("intake_id")
+      .notNull()
+      .references(() => quoteIntakeRequestsTable.id, { onDelete: "cascade" }),
+    draftId: uuid("draft_id").notNull(),
+    draftRevision: integer("draft_revision").notNull(),
+    mode: text("mode").notNull(), // mock
+    status: text("status").notNull(), // claimed | created | unknown
+    /** sha256 of the exact quoteCreate request that was (or would be) sent. */
+    requestDigest: text("request_digest").notNull(),
+    /** The exact request text, for review. */
+    requestPreview: text("request_preview").notNull(),
+    resultQuoteId: text("result_quote_id"),
+    resultVisualId: integer("result_visual_id"),
+    error: text("error"),
+    actor: text("actor").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("quote_intake_printavo_handoffs_uq").on(t.intakeId, t.mode)],
+);
+
+export type QuoteIntakePrintavoHandoffRow = typeof quoteIntakePrintavoHandoffsTable.$inferSelect;
