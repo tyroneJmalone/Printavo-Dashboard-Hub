@@ -46,3 +46,7 @@ A read-only comparison of a user-supplied live quote confirmed the Hub line had 
 **Why:** An initially correct selling price is not proof that the line supports Printavo's later product-cost recalculation.
 
 **How to apply:** Investigate Printavo catalog identity and refreshable cost data together. Verify the live API write contract and compare with a manually catalog-selected line before promising that attaching a product ID alone fixes Refresh. No live record repair or change to pricing policy was authorized by this report.
+## Duplicate SanMar entries (read-only probe, 2026-12-07)
+Printavo's SanMar catalog holds several entries with identical itemNumber/color/brand/description/catalog (ST350 Maroon: 226733 and 226758 both returned; history shows six Maroon ids). Searches cap at 25 nodes with hasNextPage true and endCursor null, so a "unique" match (ST350 Black → 310619119) can be a truncation artifact. Every past Hub ST350 write (AI drafts Aug/Sep, calculator compare lines Oct 19) sent product: null — there is no known-good catalog-linked ST350 payload.
+**Why:** the exact-one resolver blocks ST350 Maroon as "multiple"; picking either id would be a guess.
+**How to apply:** resolving duplicates needs an approved rule or an explicit per-line product selection, never lowest-id or search-rank choice.
