@@ -16,6 +16,7 @@ import {
   searchQuoteCustomers,
   updateQuoteDraft,
 } from "../lib/quoteDrafts/service";
+import { intakeHoldForDraft, isQuoteIntakeEnabled } from "../lib/quoteIntake";
 
 const router: IRouter = Router();
 const UUID_RE =
@@ -138,6 +139,14 @@ router.post("/quote-drafts/:id/create-printavo", async (req, res) => {
     return;
   }
   try {
+    // Quote intake exists only in development; published deployments skip this lookup entirely.
+    if (isQuoteIntakeEnabled()) {
+      const hold = await intakeHoldForDraft(req.params.id);
+      if (hold) {
+        res.status(409).json({ error: hold });
+        return;
+      }
+    }
     const draft = await createPrintavoQuote(
       req.params.id,
       parsed.data.revision,

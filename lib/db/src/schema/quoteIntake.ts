@@ -1,0 +1,88 @@
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { aiQuoteDraftsTable } from "./aiQuoteDrafts";
+
+/**
+ * Quote intake (development-only first pass, synthetic data only).
+ *
+ * An approved assistant hands in a minimal structured quote request that came
+ * from Tyler's voice or from a Missive email Tyler personally flagged. The
+ * intake keeps ONE open request per stable source reference, lists exactly
+ * what is missing, previews (never sends) a single clarification email to
+ * Tyler, and hands complete requests to the existing AI Quote Drafts review.
+ *
+ * Hub-owned and additive: nothing here changes ai_quote_drafts. Email and
+ * reply text are stored as reference data only — they never approve a reorder
+ * or a Printavo write.
+ */
+export const quoteIntakeRequestsTable = pgTable(
+  "quote_intake_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Short human reference used in the clarification subject/body, e.g. QI-7F3A21. */
+    reference: text("reference").notNull(),
+    sourceKind: text("source_kind").notNull(), // voice | missive_flag
+    /** Stable source reference: voice request ref or Missive conversation id. */
+    sourceRef: text("source_ref").notNull(),
+    /** Email thread the clarification and answers belong to (Missive conversation id), if any. */
+    threadRef: text("thread_ref"),
+    synthetic: boolean("synthetic").notNull(),
+    status: text("status").notNull(), // needs_info | awaiting_approval | handed_off | closed
+    shortJobName: text("short_job_name").notNull(),
+    /** Merged structured request (reference data). */
+    request: jsonb("request").notNull(),
+    /** Evaluated missing items, each { code, message }. */
+    missing: jsonb("missing").notNull(),
+    /** Reorder evaluation: candidates, selected prior job, changes. */
+    reorder: jsonb("reorder"),
+    /** Staff approval of exact customer + prior job (Hub UI only, never from email). */
+    approval: jsonb("approval"),
+    /** Clarification email PREVIEW only. There is no send path. */
+    clarificationPreview: jsonb("clarification_preview"),
+    draftId: uuid("draft_id").references(() => aiQuoteDraftsTable.id, { onDelete: "set null" }),
+    /** Draft revision this intake last wrote; a different revision means a human edited it. */
+    draftRevision: integer("draft_revision"),
+    revision: integer("revision").notNull().default(1),
+    submittedBy: text("submitted_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("quote_intake_requests_source_uq").on(t.sourceKind, t.sourceRef),
+    uniqueIndex("quote_intake_requests_reference_uq").on(t.reference),
+    index("quote_intake_requests_created_idx").on(t.createdAt),
+  ],
+);
+
+export const quoteIntakeEventsTable = pgTable(
+  "quote_intake_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    intakeId: uuid("intake_id")
+      .notNull()
+      .references(() => quoteIntakeRequestsTable.id, { onDelete: "cascade" }),
+    /** submitted | answer_applied | answer_not_merged | draft_created | draft_updated | approved | duplicate_ignored */
+    kind: text("kind").notNull(),
+    /** Stable message reference (voice ref / Missive message id). Unique per intake for answers. */
+    messageRef: text("message_ref"),
+    actor: text("actor").notNull(),
+    detail: jsonb("detail"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("quote_intake_events_message_uq").on(t.intakeId, t.messageRef),
+    index("quote_intake_events_intake_idx").on(t.intakeId, t.createdAt),
+  ],
+);
+
+export type QuoteIntakeRequestRow = typeof quoteIntakeRequestsTable.$inferSelect;
+export type QuoteIntakeEventRow = typeof quoteIntakeEventsTable.$inferSelect;

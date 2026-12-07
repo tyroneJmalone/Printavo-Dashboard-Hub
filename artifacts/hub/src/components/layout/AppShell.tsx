@@ -140,6 +140,7 @@ const NAV_GROUPS: NavGroup[] = [
     heading: "Quoting",
     items: [
       { id: "ai-quotes", label: "AI Quote Drafts", href: "/ai-quotes", icon: Wand2, module: "ai-quotes" },
+      { id: "quote-intake", label: "Quote Intake (dev)", href: "/ai-quotes/intake", icon: Inbox, module: "ai-quotes", adminOnly: true, devOnly: true },
       { id: "quote", label: "Price Calculator", href: "/price-calculator", icon: Calculator, module: "price-calculator" }
     ],
   },

@@ -4,6 +4,7 @@ import { recordAiAuditEvent } from "../aiGuardrails/audit";
 import { logger } from "../logger";
 import { cacheGet, cacheSet } from "./cache";
 import { findContextTool } from "./tools";
+import { hasToolScope } from "./scope";
 import type { ContextCaller, ContextToolResult } from "./types";
 
 /**
@@ -64,7 +65,7 @@ export async function executeContextTool(input: {
       auditEventId,
     };
   }
-  if (!caller.scopes.includes("*") && !caller.scopes.includes(toolName)) {
+  if (!hasToolScope(caller, tool)) {
     const auditEventId = await audit(false, "FORBIDDEN_SCOPE", "");
     return {
       ok: false,

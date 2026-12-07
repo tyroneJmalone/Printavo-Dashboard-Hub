@@ -40,6 +40,7 @@ import NicheReport from "./pages/NicheReport";
 import AskAI from "./pages/AskAI";
 import AiQuotesList from "./pages/AiQuotesList";
 import AiQuoteDetail from "./pages/AiQuoteDetail";
+import { QuoteIntakeDetail, QuoteIntakeList } from "./pages/QuoteIntake";
 import EmailActivity from "./pages/EmailActivity";
 import EmailDealsReport from "./pages/EmailDealsReport";
 import Correspondence from "./pages/Correspondence";
@@ -218,6 +219,8 @@ function HubRoutes() {
       <Route path="/payments" component={Payments} />
       <Route path="/finance/chipply-checks" component={FinanceChipplyChecks} />
       <Route path="/ask" component={AskAI} />
+      {import.meta.env.DEV && <Route path="/ai-quotes/intake/:id" component={QuoteIntakeDetail} />}
+      {import.meta.env.DEV && <Route path="/ai-quotes/intake" component={QuoteIntakeList} />}
       <Route path="/ai-quotes/:id" component={AiQuoteDetail} />
       <Route path="/ai-quotes" component={AiQuotesList} />
       <Route path="/library/:id" component={ResourceLibraryEntry} />

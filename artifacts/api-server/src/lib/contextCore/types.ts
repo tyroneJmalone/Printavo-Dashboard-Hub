@@ -29,6 +29,11 @@ export interface ContextTool {
   allowedTiers: ConsumerTier[];
   /** Action tools create human-reviewed drafts; they are never cached. */
   isAction: boolean;
+  /**
+   * When true, a wildcard ("*") scope does NOT grant this tool; the consumer
+   * token must list the tool name explicitly. Used for narrow action tools.
+   */
+  requiresExplicitScope?: boolean;
   /** Short-TTL cache for hot lookups; 0 disables caching. */
   cacheTtlSeconds: number;
   handler: (args: Record<string, unknown>, caller: ContextCaller) => Promise<unknown>;

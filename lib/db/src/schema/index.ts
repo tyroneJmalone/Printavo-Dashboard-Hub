@@ -70,6 +70,7 @@ export * from "./emailAccess";
 export * from "./correspondence";
 export * from "./aiQuoteDrafts";
 export * from "./aiQuoteDraftEvents";
+export * from "./quoteIntake";
 export * from "./hubCalcUploads";
 export * from "./hubCalcHandoffs";
 export * from "./customerBranding";

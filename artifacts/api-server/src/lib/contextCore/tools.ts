@@ -9,6 +9,11 @@ import {
 import { searchInternalKnowledge, searchKnowledge } from "./knowledge";
 import { interpretAndCreateDraft } from "../quoteDrafts/service";
 import { getVoiceProfileFact } from "../voice/profiles";
+import { isQuoteIntakeEnabled } from "../quoteIntake";
+import { QUOTE_INTAKE_TOOLS } from "../quoteIntake/contextTools";
+import { hasToolScope } from "./scope";
+
+export { hasToolScope };
 
 /**
  * The context layer's tool registry — the single protocol-independent
@@ -185,6 +190,9 @@ export const CONTEXT_TOOLS: ContextTool[] = [
       };
     },
   },
+  // Development-only, synthetic-only quote intake. Not registered at all in a
+  // published deployment or production build; needs an explicit token scope.
+  ...(isQuoteIntakeEnabled() ? QUOTE_INTAKE_TOOLS : []),
 ];
 
 export function findContextTool(name: string): ContextTool | undefined {
@@ -193,8 +201,6 @@ export function findContextTool(name: string): ContextTool | undefined {
 
 export function toolsForCaller(caller: ContextCaller): ContextTool[] {
   return CONTEXT_TOOLS.filter(
-    (tool) =>
-      tool.allowedTiers.includes(caller.tier) &&
-      (caller.scopes.includes("*") || caller.scopes.includes(tool.name)),
+    (tool) => tool.allowedTiers.includes(caller.tier) && hasToolScope(caller, tool),
   );
 }

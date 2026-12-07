@@ -6,6 +6,26 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 7 — Quote intake built (development only, synthetic only)
+**What it is.** A way for an approved assistant to hand the Hub a quote request that Tyler spoke, or an email he
+flagged in Missive, without touching Printavo or sending anything. Full write-up: `docs/quote-intake.md`.
+- One open request per source. Repeated hand-ins and replayed answers are recorded and ignored, so nothing is
+  handled twice. An answer from a different email thread is refused.
+- The Hub names exactly what is missing (customer, contact, quantity, sizes, decoration, prior job, what changes)
+  and previews, but never sends, one clarification email to tyler@mintprintworks.com with the subject
+  "New quote request | <short job name>".
+- Complete requests become a normal AI Quote Draft. Later answers update that same draft, unless someone edited it in
+  the Hub, in which case the answer waits on the intake so no human edit is overwritten.
+- Reorders need an exact customer, one prior job, a list of what changes, and an admin approval in the Hub. The
+  approval is tied to those details; any later change clears it. Email wording like "approved" or "go ahead" is
+  logged as reference only and never acts.
+- **How the assistant signs in:** the existing Hub assistant token (stored only as a hash), limited to the two
+  intake tools by name. An all-access ("*") token does not get them. No token or secret was created.
+- **Before any live Printavo test:** confirm the starting status for new quotes (the mirror suggests "Quote"), check
+  every automation on that status and the "Sent"/"Follow Up" statuses for customer emails or production triggers,
+  and test only with a test customer, after a separate approval.
+- Decision: no sending, no mailbox watching and no real customer lookups in this pass; each needs its own approval.
+
 ### Dec 5 — Chipply result selection step built (development only), and two check-safety gaps closed
 **Chipply result selection (built, not yet run).** The last real no-click check found exactly one "Fuel Summer 553498"
 option in the "Find A Store Or Batch" results, with no competing rows. The Hub can now select that option, but only

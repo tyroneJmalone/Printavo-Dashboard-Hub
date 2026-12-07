@@ -40,6 +40,7 @@ import merchPipelineRouter from "./merchPipeline";
 import statusActivityRouter from "./statusActivity";
 import emailActivityRouter from "./emailActivity";
 import aiQuotesRouter from "./aiQuotes";
+import quoteIntakeRouter from "./quoteIntake";
 import emailAccessRouter from "./emailAccess";
 import correspondenceRouter from "./correspondence";
 import hubRouter from "./hub";
@@ -144,6 +145,7 @@ router.use(pipelineRouter);
 router.use(merchPipelineRouter);
 router.use(statusActivityRouter);
 router.use(emailActivityRouter); // config is admin-only; analytics are mailbox-ACL scoped
+router.use(quoteIntakeRouter); // development-only, admin-only synthetic quote intake (404 when published)
 router.use(aiQuotesRouter);
 router.use(emailAccessRouter);
 router.use(correspondenceRouter);
