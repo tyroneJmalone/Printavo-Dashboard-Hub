@@ -19,6 +19,7 @@
     "test:chipply-checks": "node ./test-chipply-checks.mjs",
     "test:quote-intake": "node ./test-quote-intake.mjs",
     "test:quote-intake-db": "node ./test-quote-intake-db.mjs",
+    "test:quote-intake-handoff": "node ./test-quote-intake-handoff.mjs",
     "test:chipply-checks-production": "node ./test-chipply-checks-production.mjs",
     "test:report-browser": "node ./test-report-browser.mjs",
     "test:auto-print-schedule": "node ./test-auto-print-schedule.mjs",

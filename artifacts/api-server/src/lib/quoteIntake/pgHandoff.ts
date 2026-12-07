@@ -120,6 +120,14 @@ export function createPgHandoffDeps(): HandoffDeps {
     // reviewed production due time; never the derived CONFIRM QUOTE default.
     prepare: (draftId, rev, productionDueAt) => preparePrintavoQuote(draftId, rev, { goodsStatus: "unset", productionDueAt }),
     productionDueAt: async (record) => (await ledger.latestReview(record.id))?.productionDueAt ?? null,
+    // Prefill only: the latest requested time noted in the pilot's history.
+    async requestedProductionDueAt(record) {
+      const e = quoteIntakeEventsTable;
+      const [r] = await db.select({ detail: e.detail }).from(e)
+        .where(and(eq(e.intakeId, record.id), eq(e.kind, "production_due_requested"))).orderBy(desc(e.createdAt)).limit(1);
+      const v = (r?.detail as { productionDueAt?: unknown } | undefined)?.productionDueAt;
+      return typeof v === "string" ? v : null;
+    },
     safeStateEvidence: () => LIVE_SAFE_STATE_EVIDENCE,
     liveGateBlockers: () => liveGateBlockers(process.env, isQuoteIntakeEnabled(), LIVE_SAFE_STATE_EVIDENCE),
     ledger,

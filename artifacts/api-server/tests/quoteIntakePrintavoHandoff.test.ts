@@ -9,7 +9,7 @@ import { quoteCreateMutation } from "@workspace/printavo";
 import type { AiQuoteDraftData } from "@workspace/db";
 import {
   LIVE_CONFIRMATION_PHRASE, LIVE_PILOT_FLAG, LIVE_PILOT_FLAG_VALUE, PILOT, WriterRejectedError,
-  assertQuoteCreateOnly, checkReadiness, createMockQuoteWriter, digest, liveGateBlockers, reconcileLivePilot, reviewPilot, runHandoff, runLiveHandoff,
+  assertQuoteCreateOnly, checkReadiness, defaultProductionDueAt, describeRequestChange, createMockQuoteWriter, digest, liveGateBlockers, reconcileLivePilot, reviewPilot, runHandoff, runLiveHandoff,
   type CheckItem, type DraftView, type HandoffDeps, type HandoffLedger, type HandoffRow, type LiveQuoteWriter, type PilotCandidate,
   type PilotReader, type PilotReview, type QuoteWriter, type SafeStateEvidence,
 } from "../src/lib/quoteIntake/printavoHandoff";
@@ -105,6 +105,7 @@ interface DepsOpts {
   productionDueAt?: string | null; evidence?: SafeStateEvidence | null; env?: NodeJS.ProcessEnv;
   /** Mutable price so a test can change pricing between review and submit. */
   price?: { value: number };
+  now?: string;
 }
 
 function deps(opts: DepsOpts = {}) {
@@ -133,6 +134,7 @@ function deps(opts: DepsOpts = {}) {
     },
     safeStateEvidence: () => evidence,
     liveGateBlockers: () => liveGateBlockers(opts.env ?? {}, opts.enabled ?? true, evidence),
+    now: () => Date.parse(opts.now ?? "2026-12-07T15:00:00Z"),
     ledger: mem.ledger,
   };
   return { d, mem, calls };
@@ -183,12 +185,17 @@ test("the mock path refuses a live writer before anything is read or written", a
   assert.equal(calls.prepare, 0);
 });
 
-test("a missing production due date is reported exactly and never derived; pricing is still shown", async () => {
-  const { d } = deps({ productionDueAt: null });
+test("with no customer due date there is no default production time: reported exactly, pricing still shown", async () => {
+  const draft = reviewedDraft();
+  draft.dueDate = null as never;
+  const rec = soccerPalooza();
+  rec.request = { ...rec.request, dueDate: null };
+  const { d } = deps({ productionDueAt: null, record: rec, draft: { id: DRAFT_ID, status: "draft", revision: 3, draft } });
   const { readiness } = await checkReadiness(d, INTAKE_ID);
   const prod = readiness.checks.find((c) => c.code === "production_date")!;
   assert.equal(prod.ok, false);
-  assert.match(prod.message, /Missing: production due date and time/);
+  assert.match(prod.message, /Missing: production due date and time\. The draft has no customer due date/);
+  assert.equal(readiness.defaultProductionDueAt, null);
   assert.equal(readiness.preview, null);
   assert.equal(readiness.pricing?.[0]?.total, 943);
   assert.equal(readiness.eligibleForMock, false);
@@ -488,4 +495,142 @@ test("uncertain live result with no match, several matches, or an incomplete sca
     const later = await reconcileLivePilot(h.d, reader([order({ id: "pv-new", visualId: 23999 })]), INTAKE_ID, "tyler@test");
     assert.equal(later.outcome, "reconciled");
   }
+});
+
+// ---------------------------------------------------------------------------
+// Review flow regressions: preview-only time, review availability, refusals.
+// ---------------------------------------------------------------------------
+
+test("a typed production time is kept per request, never saved, and the mock is not offered on it", async () => {
+  const h = deps({ record: pilotRecord(), draft: pilotDraft(), evidence: EVIDENCE, env: OPEN_ENV, productionDueAt: null });
+  h.d.requestedProductionDueAt = async () => "2026-12-09T17:00:00-05:00";
+  // Plain check: the default rule supplies the time (customer due 2026-12-11 → Dec 9, 5 p.m. Eastern), not saved.
+  const plain = (await checkReadiness(h.d, INTAKE_ID, undefined, "live")).readiness;
+  assert.equal(plain.productionDueAt, "2026-12-09T17:00:00-05:00");
+  assert.equal(plain.productionDueSource, "default");
+  assert.equal(plain.customerDueDate, "2026-12-11");
+  assert.equal(plain.productionDueIsPreview, true);
+  assert.ok(plain.preview);
+  assert.deepEqual(plain.reviewBlockers, []);
+  assert.ok(!plain.checks.find((c) => c.code === "pilot_review")!.ok, "a default is never a review");
+  // A typed override: review available, the mock is not (the time is not saved).
+  const previewed = (await checkReadiness(h.d, INTAKE_ID, undefined, "live", PRODUCTION_DUE)).readiness;
+  assert.equal(previewed.productionDueSource, "override");
+  assert.deepEqual(previewed.reviewBlockers, []);
+  assert.equal(previewed.eligibleForMock, false);
+  // Re-checking with the same time returns the identical request (stable digest).
+  const again = (await checkReadiness(h.d, INTAKE_ID, undefined, "live", PRODUCTION_DUE)).readiness;
+  assert.equal(again.preview!.requestDigest, previewed.preview!.requestDigest);
+  assert.equal(h.mem.events.length, 0);
+  // Recording the review saves the override; a plain recheck keeps it.
+  await reviewPilot(h.d, INTAKE_ID, { expectedRevision: 3, productionDueAt: PRODUCTION_DUE, requestDigest: previewed.preview!.requestDigest, total: "943.00", actor: "tyler@test" });
+  assert.equal((h.mem.events[0]!.detail as { customerDueDate?: string }).customerDueDate, "2026-12-11");
+  const after = (await checkReadiness(h.d, INTAKE_ID, undefined, "live")).readiness;
+  assert.equal(after.productionDueAt, PRODUCTION_DUE);
+  assert.equal(after.productionDueSource, "reviewed");
+  assert.equal(after.productionDueIsPreview, false);
+  assert.ok(after.checks.find((c) => c.code === "pilot_review")!.ok);
+  assert.deepEqual(after.reviewBlockers, ["This exact request is already reviewed."]);
+});
+
+test("default production time: two calendar days before the customer due date at 5 p.m. Eastern, DST and weekends", () => {
+  assert.equal(defaultProductionDueAt("2026-12-11"), "2026-12-09T17:00:00-05:00"); // the Beercelona pilot's approved time
+  assert.equal(defaultProductionDueAt("2026-07-15"), "2026-07-13T17:00:00-04:00"); // summer, EDT
+  // Weekends count as calendar days: Monday → Saturday, Sunday → Friday.
+  assert.equal(defaultProductionDueAt("2026-12-14"), "2026-12-12T17:00:00-05:00");
+  assert.equal(defaultProductionDueAt("2026-12-13"), "2026-12-11T17:00:00-05:00");
+  // DST edges (2026: starts Sun Mar 8, ends Sun Nov 1).
+  assert.equal(defaultProductionDueAt("2026-03-10"), "2026-03-08T17:00:00-04:00");
+  assert.equal(defaultProductionDueAt("2026-03-09"), "2026-03-07T17:00:00-05:00");
+  assert.equal(defaultProductionDueAt("2026-11-03"), "2026-11-01T17:00:00-05:00");
+  assert.equal(defaultProductionDueAt("2026-11-02"), "2026-10-31T17:00:00-04:00");
+  // Month, year and leap-day boundaries.
+  assert.equal(defaultProductionDueAt("2027-01-01"), "2026-12-30T17:00:00-05:00");
+  assert.equal(defaultProductionDueAt("2028-03-01"), "2028-02-28T17:00:00-05:00");
+  assert.equal(defaultProductionDueAt("2028-03-02"), "2028-02-29T17:00:00-05:00");
+  // Missing or invalid dates never produce a default.
+  for (const bad of [null, undefined, "", "2026-02-30", "12/11/2026", "2026-12-11T00:00:00Z"]) assert.equal(defaultProductionDueAt(bad), null);
+});
+
+test("a default that has already passed fails closed with instructions; a later override can be reviewed", async () => {
+  const h = deps({ record: pilotRecord(), draft: pilotDraft(), evidence: EVIDENCE, env: OPEN_ENV, productionDueAt: null, now: "2026-12-09T22:00:00Z" });
+  const r = (await checkReadiness(h.d, INTAKE_ID, undefined, "live")).readiness;
+  const prod = r.checks.find((c) => c.code === "production_date")!;
+  assert.equal(prod.ok, false);
+  assert.match(prod.message, /2026-12-09T17:00:00-05:00 \(default.*\) has already passed\. Type a later production due time/);
+  assert.equal(r.preview, null, "no request is built with a past time");
+  assert.equal(r.eligibleForMock, false);
+  await assert.rejects(runHandoff(h.d, createMockQuoteWriter(), INTAKE_ID, confirm), /already passed/);
+  // A past typed time fails the same way; a future one works.
+  const past = (await checkReadiness(h.d, INTAKE_ID, undefined, "live", "2026-12-09T16:00:00-05:00")).readiness;
+  assert.equal(past.preview, null);
+  const later = (await checkReadiness(h.d, INTAKE_ID, undefined, "live", "2026-12-10T17:00:00-05:00")).readiness;
+  assert.ok(later.preview);
+  assert.deepEqual(later.reviewBlockers, []);
+});
+
+test("changing the customer due date invalidates a review and resets the time to the new default", async () => {
+  const h = deps({ record: pilotRecord(), draft: pilotDraft(), evidence: EVIDENCE, env: OPEN_ENV, productionDueAt: null });
+  const p = (await checkReadiness(h.d, INTAKE_ID, undefined, "live", PRODUCTION_DUE)).readiness;
+  await reviewPilot(h.d, INTAKE_ID, { expectedRevision: 3, productionDueAt: PRODUCTION_DUE, requestDigest: p.preview!.requestDigest, total: "943.00", actor: "tyler@test" });
+  // Same intake, customer date moved to Dec 12 on both request and draft.
+  const draft = pilotDraft();
+  draft.draft.dueDate = "2026-12-12";
+  const rec = pilotRecord();
+  rec.request = { ...rec.request, dueDate: "2026-12-12" };
+  const moved = { ...h.d, loadIntake: async () => ({ record: rec, draft }) };
+  const r = (await checkReadiness(moved, INTAKE_ID, undefined, "live")).readiness;
+  assert.equal(r.productionDueAt, "2026-12-10T17:00:00-05:00");
+  assert.equal(r.productionDueSource, "default");
+  const review = r.checks.find((c) => c.code === "pilot_review")!;
+  assert.equal(review.ok, false);
+  assert.match(review.message, /customer due date changed from 2026-12-11 to 2026-12-12/);
+  assert.match(r.checks.find((c) => c.code === "production_date")!.message, /reset to the default/);
+  // And the live write refuses until it is reviewed again.
+  await assert.rejects(runLiveHandoff(moved, liveWriter(), reader(), INTAKE_ID, liveInput(p.preview!.requestDigest)), /review/);
+  // Changing only the production time (override vs reviewed) also needs a new review.
+  const o = (await checkReadiness(h.d, INTAKE_ID, undefined, "live", "2026-12-10T15:00:00-05:00")).readiness;
+  assert.ok(!o.checks.find((c) => c.code === "pilot_review")!.ok);
+  assert.equal(o.productionDueSource, "override");
+});
+
+test("Beercelona pilot: default equals the approved Dec 9, 5 p.m. Eastern time and still needs the signed-in review", async () => {
+  const h = deps({ record: pilotRecord(), draft: pilotDraft(), evidence: EVIDENCE, env: OPEN_ENV, productionDueAt: null });
+  const r = (await checkReadiness(h.d, INTAKE_ID, undefined, "live")).readiness;
+  assert.equal(r.productionDueAt, "2026-12-09T17:00:00-05:00");
+  assert.match(r.preview!.requestPreview, /dueAt: "2026-12-09T17:00:00-05:00"/);
+  assert.equal(r.eligibleForLive, false);
+  const w = liveWriter();
+  await assert.rejects(runLiveHandoff(h.d, w, reader(), INTAKE_ID, liveInput(r.preview!.requestDigest)), /no admin review/);
+  assert.equal(w.calls.length, 0);
+});
+
+test("review blockers list every failing review check; a non-pilot intake names the pilot target", async () => {
+  const h = deps({ record: soccerPalooza(), draft: pilotDraft(), evidence: EVIDENCE, env: OPEN_ENV });
+  const r = (await checkReadiness(h.d, INTAKE_ID, undefined, "live", PRODUCTION_DUE)).readiness;
+  assert.ok(r.preview);
+  assert.ok(r.reviewBlockers.some((b) => /approved pilot/.test(b)));
+  const c = deps({ record: pilotRecord(), draft: pilotDraft(), customer: { code: "customer_contact", ok: false, message: "2 Printavo customers are named X" } });
+  const rc = (await checkReadiness(c.d, INTAKE_ID, undefined, "live", PRODUCTION_DUE)).readiness;
+  assert.ok(rc.reviewBlockers.includes("2 Printavo customers are named X"));
+});
+
+test("a digest refusal names the changed part and still requires exact equality", async () => {
+  const price = { value: 9.43 };
+  const h = deps({ record: pilotRecord(), draft: pilotDraft(), evidence: EVIDENCE, env: OPEN_ENV, productionDueAt: null, price });
+  const seen = (await checkReadiness(h.d, INTAKE_ID, undefined, "live", PRODUCTION_DUE)).readiness.preview!;
+  price.value = 9.44;
+  await assert.rejects(
+    reviewPilot(h.d, INTAKE_ID, { expectedRevision: 3, productionDueAt: PRODUCTION_DUE, requestDigest: seen.requestDigest, requestPreview: seen.requestPreview, total: "943.00", actor: "a" }),
+    (e: unknown) => e instanceof IntakeError && e.code === "conflict" && /you viewed: ".*9\.43.*"; now: ".*9\.44.*"/.test(e.message),
+  );
+  // A viewed text that does not match the submitted digest is never used to explain or accept anything.
+  assert.match(describeRequestChange("tampered", seen.requestDigest, "x"), /not available to compare/);
+  // The revision refusal names both revisions.
+  price.value = 9.43;
+  await assert.rejects(
+    reviewPilot(h.d, INTAKE_ID, { expectedRevision: 2, productionDueAt: PRODUCTION_DUE, requestDigest: seen.requestDigest, total: "943.00", actor: "a" }),
+    /you saw revision 2, it is now 3/,
+  );
+  assert.equal(h.mem.events.length, 0);
 });

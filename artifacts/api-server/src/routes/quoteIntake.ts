@@ -223,6 +223,8 @@ const PilotReviewRequest = z.object({
   productionDueAt: ProductionDueAt,
   requestDigest: z.string().regex(/^[0-9a-f]{64}$/),
   total: z.string().regex(/^\d+\.\d{2}$/),
+  /** The exact request text the admin viewed; only used to explain a refusal. */
+  requestPreview: z.string().max(50_000).optional(),
 });
 
 /** Admin review of the exact pilot request (digest, total, revision, production due time). Hub database only. */
@@ -240,8 +242,11 @@ router.post("/quote-drafts/intake/requests/:id/printavo-handoff/review", async (
     res.json(await reviewPilot(createPgHandoffDeps(), req.params.id, {
       expectedRevision: parsed.data.revision, productionDueAt: parsed.data.productionDueAt,
       requestDigest: parsed.data.requestDigest, total: parsed.data.total, actor: req.staff.email,
+      requestPreview: parsed.data.requestPreview,
     }));
   } catch (err) {
+    // Refusals are logged with their reason so a 409/400 is diagnosable from the server log.
+    if (err instanceof IntakeError) req.log.warn({ intakeId: req.params.id, code: err.code, reason: err.message.slice(0, 1000) }, "Pilot review refused");
     sendError(res, err, "Failed to record the review", req.log.error.bind(req.log));
   }
 });

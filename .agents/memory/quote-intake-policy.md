@@ -15,7 +15,17 @@ description: Rules for the dev-only quote intake (voice / owner Missive comments
 - Live quote creation from intake stays fail-closed: safe-state evidence is a reviewed code constant (null), never an env flag/setting. Only a mock writer exists.
 - **Why:** quoteCreate sets no status (Printavo default, inferred "Quote"); statusUpdate is a separate non-atomic, customer-visible call; portal visibility of unsent quotes unverified.
 - Purchasing isolation decision: intake quotes leave goods status unset (productStatus null); CONFIRM QUOTE keeps need_ordering. CONFIRM QUOTE refuses every intake-linked draft.
-- Live pilot (one quote ever, Beercelona 2055118 / contact 2055118): needs env switch AND reviewed code evidence AND admin review pinning digest/total/revision/production time. Production time is never derived.
+- Live pilot (one quote ever, Beercelona 2055118 / contact 2055118): needs env switch AND reviewed code evidence AND admin review pinning digest/total/revision/production time. Production time: see the default rule below (Tyler changed the old never-derive rule on 2026-12-07).
 - Uncertain live result is never retried; reconciliation must be exact-account + nickname + created after claim, so the historical same-name job can't match.
 - Development Hub has no Printavo token (no stored dev connection, no env token): matrix/product verification and any live write fail there until Tyler connects one.
 - Beercelona (Tyler's test customer, owns #22251) is unique in the mirror with one "Tyler Gauthier" contact; other same-name contacts belong to other customers.
+
+## Pilot review flow (2026-12-07)
+A previewed production due time is never saved: only Record review stores it. Every recheck must carry the entered time until a review exists, or the preview disappears and the review button with it (this caused Tyler's Check-readiness loop). Review refusals log their reason server-side, and digest refusals name the changed part while still requiring exact equality. The mock write is offered only after a review.
+**Why:** a dropped time silently removed the review path; unlogged 409s were undiagnosable.
+**How to apply:** keep review gating server-reported (reviewBlockers) and never relax digest, total, revision or time checks to make the flow work.
+
+## Production due default (Tyler's standing rule, 2026-12-07)
+Quote Intake only (legacy CONFIRM QUOTE untouched): production due defaults to two calendar days before the customer due date (weekends count), 5 p.m. America/New_York. A default is never a review; reviewer may override; the review stores the customer due date and a change to either date requires a new review. Missing/invalid customer date or a past time fails closed.
+**Why:** Tyler asked for an automatic, visible default while keeping the authenticated review.
+**How to apply:** persistence is via the review (stable deterministic prefill), not a draft field.

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
 import { CheckCircle2, Loader2, ShieldAlert, XCircle } from "lucide-react";
@@ -30,9 +30,17 @@ interface Readiness {
   existing: HandoffRow | null;
   live: HandoffRow | null;
   review: PilotReview | null;
+  productionDueIsPreview?: boolean;
+  productionDueSource?: "reviewed" | "default" | "override" | null;
+  customerDueDate?: string | null;
+  defaultProductionDueAt?: string | null;
+  requestedProductionDueAt?: string | null;
+  reviewBlockers?: string[];
 }
 
 const LIVE_PHRASE = "CREATE BEERCELONA TEST QUOTE";
+/** Mirrors the server's REVIEW_REQUIRED checks. */
+const REVIEW_CODES = ["environment", "intake_real", "intake_complete", "draft_open", "request_preserved", "customer_contact", "production_date", "product_pricing", "pilot_target", "live_once"];
 const DUE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})$/;
 const totalOf = (r: Readiness) => r.pricing ? r.pricing.reduce((t, p) => t + p.total, 0).toFixed(2) : null;
 
@@ -62,11 +70,24 @@ export function PrintavoHandoffPanel({ intakeId }: { intakeId: string }) {
   const [phrase, setPhrase] = useState("");
   const [livePhrase, setLivePhrase] = useState("");
   const [dueAt, setDueAt] = useState("");
+  const [reviewError, setReviewError] = useState<string | null>(null);
   const check = useMutation({
     mutationFn: (previewDue?: string) => customFetch<Readiness>(api(`requests/${intakeId}/printavo-handoff${previewDue ? `?productionDueAt=${encodeURIComponent(previewDue)}` : ""}`)),
     onSuccess: (r) => setReadiness(r),
     onError: (err: Error) => toast({ title: "Check failed", description: err.message, variant: "destructive" }),
   });
+  // Keep the entered time across rechecks; prefill once from a saved review or the requested time in the pilot's history.
+  const prefilled = useRef(false);
+  useEffect(() => {
+    if (prefilled.current || !readiness) return;
+    const known = (readiness.productionDueSource === "reviewed" ? readiness.productionDueAt : null)
+      ?? readiness.defaultProductionDueAt ?? readiness.requestedProductionDueAt ?? null;
+    if (known) { prefilled.current = true; setDueAt((cur) => cur || known); }
+  }, [readiness]);
+  // A review counts only while it still matches the exact request, total, times and revision.
+  const hasReview = readiness?.checks.find((c) => c.code === "pilot_review")?.ok === true;
+  // Every check carries the entered time until a review saves one, so a recheck never drops it.
+  const runCheck = () => check.mutate(!hasReview && DUE_RE.test(dueAt) ? dueAt : undefined);
   const post = <T,>(path: string, body: unknown) => customFetch<T>(api(`requests/${intakeId}/printavo-handoff${path}`), {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
@@ -74,9 +95,11 @@ export function PrintavoHandoffPanel({ intakeId }: { intakeId: string }) {
     mutationFn: () => post<PilotReview>("/review", {
       revision: readiness?.draftRevision, productionDueAt: readiness?.productionDueAt,
       requestDigest: readiness?.preview?.requestDigest, total: readiness ? totalOf(readiness) : null,
+      requestPreview: readiness?.preview?.requestPreview,
     }),
+    onMutate: () => setReviewError(null),
     onSuccess: () => { toast({ title: "Review recorded", description: "Nothing was sent to Printavo." }); check.mutate(undefined); },
-    onError: (err: Error) => toast({ title: "Review refused", description: err.message, variant: "destructive" }),
+    onError: (err: Error) => { setReviewError(err.message); toast({ title: "Review refused", description: err.message, variant: "destructive" }); },
   });
   const live = useMutation({
     mutationFn: () => post<{ outcome: string; handoff: HandoffRow; statusWarning?: string | null }>("/live", {
@@ -95,7 +118,13 @@ export function PrintavoHandoffPanel({ intakeId }: { intakeId: string }) {
     onError: (err: Error) => toast({ title: "Still locked", description: err.message, variant: "destructive" }),
   });
   const ok = (code: string) => readiness?.checks.find((c) => c.code === code)?.ok === true;
-  const reviewable = Boolean(readiness?.preview && ok("pilot_target") && ok("product_pricing") && ok("live_once") && !ok("pilot_review"));
+  // The server lists the reasons; an older API without that field falls back to the same review checks.
+  const reviewBlockers = readiness?.reviewBlockers ?? (readiness
+    ? readiness.checks.filter((c) => REVIEW_CODES.includes(c.code) && !c.ok).map((c) => c.message)
+      .concat(readiness.checks.find((c) => c.code === "pilot_review")?.ok ? ["This exact request is already reviewed."] : [])
+    : []);
+  const reviewable = Boolean(readiness?.preview) && reviewBlockers.length === 0;
+  const previewMatchesInput = readiness?.productionDueAt === dueAt;
   const mock = useMutation({
     mutationFn: () => customFetch<{ outcome: string; handoff: HandoffRow }>(api(`requests/${intakeId}/printavo-handoff/mock`), {
       method: "POST",
@@ -118,7 +147,7 @@ export function PrintavoHandoffPanel({ intakeId }: { intakeId: string }) {
         Printavo matrices) and builds the exact quote request. The write goes to a <span className="text-slate-200">mock</span>; live creation is blocked.
       </p>
       <div>
-        <Button size="sm" variant="outline" onClick={() => check.mutate(undefined)} disabled={check.isPending}>
+        <Button size="sm" variant="outline" onClick={runCheck} disabled={check.isPending}>
           {check.isPending && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}Check readiness
         </Button>
       </div>
@@ -143,10 +172,25 @@ export function PrintavoHandoffPanel({ intakeId }: { intakeId: string }) {
               Hub pricing (existing rules): {readiness.pricing.map((p) => `${p.quantity} × $${p.unitPrice.toFixed(2)}`).join(", ")} — total <span className="text-slate-100">${totalOf(readiness)}</span>
             </p>
           )}
-          {!ok("production_date") && (
-            <div className="flex items-center gap-2">
-              <Input value={dueAt} onChange={(e) => setDueAt(e.target.value)} placeholder="Production due, e.g. 2026-12-10T12:00:00-05:00" className="h-8 max-w-[320px] text-xs" />
-              <Button size="sm" variant="outline" onClick={() => check.mutate(dueAt)} disabled={!DUE_RE.test(dueAt) || check.isPending}>Preview with this time</Button>
+          <p className="text-xs text-slate-300" data-testid="due-dates">
+            Customer due: <span className="text-slate-100">{readiness.customerDueDate ?? "not set"}</span>
+            {" · "}Production due: <span className="text-slate-100">{readiness.productionDueAt ?? "not set"}</span>
+            {readiness.productionDueSource === "default" && " (default: 2 calendar days before, 5 p.m. Eastern — not reviewed yet)"}
+            {readiness.productionDueSource === "override" && " (your typed time — not saved until you record the review)"}
+            {readiness.productionDueSource === "reviewed" && " (reviewed)"}
+          </p>
+          {readiness.review && !hasReview && (
+            <p className="text-xs text-amber-300">An earlier review no longer matches (a date, the request or the total changed). Review again.</p>
+          )}
+          {!hasReview && (
+            <div className="flex flex-col gap-1.5 rounded-lg border border-slate-800 p-2.5">
+              <span className="text-xs text-slate-300">Step 1 — Production due time (prefilled with the default; change it to override. Not saved until you record the review)</span>
+              <div className="flex items-center gap-2">
+                <Input value={dueAt} onChange={(e) => setDueAt(e.target.value)} placeholder="Production due, e.g. 2026-12-10T12:00:00-05:00" className="h-8 max-w-[320px] text-xs" />
+                <Button size="sm" variant="outline" onClick={() => check.mutate(dueAt)} disabled={!DUE_RE.test(dueAt) || check.isPending}>
+                  {check.isPending && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}Preview with this time
+                </Button>
+              </div>
             </div>
           )}
           {readiness.preview && (
@@ -155,11 +199,28 @@ export function PrintavoHandoffPanel({ intakeId }: { intakeId: string }) {
               <pre className="mt-2 whitespace-pre-wrap break-all bg-slate-950 border border-slate-800 rounded-lg p-3 text-slate-300">{readiness.preview.requestPreview}</pre>
             </details>
           )}
-          {reviewable && (
-            <div className="flex items-center gap-2">
-              <Button size="sm" variant="outline" onClick={() => review.mutate()} disabled={review.isPending}>
-                {review.isPending && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}Record review: ${totalOf(readiness)}, due {readiness.productionDueAt}
-              </Button>
+          {hasReview && readiness.review ? (
+            <p className="text-xs text-emerald-300">
+              Review recorded by {readiness.review!.reviewedBy}: ${readiness.review!.total}, due {readiness.review!.productionDueAt}, revision {readiness.review!.draftRevision}.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-1.5 rounded-lg border border-slate-800 p-2.5">
+              <span className="text-xs text-slate-300">Step 2 — Record review of the exact request above (Hub only; nothing is sent)</span>
+              <div>
+                <Button size="sm" onClick={() => review.mutate()} disabled={!reviewable || !previewMatchesInput || review.isPending || check.isPending}>
+                  {review.isPending && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
+                  {reviewable ? `Record review: ${totalOf(readiness)}, due ${readiness.productionDueAt}` : "Record review"}
+                </Button>
+              </div>
+              {!reviewable && (
+                <ul className="text-xs text-amber-300 list-disc pl-4" data-testid="review-blockers">
+                  {(reviewBlockers.length ? reviewBlockers : ["Preview with a production due time first (Step 1)."]).map((b) => <li key={b}>{b}</li>)}
+                </ul>
+              )}
+              {reviewable && !previewMatchesInput && (
+                <p className="text-xs text-amber-300">The time in Step 1 differs from the previewed one. Press "Preview with this time" again first.</p>
+              )}
+              {reviewError && <p className="text-xs text-red-300" data-testid="review-error">Last review refused: {reviewError}</p>}
             </div>
           )}
           {readiness.live && (
@@ -186,7 +247,8 @@ export function PrintavoHandoffPanel({ intakeId }: { intakeId: string }) {
               <span>Live creation is off. It needs the verified Printavo starting state, the live switch, and an admin review of this exact request.</span>
             </div>
           )}
-          {readiness.eligibleForMock && (
+          {/* The mock re-checks with the saved (reviewed) time only, so it is offered only after a review and never on a preview. */}
+          {readiness.eligibleForMock && hasReview && readiness.productionDueIsPreview !== true && (
             <div className="flex items-center gap-2">
               <Input value={phrase} onChange={(e) => setPhrase(e.target.value)} placeholder='Type "CONFIRM QUOTE"' className="h-8 max-w-[220px]" />
               <Button size="sm" onClick={() => mock.mutate()} disabled={phrase !== "CONFIRM QUOTE" || mock.isPending}>

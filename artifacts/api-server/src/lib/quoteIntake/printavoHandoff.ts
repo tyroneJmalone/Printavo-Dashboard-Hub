@@ -80,6 +80,8 @@ export interface PilotReview {
   requestDigest: string;
   total: string;
   productionDueAt: string;
+  /** Customer due date the review covered; a later change requires a new review. Absent on older reviews. */
+  customerDueDate?: string;
 }
 
 export interface CheckItem { code: CheckCode; ok: boolean; message: string }
@@ -175,9 +177,16 @@ export interface HandoffDeps {
   prepare(draftId: string, expectedRevision: number, productionDueAt: string | null): Promise<{ freshDraft: AiQuoteDraftData; mutation: string | null } | null>;
   /** Reviewed production due time for this intake, or null. Never derived. */
   productionDueAt(record: IntakeRecord): Promise<string | null>;
+  /**
+   * The production due time requested for this pilot (a note in its history),
+   * used only to prefill the review input. It is never treated as reviewed.
+   */
+  requestedProductionDueAt?(record: IntakeRecord): Promise<string | null>;
   safeStateEvidence(): SafeStateEvidence | null;
   /** Blockers from the environment for the live pilot (empty = open). Read without side effects. */
   liveGateBlockers(): string[];
+  /** Clock for the "production time has passed" check (tests pin it). */
+  now?(): number;
   ledger: HandoffLedger;
 }
 
@@ -264,9 +273,23 @@ export interface Readiness {
   live: HandoffRow | null;
   review: PilotReview | null;
   pilot: typeof PILOT;
+  /** True when productionDueAt is a preview-only time that has not been saved by a review. */
+  productionDueIsPreview: boolean;
+  /** Where productionDueAt came from: a current review, the default rule, or a reviewer's typed override. */
+  productionDueSource: "reviewed" | "default" | "override" | null;
+  /** Customer due date on the draft (YYYY-MM-DD), shown beside the production time. */
+  customerDueDate: string | null;
+  /** The default production time for the current customer due date, or null when none can be derived. */
+  defaultProductionDueAt: string | null;
+  /** Requested time from the pilot's history, for prefilling the input only. */
+  requestedProductionDueAt: string | null;
+  /** Why "Record review" is unavailable right now (empty = it can be recorded). */
+  reviewBlockers: string[];
 }
 
 export const MOCK_REQUIRED: CheckCode[] = ["environment", "intake_real", "intake_complete", "draft_open", "request_preserved", "customer_contact", "production_date", "product_pricing", "existing_handoff"];
+/** Checks a pilot review needs; shared by the readiness report and reviewPilot. */
+export const REVIEW_REQUIRED: CheckCode[] = ["environment", "intake_real", "intake_complete", "draft_open", "request_preserved", "customer_contact", "production_date", "product_pricing", "pilot_target", "live_once"];
 export const LIVE_REQUIRED: CheckCode[] = ["environment", "intake_real", "intake_complete", "draft_open", "request_preserved", "customer_contact", "production_date", "product_pricing", "safe_initial_state", "pilot_target", "pilot_review", "live_gate", "live_once"];
 
 export const totalOf = (draft: AiQuoteDraftData) => draft.pricing.reduce((t, p) => t + p.total, 0).toFixed(2);
@@ -282,6 +305,27 @@ export function pilotTarget(record: IntakeRecord, draft: AiQuoteDraftData | null
   return problems.length
     ? { code: "pilot_target", ok: false, message: `Live writes are limited to the approved pilot: ${problems.join("; ")}.` }
     : { code: "pilot_target", ok: true, message: `Pinned pilot: ${PILOT.customerName} (${PILOT.customerId}) / ${PILOT.contactName} (${PILOT.contactId}), "${PILOT.nickname}".` };
+}
+
+/**
+ * Quote Intake default production due time: two calendar days before the
+ * customer due date (weekends count), 5 p.m. America/New_York, with the
+ * offset in effect on that day (EST -05:00 / EDT -04:00). Returns null for a
+ * missing or invalid date. Quote Intake only; legacy quote workflows keep
+ * their own rule.
+ */
+export function defaultProductionDueAt(customerDueDate: string | null | undefined): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(customerDueDate ?? "");
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const check = new Date(Date.UTC(y, mo - 1, d));
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) return null;
+  const day = new Date(Date.UTC(y, mo - 1, d - 2, 21)); // ~5 p.m. Eastern; DST switches happen at 2 a.m., so the afternoon offset is the day's offset
+  const zone = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", timeZoneName: "longOffset" })
+    .formatToParts(day).find((x) => x.type === "timeZoneName")?.value;
+  const off = zone?.match(/^GMT([+-]\d{2}:\d{2})$/)?.[1];
+  if (!off) return null;
+  return `${day.toISOString().slice(0, 10)}T17:00:00${off}`;
 }
 
 export const digest = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
@@ -303,7 +347,22 @@ export async function checkReadiness(deps: HandoffDeps, intakeId: string, expect
     deps.ledger.get(intakeId, ledgerMode), deps.ledger.getLive(), deps.ledger.latestReview(intakeId),
   ]);
   let prepared: Prepared | null = null;
-  const productionDueAt = productionDueOverride ?? await deps.productionDueAt(record);
+  // Production due time: a reviewer's typed time, else the current review's
+  // time, else the default rule. A review made for a different customer due
+  // date no longer counts, so the time falls back to the default and must be reviewed again.
+  const customerDueDate = draft?.draft.dueDate ?? null;
+  const defaultDue = defaultProductionDueAt(customerDueDate);
+  const reviewStaleOnCustomerDate = Boolean(review?.customerDueDate && review.customerDueDate !== customerDueDate);
+  const savedDue = reviewStaleOnCustomerDate ? null : await deps.productionDueAt(record);
+  let productionDueSource: Readiness["productionDueSource"] = null;
+  let productionDueAt: string | null = null;
+  if (productionDueOverride !== undefined) {
+    productionDueAt = productionDueOverride;
+    productionDueSource = productionDueOverride === savedDue ? "reviewed" : productionDueOverride === defaultDue ? "default" : "override";
+  } else if (savedDue) { productionDueAt = savedDue; productionDueSource = "reviewed"; }
+  else if (defaultDue) { productionDueAt = defaultDue; productionDueSource = "default"; }
+  const nowMs = deps.now ? deps.now() : Date.now();
+  const productionPassed = productionDueAt !== null && Date.parse(productionDueAt) <= nowMs;
 
   let go = push({ code: "environment", ok: deps.enabled(), message: deps.enabled() ? "Development Hub." : "Quote intake is development-only." });
   go = push(record.synthetic
@@ -323,12 +382,19 @@ export async function checkReadiness(deps: HandoffDeps, intakeId: string, expect
   } else {
     checks.push({ code: "customer_contact", ok: false, message: "Not checked until the checks above pass." });
   }
-  checks.push(productionDueAt
-    ? { code: "production_date", ok: true, message: `Reviewed production due time: ${productionDueAt}.` }
-    : { code: "production_date", ok: false, message: "Missing: production due date and time. Printavo requires one, and the Hub has no rule for it. It must be supplied by Tyler, never derived from the customer due date." });
+  const sourceText = productionDueSource === "reviewed" ? "reviewed" : productionDueSource === "default" ? "default: 2 calendar days before the customer due date, 5 p.m. Eastern" : "typed override";
+  checks.push(!productionDueAt
+    ? { code: "production_date", ok: false, message: customerDueDate
+        ? `Missing: production due date and time. The customer due date "${customerDueDate}" is not a valid date, so no default can be set. Fix the customer due date on the draft, or type a production due time.`
+        : "Missing: production due date and time. The draft has no customer due date, so no default can be set. Add the customer due date on the draft, or type a production due time." }
+    : productionPassed
+      ? { code: "production_date", ok: false, message: `Production due time ${productionDueAt} (${sourceText}) has already passed. Type a later production due time and review it, or change the customer due date on the draft.` }
+      : { code: "production_date", ok: true, message: `Production due ${productionDueAt} (${sourceText})${customerDueDate ? `; customer due ${customerDueDate}` : ""}.${reviewStaleOnCustomerDate ? " The customer due date changed since the last review, so the production time was reset to the default." : ""}` });
+  // Past or missing times never reach the request builder.
+  const buildDue = productionPassed ? null : productionDueAt;
   if (go && draft) {
     try {
-      prepared = await deps.prepare(draft.id, expectedRevision ?? draft.revision, productionDueAt);
+      prepared = await deps.prepare(draft.id, expectedRevision ?? draft.revision, buildDue);
       push(prepared
         ? { code: "product_pricing", ok: true, message: `Product, vendor cost, pricing and Printavo matrix columns verified with the existing Hub rules (total ${totalOf(prepared.freshDraft)}).` }
         : { code: "product_pricing", ok: false, message: "Draft not found." });
@@ -356,6 +422,7 @@ export async function checkReadiness(deps: HandoffDeps, intakeId: string, expect
     if (review.requestDigest !== currentDigest) reviewProblems.push("the request changed since it was reviewed");
     if (review.total !== currentTotal) reviewProblems.push(`reviewed total ${review.total} ≠ current ${currentTotal ?? "unavailable"}`);
     if (review.productionDueAt !== productionDueAt) reviewProblems.push("production due time differs from the reviewed one");
+    if (reviewStaleOnCustomerDate) reviewProblems.push(`customer due date changed from ${review.customerDueDate} to ${customerDueDate ?? "none"}`);
   }
   checks.push(reviewProblems.length
     ? { code: "pilot_review", ok: false, message: `Admin review: ${reviewProblems.join("; ")}.` }
@@ -369,6 +436,11 @@ export async function checkReadiness(deps: HandoffDeps, intakeId: string, expect
     : { code: "live_once", ok: true, message: "The one-time live pilot has not been used." });
 
   const ok = (code: CheckCode) => checks.find((c) => c.code === code)?.ok === true;
+  const reviewBlockers = checks.filter((c) => REVIEW_REQUIRED.includes(c.code) && !c.ok).map((c) => c.message);
+  if (!reviewBlockers.length && !prepared?.mutation) reviewBlockers.push("No exact request could be built.");
+  if (!reviewBlockers.length && ok("pilot_review")) reviewBlockers.push("This exact request is already reviewed.");
+  const productionDueIsPreview = productionDueSource !== "reviewed";
+  const requestedProductionDueAt = deps.requestedProductionDueAt ? await deps.requestedProductionDueAt(record) : null;
   return {
     prepared,
     readiness: {
@@ -377,7 +449,9 @@ export async function checkReadiness(deps: HandoffDeps, intakeId: string, expect
       draftId: draft?.id ?? null,
       draftRevision: draft?.revision ?? null,
       checks,
-      eligibleForMock: MOCK_REQUIRED.every(ok),
+      // A typed override is not saved; the mock write re-checks with the saved
+      // or default time only, so it is never offered on an unsaved override.
+      eligibleForMock: MOCK_REQUIRED.every(ok) && productionDueSource !== "override",
       eligibleForLive: LIVE_REQUIRED.every(ok),
       preview: prepared?.mutation ? { requestDigest: digest(prepared.mutation), requestPreview: prepared.mutation } : null,
       pricing: prepared?.freshDraft.pricing ?? null,
@@ -386,6 +460,12 @@ export async function checkReadiness(deps: HandoffDeps, intakeId: string, expect
       live,
       review,
       pilot: PILOT,
+      productionDueIsPreview,
+      productionDueSource,
+      customerDueDate,
+      defaultProductionDueAt: defaultDue,
+      requestedProductionDueAt,
+      reviewBlockers,
     },
     record,
   };
@@ -471,22 +551,41 @@ export type LiveOutcome =
 export async function reviewPilot(
   deps: HandoffDeps,
   intakeId: string,
-  input: { expectedRevision: number; productionDueAt: string; requestDigest: string; total: string; actor: string },
+  input: { expectedRevision: number; productionDueAt: string; requestDigest: string; total: string; actor: string; requestPreview?: string },
 ): Promise<PilotReview> {
   const { readiness } = await checkReadiness(deps, intakeId, input.expectedRevision, "live", input.productionDueAt);
-  const needed: CheckCode[] = ["environment", "intake_real", "intake_complete", "draft_open", "request_preserved", "customer_contact", "production_date", "product_pricing", "pilot_target", "live_once"];
-  const blocked = readiness.checks.filter((c) => needed.includes(c.code) && !c.ok);
+  const blocked = readiness.checks.filter((c) => REVIEW_REQUIRED.includes(c.code) && !c.ok);
   if (blocked.length) throw new IntakeError("invalid", `Cannot review: ${blocked.map((c) => c.message).join(" ")}`);
-  if (readiness.draftRevision !== input.expectedRevision) throw new IntakeError("conflict", "The draft changed after you opened it. Reload and review again.");
-  if (!readiness.preview || readiness.preview.requestDigest !== input.requestDigest) throw new IntakeError("conflict", "The request changed since you viewed it. Reload and review again.");
+  if (readiness.draftRevision !== input.expectedRevision) throw new IntakeError("conflict", `The draft changed after you opened it (you saw revision ${input.expectedRevision}, it is now ${readiness.draftRevision ?? "missing"}). Reload and review again.`);
+  if (!readiness.preview) throw new IntakeError("conflict", "No exact request could be built now. Reload and review again.");
+  if (readiness.preview.requestDigest !== input.requestDigest) {
+    throw new IntakeError("conflict", `The request changed since you viewed it. ${describeRequestChange(input.requestPreview, input.requestDigest, readiness.preview.requestPreview)} Reload and review again.`);
+  }
   const total = readiness.pricing ? readiness.pricing.reduce((t, p) => t + p.total, 0).toFixed(2) : null;
   if (total !== input.total) throw new IntakeError("conflict", `The total changed since you viewed it (now ${total ?? "unavailable"}).`);
   const review: PilotReview = {
     reviewedBy: input.actor, reviewedAt: new Date().toISOString(), draftId: readiness.draftId!, draftRevision: input.expectedRevision,
     requestDigest: input.requestDigest, total: input.total, productionDueAt: input.productionDueAt,
+    customerDueDate: readiness.customerDueDate ?? undefined,
   };
   await deps.ledger.addEvent(intakeId, "pilot_reviewed", input.actor, { ...review });
   return review;
+}
+
+/**
+ * Names where a rebuilt request differs from the one the admin saw, so a
+ * refusal is diagnosable. Only uses the viewed text when it matches the
+ * digest the admin submitted; never relaxes the exact-digest requirement.
+ */
+export function describeRequestChange(viewed: string | undefined, viewedDigest: string, current: string): string {
+  if (!viewed || digest(viewed) !== viewedDigest) return "The request you viewed was not available to compare.";
+  let start = 0;
+  while (start < viewed.length && start < current.length && viewed[start] === current[start]) start++;
+  let endV = viewed.length, endC = current.length;
+  while (endV > start && endC > start && viewed[endV - 1] === current[endC - 1]) { endV--; endC--; }
+  const ctx = 40;
+  const clip = (s: string, a: number, b: number) => s.slice(Math.max(0, a - ctx), Math.min(s.length, b + ctx)).replace(/\s+/g, " ").trim();
+  return `Changed part — you viewed: "${clip(viewed, start, endV)}"; now: "${clip(current, start, endC)}".`;
 }
 
 /**
