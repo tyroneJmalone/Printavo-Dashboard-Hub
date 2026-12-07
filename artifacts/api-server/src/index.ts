@@ -18,6 +18,7 @@ import { startTaskSyncPoller } from "./printavoTasks/poller";
 import { startColorEvidenceWorker } from "./lib/catalog/evidenceWorker";
 import { startKnowledgeDriveScheduler } from "./lib/knowledgeDriveScheduler";
 import { refreshDueShipments } from "./lib/purchasing/carrierTracking";
+import { launchBackgroundWorkers } from "./lib/backgroundWorkers";
 
 const rawPort = process.env["PORT"];
 
@@ -49,34 +50,40 @@ initializePrintavoConnection().then(() => app.listen(port, (err) => {
   ensureInsightsRole(logger).catch((err) =>
     logger.error({ err }, "insights role setup failed"),
   );
-  startScheduler(logger);
-  startPrintscopeWorker().catch(() => logger.warn("PrintScope processing unavailable; other modules unaffected"));
-  startSepscopeAutomation();
-  startFileMirror(logger);
-  startAutoPrintScheduler(logger);
-  startAutoPrintAlerts(logger);
-  startCatalogScheduler(logger);
-  startColorEvidenceWorker(logger);
-  // Email activity tracker — dormant until GOOGLE_SERVICE_ACCOUNT_JSON is set.
-  startEmailActivityScheduler(logger);
-  startKnowledgeDriveScheduler(logger);
-  if (process.env.NODE_ENV === "production") {
-    // Bounded tick; opt-in and per-package cache/backoff are checked again inside.
-    setInterval(() => {
-      refreshDueShipments().catch((err) => logger.error({ err }, "shipment refresh failed"));
-    }, 60 * 60 * 1000).unref();
-  }
-  // Mint Bucks poller: dormant unless MINTBUCKS_POLLER_ENABLED=true (phased
-  // ownership handoff — the standalone app keeps polling until Tyler flips it).
-  if (isMintbucksConfigured()) {
-    startMintbucksPoller().catch((err) =>
-      logger.error({ err }, "Mint Bucks poller failed to start"),
-    );
-  }
-  // Printavo ⇄ moMINTum task-sync poller: dormant unless
-  // PRINTAVO_TASK_SYNC_ENABLED=true — and that flag must be true in at most
-  // ONE environment (dev vs deployment duplicate-twin hazard, see replit.md).
-  startTaskSyncPoller(logger);
+  // Every background worker goes through launchBackgroundWorkers so the
+  // development-only isolation flag can hold them all off (production ignores it).
+  launchBackgroundWorkers([
+    { name: "printavo-sync-scheduler", start: () => startScheduler(logger) },
+    { name: "printscope-worker", start: () => { startPrintscopeWorker().catch(() => logger.warn("PrintScope processing unavailable; other modules unaffected")); } },
+    { name: "sepscope-automation", start: () => startSepscopeAutomation() },
+    { name: "printavo-file-mirror", start: () => startFileMirror(logger) },
+    { name: "autoprint-scheduler", start: () => startAutoPrintScheduler(logger) },
+    { name: "autoprint-alerts-and-summaries", start: () => startAutoPrintAlerts(logger) },
+    { name: "catalog-refresh-and-tagging", start: () => startCatalogScheduler(logger) },
+    { name: "color-swatch-evidence", start: () => startColorEvidenceWorker(logger) },
+    // Email activity tracker — dormant until GOOGLE_SERVICE_ACCOUNT_JSON is set.
+    { name: "email-and-missive-sync", start: () => startEmailActivityScheduler(logger) },
+    { name: "knowledge-drive-sync", start: () => startKnowledgeDriveScheduler(logger) },
+    { name: "shipment-tracking-refresh", start: () => {
+      if (process.env.NODE_ENV !== "production") return;
+      // Bounded tick; opt-in and per-package cache/backoff are checked again inside.
+      setInterval(() => {
+        refreshDueShipments().catch((err) => logger.error({ err }, "shipment refresh failed"));
+      }, 60 * 60 * 1000).unref();
+    } },
+    // Mint Bucks poller: dormant unless MINTBUCKS_POLLER_ENABLED=true (phased
+    // ownership handoff — the standalone app keeps polling until Tyler flips it).
+    { name: "mintbucks-poller", start: () => {
+      if (!isMintbucksConfigured()) return;
+      startMintbucksPoller().catch((err) =>
+        logger.error({ err }, "Mint Bucks poller failed to start"),
+      );
+    } },
+    // Printavo ⇄ moMINTum task-sync poller: dormant unless
+    // PRINTAVO_TASK_SYNC_ENABLED=true — and that flag must be true in at most
+    // ONE environment (dev vs deployment duplicate-twin hazard, see replit.md).
+    { name: "printavo-momintum-task-sync", start: () => startTaskSyncPoller(logger) },
+  ], logger);
 })).catch(() => {
   logger.error("Could not initialize Printavo connection settings");
   process.exit(1);

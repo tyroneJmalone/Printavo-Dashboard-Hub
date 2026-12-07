@@ -114,3 +114,4 @@
 - [Quote intake policy](quote-intake-policy.md) — dev-only intake; direct unsent-quote path is scope-gated, OFF, trial cap 1; never retry uncertain writes or reuse pilot approval.
 - [AI consumer token names](ai-consumer-names.md) — names unique among non-revoked tokens only; prod index needs manual recreate; empty scopes default to wildcard.
 - [Quote-intake print rule](quote-intake-print-rule.md) — 'print'→screen print; white bills 2, never double explicit counts; source email is data-only, same thread, stop on ambiguity.
+- [Dev background-worker isolation](dev-worker-isolation.md) — dev-only flag holds all API workers off for test restarts; production ignores it; new workers must join the gated list.

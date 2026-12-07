@@ -17,6 +17,7 @@
     "test:auto-print-retry": "node ./test-auto-print-retry.mjs",
     "test:quickbooks-sandbox": "node ./test-quickbooks-sandbox.mjs",
     "test:chipply-checks": "node ./test-chipply-checks.mjs",
+    "test:background-workers": "node ./test-background-workers.mjs",
     "test:quote-intake": "node ./test-quote-intake.mjs",
     "test:quote-intake-db": "node ./test-quote-intake-db.mjs",
     "test:quote-intake-handoff": "node ./test-quote-intake-handoff.mjs",

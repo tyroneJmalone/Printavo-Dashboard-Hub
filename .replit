@@ -31,6 +31,7 @@ packages = ["freetype", "glibcLocales", "gumbo", "harfbuzz", "jbig2dec", "lcms2"
 VENDOR_SUBMIT_ENABLED = "true"
 PRINTAVO_TASK_SYNC_ENABLED = "true"
 QUOTE_INTAKE_DIRECT_CREATE = "create-unsent-quotes-dev"
+HUB_DEV_DISABLE_BACKGROUND_WORKERS = "true"
 
 [userenv.shared]
 MINTBUCKS_APP_URL = "https://mintbucks.replit.app"

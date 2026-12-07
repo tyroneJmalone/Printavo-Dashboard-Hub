@@ -1,0 +1,10 @@
+---
+name: Dev background-worker isolation
+description: How development restarts avoid live sync, paid tagging and external writes; when the flag is expected on.
+---
+
+Rule: development restarts for testing must keep every API background worker off via the dev-only flag `HUB_DEV_DISABLE_BACKGROUND_WORKERS=true` (development env only). Production ignores it (NODE_ENV=production or REPLIT_DEPLOYMENT). Any NEW boot-time worker must be added to the gated starter list in the API entrypoint, or the structural test fails.
+
+**Why:** Tyler approved (Dec 7, 2026) restarting dev only with sync, file mirror, catalog/AI tagging, swatches, task sync etc. held off; before this, every dev boot started them, and dev task sync writes to the live moMINTum DB.
+
+**How to apply:** check the flag before any dev restart; with it on, dev mirror data goes stale (no sync) — say so if users see old data. Turning workers back on = delete the dev env var + restart. The quote-intake DB test fails while synthetic-demo intakes from Dec 7 exist in the dev DB (fixture collision, not a code regression).

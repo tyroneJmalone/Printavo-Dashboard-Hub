@@ -6,6 +6,13 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 7 — Development background jobs can now be switched off for testing; QI-493F1C priced
+
+- **Why:** restarting the development Hub used to start every background job immediately (Printavo sync, file copying, catalog refresh with paid AI tagging, swatch measuring, Printavo ⇄ moMINTum task sync, email sync, AutoPrint, SepScope). Tyler wanted to test quote intake without any of that running.
+- **What was added:** a development-only on/off setting (`HUB_DEV_DISABLE_BACKGROUND_WORKERS=true`, set in development only). When it is on, the development API serves pages but starts none of the 13 background jobs. The published app ignores the setting completely, so production behaves exactly as before. To turn the jobs back on in development, remove the setting and restart.
+- **Verified:** after the restart, no sync run, file copy, swatch update, catalog run or task-sync change happened in development over the next five minutes, while the published app kept syncing normally.
+- **QI-493F1C (Beercelona, development draft only):** the existing draft was refreshed (not a new one) to verified Beercelona / Tyler Gauthier. Gildan 2000 Red was found only at SanMar (S&S's "2000" is a different Bella+Canvas shirt). 100 Medium at SanMar's regular price $3.45 × 1.75 markup, plus front screen print on the "1stPRINTLOC 2025" matrix, "2 color" column at the 96-piece break ($2.46), with white ink counted as 2 billable colors once = **$8.4975 each, $849.75 total**. SanMar's temporary sale price ($2.35 until Dec 13) was not used. Customer due Jan 1, 2027; production default Dec 30, 2026 5 p.m. Eastern. Nothing was sent to Printavo and no one was notified.
+
 ### Dec 7 — Mint print rule and "see email for details" added to quote intake (development only)
 
 - **Approved rule (Tyler):** when an apparel request just says "print", it means screen print, unless another method (DTF, digital, heat transfer, embroidery…) is named, in which case that method is kept.
