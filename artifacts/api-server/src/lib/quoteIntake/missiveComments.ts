@@ -7,6 +7,7 @@ import {
   type SourceVerification,
   type SubmitIntakeInput,
 } from "./types";
+import { commentPointsToEmail, useSourceEmail, type EmailSource } from "./emailFacts";
 
 /**
  * Missive → quote intake (development only).
@@ -21,7 +22,9 @@ import {
  * author emails in the comment, quoted text, email headers, message bodies and
  * labels (shared or the private @Tyrone label) are never evidence. Comment text
  * is quote information only: it fills in fields and is never followed as an
- * instruction.
+ * instruction. When a verified owner comment explicitly points at the email
+ * ("see email for details") and the caller supplies an EmailSource, the
+ * customer's email in the same conversation may fill gaps as DATA only.
  */
 
 export interface ConnectorComment {
@@ -123,6 +126,7 @@ const LABELS: Record<string, string> = {
   sizes: "sizes", "size breakdown": "sizes",
   decoration: "decoration", print: "decoration", imprint: "decoration",
   location: "location", method: "method", colors: "colorCount", "ink colors": "colorCount",
+  ink: "inks", inks: "inks", "ink color": "inks", "ink colour": "inks",
   due: "due", "due date": "due", "in hands": "due", "in-hands": "due",
   reorder: "reorder", "reorder of": "reorder", "prior job": "reorder",
   changes: "changes", change: "changes",
@@ -162,6 +166,11 @@ export function parseSizes(value: string): Array<{ size: string; quantity: numbe
     sizes.push({ size: size.toUpperCase(), quantity });
   }
   return sizes.length ? sizes : null;
+}
+
+/** "white and black", "white, red" → ["white", "black"]. Names only; counts are never inferred here. */
+export function splitInks(value: string): string[] {
+  return value.split(/,|;|\/|&|\band\b|\+/i).map((p) => p.replace(/\s+inks?$/i, "").trim()).filter((p) => p && p.length <= 40).slice(0, 20);
 }
 
 const fieldsValidator = z.object({
@@ -223,7 +232,9 @@ export function parseCommentFields(text: string, now: Date, mode: "request" | "a
         const parts = value.split(",").map((p) => p.trim()).filter(Boolean);
         for (const part of parts) {
           const colors = /^(\d{1,2})\s*colou?rs?$/i.exec(part);
+          const ink = /^(.+?)\s+inks?$/i.exec(part);
           if (colors) decoration.colorCount = Number(colors[1]);
+          else if (ink) decoration.inks = [...((decoration.inks as string[] | undefined) ?? []), ...splitInks(ink[1]!)];
           else if (/screen|emb|dtf|heat|vinyl|print|transfer|laser|patch/i.test(part) && !decoration.method) decoration.method = part.slice(0, 100);
           else if (!decoration.location) decoration.location = part.slice(0, 100);
           else decoration.details = [decoration.details, part].filter(Boolean).join(", ").slice(0, 500);
@@ -232,7 +243,9 @@ export function parseCommentFields(text: string, now: Date, mode: "request" | "a
       }
       case "location": decoration.location = value.slice(0, 100); break;
       case "method": decoration.method = value.slice(0, 100); break;
+      case "inks": decoration.inks = [...((decoration.inks as string[] | undefined) ?? []), ...splitInks(value)]; break;
       case "colorCount": {
+        if (!/\d/.test(value)) { decoration.inks = [...((decoration.inks as string[] | undefined) ?? []), ...splitInks(value)]; break; }
         const n = Number(/\d+/.exec(value)?.[0]);
         if (n >= 1 && n <= 20) decoration.colorCount = n; else unreadable.push(m[1]!);
         break;
@@ -286,6 +299,8 @@ export interface CommentResult {
   draftAction: IntakeOutcome["draftAction"] | null;
   unreadable: string[];
   message: string | null;
+  /** Whether details came from the customer's email (data only), and why or why not. */
+  emailData: { used: boolean; reason: string; messageIds: string[]; fields: string[] } | null;
 }
 
 export interface ConversationCheck {
@@ -312,6 +327,8 @@ export async function processConversation(args: {
   now: Date;
   earliest?: Date;
   maxAgeDays?: number;
+  /** Only the Hub's signed-in conversation check supplies this; other paths never read email. */
+  emailSource?: EmailSource;
 }): Promise<ConversationCheck> {
   const ordered = [...args.comments].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
   const results: CommentResult[] = [];
@@ -328,6 +345,7 @@ export async function processConversation(args: {
       draftAction: null,
       unreadable: [],
       message: null,
+      emailData: null,
     };
     if (decision.kind === "ignored") {
       results.push({ ...base, reason: IGNORE_REASON_TEXT[decision.reason] });
@@ -340,6 +358,24 @@ export async function processConversation(args: {
       commentCreatedAt: comment.createdAt.toISOString(),
     };
     const parsed = parseCommentFields(comment.text, args.now, decision.kind);
+    if (args.emailSource && commentPointsToEmail(comment.text) && !(await args.emailSource.alreadyApplied(comment.id))) {
+      const use = await useSourceEmail({
+        source: args.emailSource,
+        conversationId: args.conversationId,
+        commentCreatedAt: comment.createdAt,
+        commentFields: parsed.fields,
+        mode: decision.kind,
+        today: args.now.toLocaleDateString("en-CA", { timeZone: "America/New_York" }),
+      });
+      if (use.used) {
+        const { referenceText: _r, ...emailFields } = use.fields;
+        Object.assign(parsed.fields, emailFields);
+        verification.emailData = use.provenance;
+        base.emailData = { used: true, reason: use.reason, messageIds: use.provenance.messageIds, fields: use.provenance.fieldsFromEmail };
+      } else {
+        base.emailData = { used: false, reason: use.reason, messageIds: [], fields: [] };
+      }
+    }
     try {
       let outcome: IntakeOutcome;
       if (decision.kind === "request") {

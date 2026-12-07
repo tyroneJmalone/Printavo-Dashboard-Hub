@@ -70,6 +70,7 @@ interface MissiveCheckResult {
     draftAction: string | null;
     unreadable: string[];
     message: string | null;
+    emailData?: { used: boolean; reason: string; messageIds: string[]; fields: string[] } | null;
   }>;
 }
 const VERIFICATION_LABEL: Record<string, string> = {
@@ -182,6 +183,7 @@ function MissiveCheckPanel() {
                           </span>
                           {r.message && <span className="text-amber-300">{r.message}</span>}
                           {r.unreadable.length > 0 && <span className="text-amber-300">Could not read: {r.unreadable.join(", ")}</span>}
+                          {r.emailData && <span className={r.emailData.used ? "text-emerald-300" : "text-amber-300"}>{r.emailData.used ? `Customer email used as data only. ${r.emailData.reason}` : `Customer email not used: ${r.emailData.reason}`}</span>}
                         </span>
                       )}
                     </td>

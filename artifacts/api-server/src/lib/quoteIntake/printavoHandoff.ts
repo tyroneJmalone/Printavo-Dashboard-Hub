@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { AiQuoteDraftData } from "@workspace/db";
 import { IntakeError, type IntakeRecord } from "./types";
+import { applyPrintRules } from "./evaluate";
 
 /**
  * Quote intake → Printavo handoff (development only).
@@ -256,7 +257,8 @@ const norm = (v: string | null | undefined) => (v ?? "").trim().replace(/\s+/g, 
 
 /** The draft must still say exactly what the request said (a reviewer may add verified selections, not change the order). */
 export function requestPreserved(record: IntakeRecord, draft: AiQuoteDraftData): CheckItem {
-  const req = record.request;
+  // Compare against the request as the Mint print rule prepares it ("print" → screen print, billable colors).
+  const req = applyPrintRules(record.request).request;
   const problems: string[] = [];
   if (norm(draft.nickname) !== norm(record.shortJobName)) problems.push(`nickname "${draft.nickname}" ≠ "${record.shortJobName}"`);
   if ((draft.dueDate ?? null) !== (req.dueDate ?? null)) problems.push(`due date ${draft.dueDate ?? "none"} ≠ ${req.dueDate ?? "none"}`);

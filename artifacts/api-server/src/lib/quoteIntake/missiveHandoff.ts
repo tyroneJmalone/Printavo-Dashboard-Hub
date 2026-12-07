@@ -10,6 +10,7 @@ import {
   type ConversationCheck,
 } from "./missiveComments";
 import { createMissiveReader, type MissiveReader } from "./missiveReader";
+import { extractEmailFacts, type EmailSource } from "./emailFacts";
 import type { IntakeService } from "./service";
 import { CLARIFICATION_RECIPIENT, IntakeError, type MissiveCommentEvidence, type SourceVerification } from "./types";
 
@@ -71,6 +72,7 @@ export async function checkMissiveConversation(
   const earliest = new Date(Math.max(MISSIVE_COMMENT_EARLIEST.getTime(), now.getTime() - MISSIVE_COMMENT_MAX_AGE_DAYS * 86_400_000));
   const comments = await reader().listComments(conversationId, owner, earliest);
   return processConversation({
+    emailSource: threadEmailSource(thread.id),
     service,
     conversationId,
     comments,
@@ -79,6 +81,33 @@ export async function checkMissiveConversation(
     actor: `hub:${staff.email}`,
     now,
   });
+}
+
+/**
+ * Customer email for "see email for details" comments: only this one
+ * conversation, which the check above confirmed the signed-in admin may read.
+ * Read from the Hub's own correspondence copy; nothing is fetched or sent.
+ */
+function threadEmailSource(threadId: string): EmailSource {
+  return {
+    internalDomains: ["mintprintworks.com"],
+    async alreadyApplied(commentId) {
+      const { rows } = await pool.query("SELECT 1 FROM quote_intake_events WHERE message_ref = $1 LIMIT 1", [commentId]);
+      return rows.length > 0;
+    },
+    async loadMessages(_conversationId, before) {
+      const { rows } = await pool.query<{ provider_message_id: string; from_address: string; delivered_at: Date; body_text: string }>(
+        `SELECT provider_message_id, from_address, delivered_at, body_text
+           FROM correspondence_messages
+          WHERE thread_id = $1 AND delivered_at <= $2
+          ORDER BY delivered_at DESC
+          LIMIT 20`,
+        [threadId, before],
+      );
+      return rows.map((r) => ({ messageId: r.provider_message_id, fromAddress: r.from_address, deliveredAt: new Date(r.delivered_at), bodyText: r.body_text }));
+    },
+    extract: extractEmailFacts,
+  };
 }
 
 // ---------------------------------------------------------------------------

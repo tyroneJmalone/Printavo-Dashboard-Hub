@@ -423,3 +423,49 @@ test("tools: both need explicit scopes, internal tier, never cached; refusals co
   assert.match(created.message, /Direct creation is off/);
   assert.equal(h.calls.write.length, 0);
 });
+
+// ── Mint print rule on the direct (assistant/voice) path — mock only ───────
+const beer = (decorations: unknown[], requestRef: string) => request({
+  requestRef,
+  customer: { printavoCustomerId: "900777", name: "Beercelona" },
+  contact: { printavoContactId: "800777", name: "Tyler Gauthier" },
+  nickname: "Beercelona shirts",
+  customerDueDate: "2027-01-01",
+  garments: [{ brand: "Gildan", style: "2000", color: "Red", sizes: [{ size: "M", quantity: 100 }] }],
+  decorations,
+});
+
+test("print rule (direct): 'print' + white → screen print, 2 billable colors, ink kept as white, reason in preview, no write", async () => {
+  const h = harness({ customerName: "Beercelona", contactName: "Tyler Gauthier" });
+  const p = await previewDirectQuote(h.deps, TYRONE, beer([{ location: "Front", method: "print", inks: ["white"] }], "beer-direct-0001"));
+  const d = [...h.m.drafts.values()][0]!.draft.decorations[0]!;
+  assert.deepEqual([d.method, d.colorCount, d.details], ["Screen print", 2, "Ink: White"]);
+  assert.ok(p.preview!.printRule.some((n) => /read as screen print/.test(n)));
+  assert.ok(p.preview!.printRule.some((n) => /printed twice/.test(n)));
+  assert.equal(p.checks.find((c) => c.code === "request_preserved")?.ok, true, JSON.stringify(p.checks));
+  const rec = [...h.m.records.values()][0]!;
+  assert.deepEqual(rec.request.decorations[0], { location: "Front", method: "print", colorCount: null, inks: ["white"], details: null }, "stored request keeps facts as given");
+  assert.equal(h.calls.write.length, 0);
+});
+
+test("print rule (direct): explicit two-pass count not doubled; black = 1; DTF honored; low count conflict refused before any draft", async () => {
+  const a = harness({ customerName: "Beercelona", contactName: "Tyler Gauthier" });
+  await previewDirectQuote(a.deps, TYRONE, beer([{ location: "Front", method: "Screen print", colorCount: 2, inks: ["White"] }], "beer-direct-0002"));
+  assert.equal([...a.m.drafts.values()][0]!.draft.decorations[0]!.colorCount, 2);
+  const b = harness({ customerName: "Beercelona", contactName: "Tyler Gauthier" });
+  await previewDirectQuote(b.deps, TYRONE, beer([{ location: "Front", method: "print", inks: ["black"] }], "beer-direct-0003"));
+  assert.equal([...b.m.drafts.values()][0]!.draft.decorations[0]!.colorCount, 1);
+  const c = harness({ customerName: "Beercelona", contactName: "Tyler Gauthier" });
+  await previewDirectQuote(c.deps, TYRONE, beer([{ location: "Front", method: "DTF", inks: ["white"] }], "beer-direct-0004"));
+  const dtf = [...c.m.drafts.values()][0]!.draft.decorations[0]!;
+  assert.deepEqual([dtf.method, dtf.colorCount], ["DTF", null]);
+  const d = harness({ customerName: "Beercelona", contactName: "Tyler Gauthier" });
+  await rejects(previewDirectQuote(d.deps, TYRONE, beer([{ location: "Front", method: "print", inks: ["white"], colorCount: 1 }], "beer-direct-0005")), /Which billable count is right/);
+  assert.equal(d.m.drafts.size, 0);
+  assert.equal(d.m.records.size, 0);
+  // Existing explicit-method requests are unchanged by the rule.
+  const e = harness();
+  const p = await previewDirectQuote(e.deps, TYRONE, request({ requestRef: "plain-0001" }));
+  assert.deepEqual(p.preview!.printRule, []);
+  assert.equal([...e.m.drafts.values()][0]!.draft.decorations[0]!.colorCount, 2);
+});

@@ -6,6 +6,8 @@ import {
   type CheckCode, type CheckItem, type HandoffDeps, type HandoffRow, type LiveQuoteWriter, type PilotReader, type SafeStateEvidence,
 } from "./printavoHandoff";
 import { IntakeError, type IntakeRecord, type IntakeRequest, type IntakeStore } from "./types";
+import { applyPrintRules } from "./evaluate";
+import { withInkDetail } from "./printRule";
 
 /**
  * Direct unsent-quote path (development only).
@@ -69,7 +71,12 @@ export const directPreviewSchema = z.object({
     sizes: z.array(sizeSchema).min(1).max(30),
   })).min(1).max(20),
   decorations: z.array(z.object({
-    location: txt(100), method: txt(100), colorCount: z.number().int().min(1).max(20).optional(), details: txt(500).optional(),
+    location: txt(100), method: txt(100),
+    /** Billable color count, only if stated. Never doubled again by the Mint print rule. */
+    colorCount: z.number().int().min(1).max(20).optional(),
+    /** Physical ink colors as named (e.g. ["White"]); the Mint print rule derives billable colors from these. */
+    inks: z.array(txt(40)).max(20).optional(),
+    details: txt(500).optional(),
   })).min(1).max(20),
   /** The requester's own words, kept for the audit record only. Never parsed as permission. */
   instruction: txt(2000),
@@ -172,7 +179,7 @@ function requestFrom(input: DirectPreviewInput): IntakeRequest {
       style: g.style, description: g.description ?? null, color: g.color, sizes: g.sizes,
       totalQuantity: g.sizes.reduce((t, s) => t + s.quantity, 0),
     })),
-    decorations: input.decorations.map((d) => ({ location: d.location, method: d.method, colorCount: d.colorCount ?? null, details: d.details ?? null })),
+    decorations: input.decorations.map((d) => ({ location: d.location, method: d.method, colorCount: d.colorCount ?? null, inks: d.inks ?? [], details: d.details ?? null })),
     dueDate: input.customerDueDate,
     reorder: { isReorder: false, priorJobRef: null, sameAsBefore: null, changes: [] },
     referenceNotes: [{ ref: input.requestRef, text: input.instruction.slice(0, 500) }],
@@ -180,15 +187,18 @@ function requestFrom(input: DirectPreviewInput): IntakeRequest {
 }
 
 function factsFrom(input: DirectPreviewInput, reference: string): QuoteFacts {
+  // Preparation and pricing use the Mint print rule view; the stored request keeps the facts as given.
+  const ruled = applyPrintRules(requestFrom(input));
+  if (ruled.conflicts.length) throw new IntakeError("invalid", `Not prepared: ${ruled.conflicts.join(" ")}`);
   return {
     companyCustomerName: input.customer.name,
     contactName: input.contact.name,
     nickname: input.nickname,
     dueDate: input.customerDueDate,
     customerNote: "",
-    productionNote: `Hub direct request ${reference}. Unsent quote.`,
+    productionNote: [`Hub direct request ${reference}. Unsent quote.`, ...ruled.notes.map((n) => `Print rule: ${n}`)].join("\n"),
     garments: input.garments.map((g) => ({ brand: g.brand ?? null, style: g.style, description: g.description ?? null, color: g.color, sizes: g.sizes })),
-    decorations: input.decorations.map((d) => ({ location: d.location, method: d.method, colorCount: d.colorCount ?? null, details: d.details ?? null })),
+    decorations: ruled.request.decorations.map((d) => ({ location: d.location!, method: d.method!, colorCount: d.colorCount, details: withInkDetail(d.details, d.inks ?? []) })),
     uncertainties: [],
   };
 }
@@ -201,7 +211,7 @@ export interface DirectPreview {
   checks: CheckItem[];
   readyToCreate: boolean;
   createBlockers: string[];
-  preview: { requestDigest: string; total: string; productionDueAt: string | null; productionDueSource: string | null; customerDueDate: string | null; pricing: AiQuoteDraftData["pricing"] } | null;
+  preview: { requestDigest: string; total: string; productionDueAt: string | null; productionDueSource: string | null; customerDueDate: string | null; pricing: AiQuoteDraftData["pricing"]; printRule: string[] } | null;
   note: string;
 }
 
@@ -218,6 +228,7 @@ async function previewFor(deps: DirectDeps, record: IntakeRecord, meta: DirectMe
     requestDigest: digest(prepared.mutation), total: totalOf(prepared.freshDraft),
     productionDueAt: readiness.productionDueAt, productionDueSource: readiness.productionDueSource,
     customerDueDate: readiness.customerDueDate, pricing: prepared.freshDraft.pricing,
+    printRule: applyPrintRules(record.request).notes,
   } : null;
   return {
     outcome, intakeReference: record.reference, intakeId: record.id, draftId: record.draftId, checks,

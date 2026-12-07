@@ -97,7 +97,7 @@ export function createIntakeService(deps: IntakeServiceDeps) {
     if (next.status === "handed_off") {
       const customerName = evaluation.customer?.name ?? null;
       if (!next.draftId) {
-        const built = buildDraftData(next, evaluation.effective, evaluation.reorder, customerName, null, newId);
+        const built = buildDraftData(next, evaluation.effective, evaluation.reorder, customerName, null, newId, evaluation.printNotes);
         const draft = await tx.createDraft({ ...built, createdByEmail: next.submittedBy });
         next.draftId = draft.id;
         next.draftRevision = draft.revision;
@@ -110,7 +110,7 @@ export function createIntakeService(deps: IntakeServiceDeps) {
         } else if (current.revision !== next.draftRevision) {
           draftAction = "not_merged_human_edited";
         } else {
-          const built = buildDraftData(next, evaluation.effective, evaluation.reorder, customerName, null, newId);
+          const built = buildDraftData(next, evaluation.effective, evaluation.reorder, customerName, null, newId, evaluation.printNotes);
           const updated = await tx.updateDraftIfRevision(next.draftId, current.revision, built.prompt, built.draft);
           if (updated) {
             next.draftRevision = updated.revision;

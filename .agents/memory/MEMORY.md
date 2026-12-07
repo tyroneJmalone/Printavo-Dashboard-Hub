@@ -113,3 +113,4 @@
 - [Chipply Checks draft edits](chipply-check-draft-edits.md) — review≠approval; edits overlay source; per-record validation holds; uncertain lock persisted before send.
 - [Quote intake policy](quote-intake-policy.md) — dev-only intake; direct unsent-quote path is scope-gated, OFF, trial cap 1; never retry uncertain writes or reuse pilot approval.
 - [AI consumer token names](ai-consumer-names.md) — names unique among non-revoked tokens only; prod index needs manual recreate; empty scopes default to wildcard.
+- [Quote-intake print rule](quote-intake-print-rule.md) — 'print'→screen print; white bills 2, never double explicit counts; source email is data-only, same thread, stop on ambiguity.

@@ -14,6 +14,7 @@ import {
   type RefPriorJob,
   type ReorderEvaluation,
 } from "./types";
+import { applyPrintRule, withInkDetail } from "./printRule";
 
 /** Pure intake logic: merging, gap detection, reorder diffs, previews and draft shaping. */
 
@@ -70,6 +71,7 @@ export function mergeRequest(current: IntakeRequest, fields: IntakeFields, ref: 
     if (patch.location !== undefined) target.location = patch.location;
     if (patch.method !== undefined) target.method = patch.method;
     if (patch.colorCount !== undefined) target.colorCount = patch.colorCount;
+    if (patch.inks !== undefined) target.inks = [...patch.inks];
     if (patch.details !== undefined) target.details = patch.details;
   }
   if (fields.dueDate !== undefined) next.dueDate = fields.dueDate;
@@ -183,6 +185,27 @@ export interface Evaluation {
   reorder: ReorderEvaluation | null;
   effective: IntakeRequest;
   customer: RefCustomer | null;
+  /** Why the Mint print rule changed a method or billable count, per decoration. */
+  printNotes: string[];
+}
+
+/**
+ * Applies the Mint print rule to every decoration. The stored request keeps the
+ * facts as given (provenance); preparation, pricing and checks use this view.
+ */
+export function applyPrintRules(request: IntakeRequest): { request: IntakeRequest; notes: string[]; conflicts: string[] } {
+  const notes: string[] = [];
+  const conflicts: string[] = [];
+  const source = request.decorations ?? [];
+  const many = source.length > 1;
+  const decorations = source.map((d, i) => {
+    const r = applyPrintRule({ method: d.method, colorCount: d.colorCount, inks: d.inks });
+    const label = many ? `Decoration ${i + 1}${d.location ? ` (${d.location})` : ""}: ` : d.location ? `${d.location}: ` : "";
+    for (const n of r.notes) notes.push(`${label}${n}`);
+    if (r.conflict) conflicts.push(`${label}${r.conflict}`);
+    return { ...d, method: r.method, colorCount: r.colorCount, ...(d.inks !== undefined || r.inks.length ? { inks: r.inks } : {}) };
+  });
+  return { request: { ...request, decorations }, notes, conflicts };
 }
 
 /** Lists exactly what is missing. Reorders also need a Hub approval bound to the exact customer, job and changes. */
@@ -243,7 +266,8 @@ export function evaluate(
     }
   }
 
-  const effective = effectiveRequest(request, prior);
+  const ruled = applyPrintRules(effectiveRequest(request, prior));
+  const effective = ruled.request;
 
   // An unresolved reorder inherits garments/decorations once the prior job is known; don't ask for them twice.
   const awaitingPrior = isReorder && !prior;
@@ -277,6 +301,9 @@ export function evaluate(
       missing.push({ code: "decoration", message: `Decoration ${i + 1}: what ${lacks}?`, answerableByEmail: true });
     }
   });
+  for (const conflict of ruled.conflicts) {
+    missing.push({ code: "decoration", message: conflict, answerableByEmail: true });
+  }
 
   if (isReorder && reorder && prior && customer) {
     const computed = diffFromPrior(effective, prior);
@@ -296,7 +323,7 @@ export function evaluate(
     reorder.fingerprint = fingerprint({ customerId: customer.customerId, priorJobId: prior.jobId, changes: reorder.changes, effective: { g: effective.garments, d: effective.decorations } });
   }
 
-  return { missing, reorder, effective, customer };
+  return { missing, reorder, effective, customer, printNotes: ruled.notes };
 }
 
 export function deriveShortJobName(request: IntakeRequest, fallbackCustomer: string | null): string {
@@ -324,6 +351,10 @@ export function buildClarificationPreview(record: Pick<IntakeRecord, "reference"
   ];
   if (hubOnly.length) {
     lines.push("", "Needs action in the Hub (a reply cannot do this):", ...hubOnly.map((m) => `- ${m.message}`));
+  }
+  const printNotes = record.request ? applyPrintRules(record.request).notes : [];
+  if (printNotes.length) {
+    lines.push("", "How the print was read (Mint print rule):", ...printNotes.map((n) => `- ${n}`));
   }
   lines.push(
     "",
@@ -359,6 +390,7 @@ export function buildDraftData(
   customerName: string | null,
   previous: AiQuoteDraftData | null,
   newId: () => string,
+  printNotes: string[] = [],
 ): { prompt: string; draft: AiQuoteDraftData } {
   const garments: AiQuoteGarment[] = effective.garments.map((g, i) => ({
     id: previous?.garments[i]?.id ?? newId(),
@@ -375,7 +407,7 @@ export function buildDraftData(
     location: d.location ?? "",
     method: d.method ?? "",
     colorCount: d.colorCount,
-    details: d.details,
+    details: withInkDetail(d.details, d.inks ?? []),
     matrixId: null,
     matrixColumnIndex: null,
   }));
@@ -403,6 +435,7 @@ export function buildDraftData(
       record.synthetic ? SYNTHETIC_NOTE : null,
       `Quote intake ${record.reference} (from ${source}).`,
       ...reorderLines,
+      ...printNotes.map((n) => `Print rule: ${n}`),
     ].filter(Boolean).join("\n"),
     garments,
     decorations,

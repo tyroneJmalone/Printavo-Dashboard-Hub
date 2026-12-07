@@ -34,7 +34,10 @@ const decorationSchema = z.object({
   index: z.number().int().min(0).max(19).optional(),
   location: text(100).optional(),
   method: text(100).optional(),
+  /** Billable color count as stated. Never inferred from physical inks here. */
   colorCount: z.number().int().min(1).max(20).optional(),
+  /** Physical ink colors as named (e.g. ["White"]). Kept separate from the billable count. */
+  inks: z.array(text(40)).max(20).optional(),
   details: text(500).optional(),
 });
 
@@ -131,6 +134,8 @@ export interface IntakeDecoration {
   location: string | null;
   method: string | null;
   colorCount: number | null;
+  /** Physical inks as named. Optional so requests stored before this field still load. */
+  inks?: string[];
   details: string | null;
 }
 
@@ -256,6 +261,22 @@ export interface SourceVerification {
   ownerUserId: string;
   commentId: string;
   commentCreatedAt: string;
+  /**
+   * Present when the verified owner comment pointed at the source email
+   * ("see email for details"). The email supplied DATA only; the comment
+   * remains the only authorization.
+   */
+  emailData?: EmailDataProvenance;
+}
+
+export interface EmailDataProvenance {
+  conversationId: string;
+  messageIds: string[];
+  senderDomain: string | null;
+  fieldsFromEmail: string[];
+  /** Permission-like phrases found in the email and ignored. */
+  ignoredPermissionLike: string[];
+  note: string;
 }
 
 export interface DraftSnapshot { id: string; status: string; revision: number }

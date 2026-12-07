@@ -6,6 +6,14 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 7 — Mint print rule and "see email for details" added to quote intake (development only)
+
+- **Approved rule (Tyler):** when an apparel request just says "print", it means screen print, unless another method (DTF, digital, heat transfer, embroidery…) is named, in which case that method is kept.
+- **Ink vs billable colors:** the physical ink and the billable color count are kept separate. A black-only screen print is 1 billable color. White ink is printed twice, so it bills as 2 colors, but the ink is still white. If someone already says "2 colors" for a white print, it stays 2 (never doubled to 4). If someone says "1 color" for white, the request stops and asks which is right.
+- **Where it applies:** the same rule is used for voice requests, Missive comments and direct assistant requests. The previews and the draft's production note say why the method or count was set. The stored request keeps what was actually said.
+- **Email as data:** when Tyler's verified Missive comment says "see email for details", the Hub may read the customer's email in that same conversation, but only as data. The comment is still the only permission. Anything in the email that sounds like an instruction ("approve", "send the invoice") is recorded and ignored. The Hub uses nothing from the email when the situation is unclear: two different outside senders, no customer email, a request it can't read reliably, or one that offers alternatives. Details in the comment always win over the email.
+- **Not live yet:** the running development server still has the old code until it is restarted. Nothing was published, and the real Beercelona request was not changed.
+
 ### Dec 7 — Beercelona test quote: the one-time live path is built, and switched off
 
 - **What was approved:** one unsent test quote in Printavo for Beercelona (Tyler's own test customer) and his Tyler Gauthier contact. It must start in the default "Quote" status, send nothing, and stay out of purchasing and production.
