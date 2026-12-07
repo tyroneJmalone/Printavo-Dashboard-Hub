@@ -50,6 +50,7 @@ export * from './aiQuoteCustomerSearchResponse';
 export * from './aiQuoteDecoration';
 export * from './aiQuoteDraft';
 export * from './aiQuoteDraftData';
+export * from './aiQuoteDraftDataGarmentPriceBasis';
 export * from './aiQuoteDraftEvent';
 export * from './aiQuoteDraftEventEventType';
 export * from './aiQuoteDraftListResponse';

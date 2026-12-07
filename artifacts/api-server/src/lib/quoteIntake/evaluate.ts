@@ -397,6 +397,7 @@ export function buildDraftData(
     nickname: record.shortJobName,
     dueDate: effective.dueDate,
     markup: previous?.markup ?? 1.75,
+    garmentPriceBasis: previous?.garmentPriceBasis ?? "regular",
     customerNote: "",
     productionNote: [
       record.synthetic ? SYNTHETIC_NOTE : null,

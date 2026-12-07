@@ -7,6 +7,7 @@
  */
 import type { AiQuoteCustomerCandidate } from './aiQuoteCustomerCandidate';
 import type { AiQuoteDecoration } from './aiQuoteDecoration';
+import type { AiQuoteDraftDataGarmentPriceBasis } from './aiQuoteDraftDataGarmentPriceBasis';
 import type { AiQuoteGarment } from './aiQuoteGarment';
 import type { AiQuotePricingLine } from './aiQuotePricingLine';
 
@@ -33,6 +34,7 @@ export interface AiQuoteDraftData {
      * @maximum 10
      */
   markup: number;
+  garmentPriceBasis?: AiQuoteDraftDataGarmentPriceBasis;
   /** @maxLength 10000 */
   customerNote: string;
   /** @maxLength 10000 */

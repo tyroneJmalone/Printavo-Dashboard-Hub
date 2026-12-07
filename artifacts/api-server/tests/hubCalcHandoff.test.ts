@@ -538,3 +538,19 @@ test("new-quote push target requires the confirmed handoff identity AND a live m
   assert.equal(matchesConfirmedQuote(row, 7001, "q9", 7002), false);
   assert.equal(matchesConfirmedQuote(undefined, 7001, "q9", 7001), false);
 });
+
+test("AI quote drafts default to the regular (case) price and only use the sale price when chosen", async () => {
+  const { draftPriceBasis, effectiveSizeCost, selectionPrices } = await import("../src/lib/quoteDrafts/priceBasis");
+  assert.equal(draftPriceBasis({}), "regular");
+  assert.equal(draftPriceBasis({ garmentPriceBasis: "regular" }), "regular");
+  assert.equal(draftPriceBasis({ garmentPriceBasis: "sale" }), "sale");
+  const onSale = { cost: 4.13, salePrice: 3.99 };
+  const noSale = { cost: 4.13, salePrice: null };
+  assert.equal(effectiveSizeCost(onSale, "regular"), 4.13);
+  assert.equal(effectiveSizeCost(onSale, "sale"), 3.99);
+  assert.equal(effectiveSizeCost(noSale, "sale"), 4.13);
+  assert.equal(effectiveSizeCost({ cost: null, salePrice: 3.99 }, "regular"), null, "regular never falls back to a sale price");
+  assert.deepEqual(selectionPrices([onSale, { cost: 5.13, salePrice: 4.87 }]), { regularCost: 5.13, saleCost: 4.87 });
+  assert.deepEqual(selectionPrices([noSale, noSale]), { regularCost: 4.13, saleCost: null });
+  assert.deepEqual(selectionPrices([onSale, undefined]), { regularCost: null, saleCost: null });
+});

@@ -9963,6 +9963,10 @@ export const listAiQuoteDraftsResponseDraftsItemDraftGarmentsItemProductOptionsM
 
 export const listAiQuoteDraftsResponseDraftsItemDraftGarmentsItemSelectedProductOneGarmentCostMin = 0;
 
+export const listAiQuoteDraftsResponseDraftsItemDraftGarmentsItemSelectedProductOneRegularCostMin = 0;
+
+export const listAiQuoteDraftsResponseDraftsItemDraftGarmentsItemSelectedProductOneSaleCostMin = 0;
+
 export const listAiQuoteDraftsResponseDraftsItemDraftGarmentsMax = 20;
 
 export const listAiQuoteDraftsResponseDraftsItemDraftDecorationsItemIdMax = 100;
@@ -10029,6 +10033,7 @@ export const ListAiQuoteDraftsResponse = zod.object({
   "nickname": zod.string().max(listAiQuoteDraftsResponseDraftsItemDraftNicknameMax),
   "dueDate": zod.string().regex(listAiQuoteDraftsResponseDraftsItemDraftDueDateRegExp).nullable(),
   "markup": zod.number().min(listAiQuoteDraftsResponseDraftsItemDraftMarkupMin).max(listAiQuoteDraftsResponseDraftsItemDraftMarkupMax),
+  "garmentPriceBasis": zod.enum(['regular', 'sale']).optional(),
   "customerNote": zod.string().max(listAiQuoteDraftsResponseDraftsItemDraftCustomerNoteMax),
   "productionNote": zod.string().max(listAiQuoteDraftsResponseDraftsItemDraftProductionNoteMax),
   "garments": zod.array(zod.object({
@@ -10066,6 +10071,8 @@ export const ListAiQuoteDraftsResponse = zod.object({
   "title": zod.string().nullable(),
   "color": zod.string(),
   "garmentCost": zod.number().min(listAiQuoteDraftsResponseDraftsItemDraftGarmentsItemSelectedProductOneGarmentCostMin),
+  "regularCost": zod.number().min(listAiQuoteDraftsResponseDraftsItemDraftGarmentsItemSelectedProductOneRegularCostMin).nullish(),
+  "saleCost": zod.number().min(listAiQuoteDraftsResponseDraftsItemDraftGarmentsItemSelectedProductOneSaleCostMin).nullish(),
   "image": zod.string().nullable()
 }),zod.null()])
 })).min(1).max(listAiQuoteDraftsResponseDraftsItemDraftGarmentsMax),
@@ -10161,6 +10168,10 @@ export const interpretAiQuotePromptResponseDraftGarmentsItemProductOptionsMax = 
 
 export const interpretAiQuotePromptResponseDraftGarmentsItemSelectedProductOneGarmentCostMin = 0;
 
+export const interpretAiQuotePromptResponseDraftGarmentsItemSelectedProductOneRegularCostMin = 0;
+
+export const interpretAiQuotePromptResponseDraftGarmentsItemSelectedProductOneSaleCostMin = 0;
+
 export const interpretAiQuotePromptResponseDraftGarmentsMax = 20;
 
 export const interpretAiQuotePromptResponseDraftDecorationsItemIdMax = 100;
@@ -10226,6 +10237,7 @@ export const InterpretAiQuotePromptResponse = zod.object({
   "nickname": zod.string().max(interpretAiQuotePromptResponseDraftNicknameMax),
   "dueDate": zod.string().regex(interpretAiQuotePromptResponseDraftDueDateRegExp).nullable(),
   "markup": zod.number().min(interpretAiQuotePromptResponseDraftMarkupMin).max(interpretAiQuotePromptResponseDraftMarkupMax),
+  "garmentPriceBasis": zod.enum(['regular', 'sale']).optional(),
   "customerNote": zod.string().max(interpretAiQuotePromptResponseDraftCustomerNoteMax),
   "productionNote": zod.string().max(interpretAiQuotePromptResponseDraftProductionNoteMax),
   "garments": zod.array(zod.object({
@@ -10263,6 +10275,8 @@ export const InterpretAiQuotePromptResponse = zod.object({
   "title": zod.string().nullable(),
   "color": zod.string(),
   "garmentCost": zod.number().min(interpretAiQuotePromptResponseDraftGarmentsItemSelectedProductOneGarmentCostMin),
+  "regularCost": zod.number().min(interpretAiQuotePromptResponseDraftGarmentsItemSelectedProductOneRegularCostMin).nullish(),
+  "saleCost": zod.number().min(interpretAiQuotePromptResponseDraftGarmentsItemSelectedProductOneSaleCostMin).nullish(),
   "image": zod.string().nullable()
 }),zod.null()])
 })).min(1).max(interpretAiQuotePromptResponseDraftGarmentsMax),
@@ -10380,6 +10394,10 @@ export const getAiQuoteDraftResponseDraftGarmentsItemProductOptionsMax = 10;
 
 export const getAiQuoteDraftResponseDraftGarmentsItemSelectedProductOneGarmentCostMin = 0;
 
+export const getAiQuoteDraftResponseDraftGarmentsItemSelectedProductOneRegularCostMin = 0;
+
+export const getAiQuoteDraftResponseDraftGarmentsItemSelectedProductOneSaleCostMin = 0;
+
 export const getAiQuoteDraftResponseDraftGarmentsMax = 20;
 
 export const getAiQuoteDraftResponseDraftDecorationsItemIdMax = 100;
@@ -10445,6 +10463,7 @@ export const GetAiQuoteDraftResponse = zod.object({
   "nickname": zod.string().max(getAiQuoteDraftResponseDraftNicknameMax),
   "dueDate": zod.string().regex(getAiQuoteDraftResponseDraftDueDateRegExp).nullable(),
   "markup": zod.number().min(getAiQuoteDraftResponseDraftMarkupMin).max(getAiQuoteDraftResponseDraftMarkupMax),
+  "garmentPriceBasis": zod.enum(['regular', 'sale']).optional(),
   "customerNote": zod.string().max(getAiQuoteDraftResponseDraftCustomerNoteMax),
   "productionNote": zod.string().max(getAiQuoteDraftResponseDraftProductionNoteMax),
   "garments": zod.array(zod.object({
@@ -10482,6 +10501,8 @@ export const GetAiQuoteDraftResponse = zod.object({
   "title": zod.string().nullable(),
   "color": zod.string(),
   "garmentCost": zod.number().min(getAiQuoteDraftResponseDraftGarmentsItemSelectedProductOneGarmentCostMin),
+  "regularCost": zod.number().min(getAiQuoteDraftResponseDraftGarmentsItemSelectedProductOneRegularCostMin).nullish(),
+  "saleCost": zod.number().min(getAiQuoteDraftResponseDraftGarmentsItemSelectedProductOneSaleCostMin).nullish(),
   "image": zod.string().nullable()
 }),zod.null()])
 })).min(1).max(getAiQuoteDraftResponseDraftGarmentsMax),
@@ -10570,6 +10591,10 @@ export const updateAiQuoteDraftBodyDraftGarmentsItemProductOptionsMax = 10;
 
 export const updateAiQuoteDraftBodyDraftGarmentsItemSelectedProductOneGarmentCostMin = 0;
 
+export const updateAiQuoteDraftBodyDraftGarmentsItemSelectedProductOneRegularCostMin = 0;
+
+export const updateAiQuoteDraftBodyDraftGarmentsItemSelectedProductOneSaleCostMin = 0;
+
 export const updateAiQuoteDraftBodyDraftGarmentsMax = 20;
 
 export const updateAiQuoteDraftBodyDraftDecorationsItemIdMax = 100;
@@ -10632,6 +10657,7 @@ export const UpdateAiQuoteDraftBody = zod.object({
   "nickname": zod.string().max(updateAiQuoteDraftBodyDraftNicknameMax),
   "dueDate": zod.string().regex(updateAiQuoteDraftBodyDraftDueDateRegExp).nullable(),
   "markup": zod.number().min(updateAiQuoteDraftBodyDraftMarkupMin).max(updateAiQuoteDraftBodyDraftMarkupMax),
+  "garmentPriceBasis": zod.enum(['regular', 'sale']).optional(),
   "customerNote": zod.string().max(updateAiQuoteDraftBodyDraftCustomerNoteMax),
   "productionNote": zod.string().max(updateAiQuoteDraftBodyDraftProductionNoteMax),
   "garments": zod.array(zod.object({
@@ -10669,6 +10695,8 @@ export const UpdateAiQuoteDraftBody = zod.object({
   "title": zod.string().nullable(),
   "color": zod.string(),
   "garmentCost": zod.number().min(updateAiQuoteDraftBodyDraftGarmentsItemSelectedProductOneGarmentCostMin),
+  "regularCost": zod.number().min(updateAiQuoteDraftBodyDraftGarmentsItemSelectedProductOneRegularCostMin).nullish(),
+  "saleCost": zod.number().min(updateAiQuoteDraftBodyDraftGarmentsItemSelectedProductOneSaleCostMin).nullish(),
   "image": zod.string().nullable()
 }),zod.null()])
 })).min(1).max(updateAiQuoteDraftBodyDraftGarmentsMax),
@@ -10732,6 +10760,10 @@ export const updateAiQuoteDraftResponseDraftGarmentsItemSizesMax = 30;
 export const updateAiQuoteDraftResponseDraftGarmentsItemProductOptionsMax = 10;
 
 export const updateAiQuoteDraftResponseDraftGarmentsItemSelectedProductOneGarmentCostMin = 0;
+
+export const updateAiQuoteDraftResponseDraftGarmentsItemSelectedProductOneRegularCostMin = 0;
+
+export const updateAiQuoteDraftResponseDraftGarmentsItemSelectedProductOneSaleCostMin = 0;
 
 export const updateAiQuoteDraftResponseDraftGarmentsMax = 20;
 
@@ -10798,6 +10830,7 @@ export const UpdateAiQuoteDraftResponse = zod.object({
   "nickname": zod.string().max(updateAiQuoteDraftResponseDraftNicknameMax),
   "dueDate": zod.string().regex(updateAiQuoteDraftResponseDraftDueDateRegExp).nullable(),
   "markup": zod.number().min(updateAiQuoteDraftResponseDraftMarkupMin).max(updateAiQuoteDraftResponseDraftMarkupMax),
+  "garmentPriceBasis": zod.enum(['regular', 'sale']).optional(),
   "customerNote": zod.string().max(updateAiQuoteDraftResponseDraftCustomerNoteMax),
   "productionNote": zod.string().max(updateAiQuoteDraftResponseDraftProductionNoteMax),
   "garments": zod.array(zod.object({
@@ -10835,6 +10868,8 @@ export const UpdateAiQuoteDraftResponse = zod.object({
   "title": zod.string().nullable(),
   "color": zod.string(),
   "garmentCost": zod.number().min(updateAiQuoteDraftResponseDraftGarmentsItemSelectedProductOneGarmentCostMin),
+  "regularCost": zod.number().min(updateAiQuoteDraftResponseDraftGarmentsItemSelectedProductOneRegularCostMin).nullish(),
+  "saleCost": zod.number().min(updateAiQuoteDraftResponseDraftGarmentsItemSelectedProductOneSaleCostMin).nullish(),
   "image": zod.string().nullable()
 }),zod.null()])
 })).min(1).max(updateAiQuoteDraftResponseDraftGarmentsMax),
@@ -10932,6 +10967,10 @@ export const createPrintavoQuoteFromDraftResponseDraftGarmentsItemProductOptions
 
 export const createPrintavoQuoteFromDraftResponseDraftGarmentsItemSelectedProductOneGarmentCostMin = 0;
 
+export const createPrintavoQuoteFromDraftResponseDraftGarmentsItemSelectedProductOneRegularCostMin = 0;
+
+export const createPrintavoQuoteFromDraftResponseDraftGarmentsItemSelectedProductOneSaleCostMin = 0;
+
 export const createPrintavoQuoteFromDraftResponseDraftGarmentsMax = 20;
 
 export const createPrintavoQuoteFromDraftResponseDraftDecorationsItemIdMax = 100;
@@ -10997,6 +11036,7 @@ export const CreatePrintavoQuoteFromDraftResponse = zod.object({
   "nickname": zod.string().max(createPrintavoQuoteFromDraftResponseDraftNicknameMax),
   "dueDate": zod.string().regex(createPrintavoQuoteFromDraftResponseDraftDueDateRegExp).nullable(),
   "markup": zod.number().min(createPrintavoQuoteFromDraftResponseDraftMarkupMin).max(createPrintavoQuoteFromDraftResponseDraftMarkupMax),
+  "garmentPriceBasis": zod.enum(['regular', 'sale']).optional(),
   "customerNote": zod.string().max(createPrintavoQuoteFromDraftResponseDraftCustomerNoteMax),
   "productionNote": zod.string().max(createPrintavoQuoteFromDraftResponseDraftProductionNoteMax),
   "garments": zod.array(zod.object({
@@ -11034,6 +11074,8 @@ export const CreatePrintavoQuoteFromDraftResponse = zod.object({
   "title": zod.string().nullable(),
   "color": zod.string(),
   "garmentCost": zod.number().min(createPrintavoQuoteFromDraftResponseDraftGarmentsItemSelectedProductOneGarmentCostMin),
+  "regularCost": zod.number().min(createPrintavoQuoteFromDraftResponseDraftGarmentsItemSelectedProductOneRegularCostMin).nullish(),
+  "saleCost": zod.number().min(createPrintavoQuoteFromDraftResponseDraftGarmentsItemSelectedProductOneSaleCostMin).nullish(),
   "image": zod.string().nullable()
 }),zod.null()])
 })).min(1).max(createPrintavoQuoteFromDraftResponseDraftGarmentsMax),

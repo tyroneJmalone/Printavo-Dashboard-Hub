@@ -12081,6 +12081,8 @@ components:
         title: { type: ["string", "null"] }
         color: { type: string }
         garmentCost: { type: number, minimum: 0 }
+        regularCost: { type: ["number", "null"], minimum: 0 }
+        saleCost: { type: ["number", "null"], minimum: 0 }
         image: { type: ["string", "null"] }
       required: [vendor, styleName, brand, title, color, garmentCost, image]
     AiQuoteGarment:
@@ -12148,6 +12150,7 @@ components:
           type: ["string", "null"]
           pattern: '^\d{4}-\d{2}-\d{2}$'
         markup: { type: number, minimum: 0, maximum: 10 }
+        garmentPriceBasis: { type: string, enum: [regular, sale] }
         customerNote: { type: string, maxLength: 10000 }
         productionNote: { type: string, maxLength: 10000 }
         garments:

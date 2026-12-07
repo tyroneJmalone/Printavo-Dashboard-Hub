@@ -17,6 +17,16 @@ export interface AiQuoteGarmentSelection {
   color: string;
   /** @minimum 0 */
   garmentCost: number;
+  /**
+     * @minimum 0
+     * @nullable
+     */
+  regularCost?: number | null;
+  /**
+     * @minimum 0
+     * @nullable
+     */
+  saleCost?: number | null;
   /** @nullable */
   image: string | null;
 }

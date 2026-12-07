@@ -55,6 +55,10 @@ export interface AiQuoteGarmentSelection {
   title: string | null;
   color: string;
   garmentCost: number;
+  /** Highest requested-size regular price (SanMar case price / S&S piece price). */
+  regularCost?: number | null;
+  /** Highest requested-size active sale price (SanMar case sale price); null when no sale. */
+  saleCost?: number | null;
   image: string | null;
 }
 
@@ -97,6 +101,8 @@ export interface AiQuoteDraftData {
   nickname: string;
   dueDate: string | null;
   markup: number;
+  /** Which vendor price sets garmentCost. Missing = "regular" (matches Printavo). */
+  garmentPriceBasis?: "regular" | "sale";
   customerNote: string;
   productionNote: string;
   garments: AiQuoteGarment[];

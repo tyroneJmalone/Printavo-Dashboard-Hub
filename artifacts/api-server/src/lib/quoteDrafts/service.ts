@@ -32,6 +32,7 @@ import {
   PrintavoMatrixResolutionError,
   resolvePrintavoPricingColumns,
 } from "./printavoMatrices";
+import { draftPriceBasis, effectiveSizeCost, selectionPrices, type GarmentPriceBasis } from "./priceBasis";
 
 export class QuoteDraftValidationError extends Error {
   constructor(message: string) {
@@ -487,23 +488,17 @@ function normalizeProductOptions(
     }));
 }
 
-function effectiveSizeCost(
-  size: { cost: number | null; salePrice: number | null },
-): number | null {
-  return size.salePrice ?? size.cost;
-}
-
 function autoSelectProduct(
   garment: Pick<AiQuoteGarment, "color" | "sizes">,
   options: AiQuoteProductOption[],
+  basis: GarmentPriceBasis,
 ): AiQuoteGarment["selectedProduct"] {
   const selections = options.flatMap((option) => {
     const color = option.colors.find((candidate) => sameText(candidate.name, garment.color));
     if (!color) return [];
-    const costs = garment.sizes.map((requested) => {
-      const offer = color.sizes.find((size) => sameText(size.size, requested.size));
-      return offer ? effectiveSizeCost(offer) : null;
-    });
+    const offers = garment.sizes.map((requested) =>
+      color.sizes.find((size) => sameText(size.size, requested.size)));
+    const costs = offers.map((offer) => (offer ? effectiveSizeCost(offer, basis) : null));
     if (costs.some((cost) => cost === null)) return [];
     return [{
       vendor: option.vendor,
@@ -512,6 +507,7 @@ function autoSelectProduct(
       title: option.title,
       color: color.name,
       garmentCost: Math.max(...(costs as number[])),
+      ...selectionPrices(offers),
       image: color.image ?? option.image,
       rank: option.matchType === "exact" ? 0 : 1,
     }];
@@ -624,6 +620,7 @@ export async function verifySelectedCustomer(
 
 async function verifyGarment(
   garment: AiQuoteGarment,
+  basis: GarmentPriceBasis,
 ): Promise<AiQuoteGarment> {
   let options: AiQuoteProductOption[];
   try {
@@ -654,13 +651,12 @@ async function verifyGarment(
       `${garment.style}: ${garment.selectedProduct.color} is not a verified vendor color.`,
     );
   }
-  const costs = garment.sizes.map((requested) => {
-    const offer = color.sizes.find((size) => sameText(size.size, requested.size));
-    return offer ? effectiveSizeCost(offer) : null;
-  });
+  const offers = garment.sizes.map((requested) =>
+    color.sizes.find((size) => sameText(size.size, requested.size)));
+  const costs = offers.map((offer) => (offer ? effectiveSizeCost(offer, basis) : null));
   if (costs.some((cost) => cost === null)) {
     throw new QuoteDraftValidationError(
-      `${garment.style}: cost data is missing for one or more requested sizes in ${color.name}.`,
+      `${garment.style}: ${basis === "regular" ? "regular-price " : ""}cost data is missing for one or more requested sizes in ${color.name}.`,
     );
   }
   return {
@@ -674,6 +670,7 @@ async function verifyGarment(
       title: option.title,
       color: color.name,
       garmentCost: Math.max(...(costs as number[])),
+      ...selectionPrices(offers),
       image: color.image ?? option.image,
     },
   };
@@ -701,12 +698,13 @@ function removeResolvedUncertainties(
 }
 
 async function recalculateDraft(input: AiQuoteDraftData): Promise<AiQuoteDraftData> {
+  const garmentPriceBasis = draftPriceBasis(input);
   const [matrices, customerCandidates, selectedCustomer, garments] =
     await Promise.all([
       listDecorationMatrices(),
       findCustomers(input.customerQuery, input.contactQuery ?? null),
       verifySelectedCustomer(input.selectedCustomer),
-      Promise.all(input.garments.map(verifyGarment)),
+      Promise.all(input.garments.map((garment) => verifyGarment(garment, garmentPriceBasis))),
     ]);
   const warnings: string[] = [];
   if (!selectedCustomer) warnings.push("Select a verified Printavo customer.");
@@ -772,6 +770,7 @@ async function recalculateDraft(input: AiQuoteDraftData): Promise<AiQuoteDraftDa
     : customerCandidates;
   return {
     ...input,
+    garmentPriceBasis,
     customerQuery: input.customerQuery ?? "",
     contactQuery: input.contactQuery ?? null,
     dueDate: input.dueDate?.slice(0, 10) ?? null,
@@ -886,7 +885,7 @@ async function draftFromFacts(
       productOptions: options,
       selectedProduct: null,
     };
-    base.selectedProduct = autoSelectProduct(base, options);
+    base.selectedProduct = autoSelectProduct(base, options, "regular");
     base.brand = base.selectedProduct?.brand ?? base.brand;
     return base;
   });
@@ -907,6 +906,7 @@ async function draftFromFacts(
       `${extracted.companyCustomerName ?? extracted.contactName ?? "New quote"} — ${garments[0]?.style ?? "Quote"}`,
     dueDate: extracted.dueDate,
     markup: 1.75,
+    garmentPriceBasis: "regular",
     customerNote: extracted.customerNote,
     productionNote: extracted.productionNote,
     garments,
@@ -1019,6 +1019,7 @@ function trustedSnapshot(draft: AiQuoteDraftData): string {
     dueDate: draft.dueDate,
     nickname: draft.nickname,
     markup: draft.markup,
+    garmentPriceBasis: draftPriceBasis(draft),
     garments: draft.garments.map((garment) => ({
       id: garment.id,
       style: garment.style,

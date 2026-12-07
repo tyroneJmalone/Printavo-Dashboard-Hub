@@ -6,7 +6,7 @@
 - [Printavo non-nullable field bugs](printavo-non-nullable-bugs.md) — deleted records null "non-nullable" fields; list queries lose ALL data (re-query without field), single-object queries salvage partial.
 - [moMINTum shared live DB rules](momintum-shared-db.md) — email-only identity, never write members.clerk_user_id from hub, JIT-create needs advisory lock (raced once in prod).
 - [SanMar SOAP envelope ordering](sanmar-soap-envelope.md) — strict WSDL sequence order + creds in arg1 or the PO service NPEs; verify via getPreSubmitInfo (no order placed).
-- [Vendor pricing semantics](vendor-pricing-semantics.md) — SanMar regular cost = casePrice (NOT piecePrice — wrong twice before); S&S = piecePrice; combined-size "2/3X" labels; search quirks.
+- [Vendor pricing semantics](vendor-pricing-semantics.md) — SanMar regular = casePrice (NOT piecePrice); Printavo ignores sales; AI drafts default to case price w/ optional sale; S&S = piecePrice.
 - [S&S order response wrapper](ss-order-response-wrapper.md) — S&S order endpoints return { orders, lineErrors } wrapper, not a bare array; camelCase fields; parse via unwrap helper.
 - [Tailwind v4 arbitrary values](tailwind-v4-arbitrary-values.md) — commas stay literal in v4: grid-cols-[400px,1fr] silently no-ops; use underscores (300px_1fr); verify layout visually.
 - [Printavo date display](printavo-date-display.md) — Printavo calendar dates sit at UTC midnight; format with timeZone UTC or every displayed date shifts back a day.

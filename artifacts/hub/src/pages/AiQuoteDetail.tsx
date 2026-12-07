@@ -37,9 +37,12 @@ const money = (val: number) => `$${val.toFixed(2)}`;
 const customerKey = (customer: AiQuoteCustomerCandidate) =>
   `${customer.customerId}:${customer.contactId ?? ""}`;
 
+type GarmentPriceBasis = "regular" | "sale";
+
 function selectionFromOption(
   garment: AiQuoteGarment,
   option: AiQuoteProductOption,
+  basis: GarmentPriceBasis,
   requestedColor?: string,
 ): AiQuoteGarmentSelection | null {
   const normalize = (value: string) =>
@@ -50,13 +53,18 @@ function selectionFromOption(
         normalize(candidate.name) === normalize(requestedColor ?? garment.color),
     ) ?? option.colors[0];
   if (!color) return null;
-  const costs = garment.sizes.map((requested) => {
-    const offer = color.sizes.find(
-      (size) => normalize(size.size) === normalize(requested.size),
-    );
-    return offer ? offer.salePrice ?? offer.cost : null;
-  });
+  const offers = garment.sizes.map((requested) =>
+    color.sizes.find((size) => normalize(size.size) === normalize(requested.size)),
+  );
+  // Mirrors the server: regular = vendor regular (SanMar case) price; sale
+  // applies an active vendor sale price. The server re-verifies on save.
+  const costs = offers.map((offer) =>
+    offer ? (basis === "sale" ? offer.salePrice ?? offer.cost : offer.cost) : null,
+  );
   if (costs.some((cost) => cost === null)) return null;
+  const regular = offers.map((offer) => offer?.cost ?? null);
+  const sale = offers.map((offer) => (offer ? offer.salePrice ?? offer.cost : null));
+  const hasSale = offers.some((offer) => offer?.salePrice != null && offer.salePrice !== offer.cost);
   return {
     vendor: option.vendor,
     styleName: option.styleName,
@@ -64,6 +72,8 @@ function selectionFromOption(
     title: option.title,
     color: color.name,
     garmentCost: Math.max(...(costs as number[])),
+    regularCost: regular.some((c) => c === null) ? null : Math.max(...(regular as number[])),
+    saleCost: !hasSale || sale.some((c) => c === null) ? null : Math.max(...(sale as number[])),
     image: color.image ?? option.image,
   };
 }
@@ -227,6 +237,25 @@ export default function AiQuoteDetail() {
       const newGarments = [...prev.garments];
       newGarments[index] = { ...newGarments[index], ...partial };
       return { ...prev, garments: newGarments };
+    });
+  };
+
+  const setPriceBasis = (basis: GarmentPriceBasis) => {
+    setDraft(prev => {
+      if (!prev) return prev;
+      const garments = prev.garments.map((garment) => {
+        if (!garment.selectedProduct) return garment;
+        const option = garment.productOptions.find(
+          (candidate) =>
+            candidate.vendor === garment.selectedProduct?.vendor &&
+            candidate.styleName === garment.selectedProduct?.styleName,
+        );
+        const selection = option
+          ? selectionFromOption(garment, option, basis, garment.selectedProduct.color)
+          : null;
+        return selection ? { ...garment, selectedProduct: selection } : garment;
+      });
+      return { ...prev, garmentPriceBasis: basis, garments };
     });
   };
 
@@ -591,6 +620,25 @@ export default function AiQuoteDetail() {
                           <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm font-mono">x</span>
                         </div>
                       </div>
+                      <div className="col-span-2">
+                        <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2 block">Garment price</label>
+                        <Select
+                          value={draft.garmentPriceBasis ?? "regular"}
+                          onValueChange={(value) => setPriceBasis(value as GarmentPriceBasis)}
+                          disabled={!isDraft}
+                        >
+                          <SelectTrigger className="bg-slate-950 border-slate-800 h-10 text-sm text-slate-300" data-testid="select-garment-price-basis">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="regular">Regular case price (matches Printavo)</SelectItem>
+                            <SelectItem value="sale">Case sale price (when a sale is active)</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <p className="mt-1.5 text-[11px] text-slate-500">
+                          Sets the garment cost for every garment. Save to re-verify prices; a changed price needs a new review.
+                        </p>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -746,7 +794,7 @@ export default function AiQuoteDetail() {
                                     key={optIdx} 
                                     onClick={() => {
                                       if (!isDraft) return;
-                                      const selection = selectionFromOption(g, opt);
+                                      const selection = selectionFromOption(g, opt, draft.garmentPriceBasis ?? "regular");
                                       if (!selection) {
                                         toast({
                                           title: "Sizes unavailable",
@@ -796,7 +844,7 @@ export default function AiQuoteDetail() {
                                    <Select
                                      value={g.selectedProduct.color}
                                      onValueChange={(colorName) => {
-                                       const selection = selectionFromOption(g, selectedOption, colorName);
+                                       const selection = selectionFromOption(g, selectedOption, draft.garmentPriceBasis ?? "regular", colorName);
                                         if (selection) {
                                           updateGarment(i, {
                                             brand: selection.brand,
@@ -823,6 +871,23 @@ export default function AiQuoteDetail() {
                                    <div className="h-10 flex items-center font-mono text-sm font-bold text-[#10b981]">
                                      {money(g.selectedProduct.garmentCost)}
                                    </div>
+                                   {(() => {
+                                     const basis = draft.garmentPriceBasis ?? "regular";
+                                     const { regularCost, saleCost } = g.selectedProduct;
+                                     return (
+                                       <div className="mt-1 space-y-0.5 text-[11px] font-mono" data-testid={`garment-prices-${i}`}>
+                                         <div className={basis === "regular" ? "text-slate-200" : "text-slate-500"}>
+                                           Case price: {regularCost == null ? "—" : money(regularCost)}{basis === "regular" ? " (used)" : ""}
+                                         </div>
+                                         <div className={basis === "sale" && saleCost != null ? "text-slate-200" : "text-slate-500"}>
+                                           Case sale price: {saleCost == null ? (regularCost === undefined ? "—" : "no active sale") : money(saleCost)}{basis === "sale" && saleCost != null ? " (used)" : ""}
+                                         </div>
+                                         {regularCost === undefined && (
+                                           <div className="text-slate-500">Save to load both prices.</div>
+                                         )}
+                                       </div>
+                                     );
+                                   })()}
                                  </div>
                                </div>
                              );

@@ -68,3 +68,8 @@ extend the convention to other brands/vendors.
 **Why:** A live catalog check can prove both products exist without proving they are the same garment. Treating that as alias verification would turn an uncertain alternative into an automatically orderable product.
 
 **How to apply:** When investigating future mismatches, distinguish verified catalog identity from verified equivalence before marking a nonliteral match exact.
+
+# AI Quote Drafts price basis (Tyler, 2026-12-07)
+Printavo's SanMar catalog pricing uses the regular casePrice and ignores active sales (receipt on #24115: "$4.13 Product × 175%" while caseSalePrice was $3.99). AI Quote Drafts therefore defaults to the regular case price, with a per-draft option for the case sale price; both are displayed. Piece price and MAP are never options.
+**Why:** Tyler wants Hub quotes to match Printavo by default but keep the option because "our approach may change".
+**How to apply:** missing basis on old drafts = regular; basis is part of the trusted snapshot, so switching it requires a new save/review.

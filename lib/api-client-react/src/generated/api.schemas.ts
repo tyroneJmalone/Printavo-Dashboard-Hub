@@ -4162,6 +4162,16 @@ export interface AiQuoteGarmentSelection {
   color: string;
   /** @minimum 0 */
   garmentCost: number;
+  /**
+     * @minimum 0
+     * @nullable
+     */
+  regularCost?: number | null;
+  /**
+     * @minimum 0
+     * @nullable
+     */
+  saleCost?: number | null;
   /** @nullable */
   image: string | null;
 }
@@ -4251,6 +4261,14 @@ export interface AiQuotePricingLine {
   total: number;
 }
 
+export type AiQuoteDraftDataGarmentPriceBasis = typeof AiQuoteDraftDataGarmentPriceBasis[keyof typeof AiQuoteDraftDataGarmentPriceBasis];
+
+
+export const AiQuoteDraftDataGarmentPriceBasis = {
+  regular: 'regular',
+  sale: 'sale',
+} as const;
+
 export interface AiQuoteDraftData {
   /** @maxLength 300 */
   customerQuery: string;
@@ -4274,6 +4292,7 @@ export interface AiQuoteDraftData {
      * @maximum 10
      */
   markup: number;
+  garmentPriceBasis?: AiQuoteDraftDataGarmentPriceBasis;
   /** @maxLength 10000 */
   customerNote: string;
   /** @maxLength 10000 */
