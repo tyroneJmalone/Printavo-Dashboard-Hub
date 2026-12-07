@@ -4,8 +4,9 @@ import { requireAdmin } from "../middlewares/requireStaff";
 import { getQuoteIntakeService, IntakeError, isQuoteIntakeEnabled } from "../lib/quoteIntake";
 import { runSyntheticDemo } from "../lib/quoteIntake/syntheticDemo";
 import { checkMissiveConversation, MissiveHandoffUnavailable, parseConversationId } from "../lib/quoteIntake/missiveHandoff";
-import { checkReadiness, createMockQuoteWriter, runHandoff } from "../lib/quoteIntake/printavoHandoff";
-import { createPgHandoffDeps } from "../lib/quoteIntake/pgHandoff";
+import { checkReadiness, createMockQuoteWriter, reconcileLivePilot, reviewPilot, runHandoff, runLiveHandoff } from "../lib/quoteIntake/printavoHandoff";
+import { createPgHandoffDeps, createPrintavoLiveWriter, createPrintavoPilotReader } from "../lib/quoteIntake/pgHandoff";
+import { createBeercelonaPilot } from "../lib/quoteIntake/pilot";
 
 /**
  * Quote intake review (development only, admin only, synthetic only).
@@ -148,13 +149,23 @@ router.post("/quote-drafts/intake/missive/check", async (req, res) => {
  * mirror, vendor pricing and Printavo matrices/products (the same reads
  * CONFIRM QUOTE makes). Never writes to Printavo.
  */
+/** ISO 8601 date-time with an explicit offset, e.g. 2026-12-10T17:00:00-05:00. */
+const ProductionDueAt = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})$/).refine((v) => !Number.isNaN(Date.parse(v)));
+
 router.get("/quote-drafts/intake/requests/:id/printavo-handoff", async (req, res) => {
   if (!UUID_RE.test(req.params.id)) {
     res.status(404).json({ error: "Quote intake not found" });
     return;
   }
+  // Optional preview-only production due time (not stored; the review stores it).
+  const raw = typeof req.query.productionDueAt === "string" ? req.query.productionDueAt : undefined;
+  const override = raw === undefined ? undefined : ProductionDueAt.safeParse(raw);
+  if (override && !override.success) {
+    res.status(400).json({ error: "Production due time must look like 2026-12-10T17:00:00-05:00." });
+    return;
+  }
   try {
-    const { readiness } = await checkReadiness(createPgHandoffDeps(), req.params.id);
+    const { readiness } = await checkReadiness(createPgHandoffDeps(), req.params.id, undefined, "live", override?.data);
     res.json(readiness);
   } catch (err) {
     sendError(res, err, "Failed to check the Printavo handoff", req.log.error.bind(req.log));
@@ -188,6 +199,98 @@ router.post("/quote-drafts/intake/requests/:id/printavo-handoff/mock", async (re
     res.json(result);
   } catch (err) {
     sendError(res, err, "Mock Printavo handoff failed", req.log.error.bind(req.log));
+  }
+});
+
+/**
+ * Creates the one approved Beercelona pilot intake (idempotent). Hub database
+ * only: no Printavo create, no messages.
+ */
+router.post("/quote-drafts/intake/pilot", async (req, res) => {
+  if (!req.staff?.email) {
+    res.status(401).json({ error: "Sign in required" });
+    return;
+  }
+  try {
+    res.json(await createBeercelonaPilot(req.staff.email));
+  } catch (err) {
+    sendError(res, err, "Failed to create the pilot request", req.log.error.bind(req.log));
+  }
+});
+
+const PilotReviewRequest = z.object({
+  revision: z.number().int().min(1),
+  productionDueAt: ProductionDueAt,
+  requestDigest: z.string().regex(/^[0-9a-f]{64}$/),
+  total: z.string().regex(/^\d+\.\d{2}$/),
+});
+
+/** Admin review of the exact pilot request (digest, total, revision, production due time). Hub database only. */
+router.post("/quote-drafts/intake/requests/:id/printavo-handoff/review", async (req, res) => {
+  if (!UUID_RE.test(req.params.id)) {
+    res.status(404).json({ error: "Quote intake not found" });
+    return;
+  }
+  const parsed = PilotReviewRequest.safeParse(req.body);
+  if (!parsed.success || !req.staff?.email) {
+    res.status(400).json({ error: "Include the revision, production due time, request digest and total you reviewed." });
+    return;
+  }
+  try {
+    res.json(await reviewPilot(createPgHandoffDeps(), req.params.id, {
+      expectedRevision: parsed.data.revision, productionDueAt: parsed.data.productionDueAt,
+      requestDigest: parsed.data.requestDigest, total: parsed.data.total, actor: req.staff.email,
+    }));
+  } catch (err) {
+    sendError(res, err, "Failed to record the review", req.log.error.bind(req.log));
+  }
+});
+
+const LiveHandoffRequest = z.object({
+  confirmation: z.string().max(60),
+  revision: z.number().int().min(1),
+  requestDigest: z.string().regex(/^[0-9a-f]{64}$/),
+});
+
+/**
+ * The one live Printavo quote for the approved pilot. Refused unless the
+ * QUOTE_INTAKE_LIVE_PILOT switch is on AND safe-state evidence is recorded in
+ * code — neither is true today, so this returns 409 before any read.
+ */
+router.post("/quote-drafts/intake/requests/:id/printavo-handoff/live", async (req, res) => {
+  if (!UUID_RE.test(req.params.id)) {
+    res.status(404).json({ error: "Quote intake not found" });
+    return;
+  }
+  const parsed = LiveHandoffRequest.safeParse(req.body);
+  if (!parsed.success || !req.staff?.email) {
+    res.status(400).json({ error: "Include the reviewed revision, request digest and confirmation phrase." });
+    return;
+  }
+  try {
+    res.json(await runLiveHandoff(createPgHandoffDeps(), createPrintavoLiveWriter(), createPrintavoPilotReader(), req.params.id, {
+      confirmation: parsed.data.confirmation, expectedRevision: parsed.data.revision,
+      requestDigest: parsed.data.requestDigest, actor: req.staff.email,
+    }));
+  } catch (err) {
+    sendError(res, err, "Live Printavo handoff failed", req.log.error.bind(req.log));
+  }
+});
+
+/** Read-only reconciliation of an uncertain live attempt (exact customer, job name and time window only). */
+router.post("/quote-drafts/intake/requests/:id/printavo-handoff/live/reconcile", async (req, res) => {
+  if (!UUID_RE.test(req.params.id)) {
+    res.status(404).json({ error: "Quote intake not found" });
+    return;
+  }
+  if (!req.staff?.email) {
+    res.status(401).json({ error: "Sign in required" });
+    return;
+  }
+  try {
+    res.json(await reconcileLivePilot(createPgHandoffDeps(), createPrintavoPilotReader(), req.params.id, req.staff.email));
+  } catch (err) {
+    sendError(res, err, "Reconciliation failed", req.log.error.bind(req.log));
   }
 });
 

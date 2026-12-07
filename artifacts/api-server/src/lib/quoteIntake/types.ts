@@ -204,7 +204,8 @@ export type IntakeStatus = "needs_info" | "awaiting_approval" | "handed_off";
 export interface IntakeRecord {
   id: string;
   reference: string;
-  sourceKind: "voice" | "missive_comment";
+  /** hub_pilot: the one approved Beercelona pilot, created by an admin in the Hub (never by an assistant). */
+  sourceKind: "voice" | "missive_comment" | "hub_pilot";
   sourceRef: string;
   threadRef: string | null;
   synthetic: boolean;
@@ -226,7 +227,10 @@ export interface IntakeRecord {
 export interface IntakeEvent {
   kind:
     | "submitted" | "duplicate_ignored" | "answer_applied" | "answer_not_merged"
-    | "draft_created" | "draft_updated" | "approved" | "reference_only_notice";
+    | "draft_created" | "draft_updated" | "approved" | "reference_only_notice"
+    | "printavo_mock_created" | "printavo_mock_rejected" | "printavo_mock_unknown"
+    | "pilot_created" | "pilot_reviewed" | "printavo_live_created" | "printavo_live_rejected" | "printavo_live_unknown"
+    | "pilot_status_readback" | "pilot_reconciled" | "pilot_reconcile_unresolved";
   messageRef: string | null;
   actor: string;
   detail: Record<string, unknown> | null;

@@ -249,6 +249,92 @@ introspection of `QuoteCreateInput` for a status field; a manual review of
 Printavo automations on `Quote` and of customer-portal quote visibility; then
 one approved test quote for the Beercelona test customer, archived after.
 
+## Beercelona live pilot: gated, switched off (Dec 7, 2026)
+
+Tyler approved **one** unsent Printavo test quote for his own Beercelona
+customer (Printavo customer 2055118) and his Tyler Gauthier contact (2055118).
+The Hub now has the path for it. It stays switched off.
+
+**What changed for intake drafts only**
+
+- **Goods status unset.** Lines leave `productStatus` empty, so the quote never
+  shows up in Hub Purchasing's needs-ordering list.
+- **Production due time.** It comes only from an admin's review and is never
+  worked out from the customer due date.
+- **CONFIRM QUOTE is unchanged** for every other draft: lines are still
+  `need_ordering` and the production time is still the derived 5 PM Eastern
+  on the due date. A Postgres test confirms nothing else in the request
+  differs.
+- **CONFIRM QUOTE now refuses every intake-linked draft**, so a pilot can't
+  slip out through it with need-ordering lines.
+
+**The pilot request.** QI-667BE2 was created in the development Hub database.
+It is not synthetic, has source "Hub pilot", and is unique per source.
+
+- Draft: maroon Sport-Tek ST350, S 12 / M 12 / L 76.
+- Decorations: screen print, 2-color front, 1-color back.
+- Customer due date: Dec 11, 2026.
+- Production note: "test quote … do not order".
+
+Nothing was sent to Printavo. QI-09C907 stays synthetic.
+
+**Gates for the live write.** Every one must hold, and they are re-checked at
+the moment of writing:
+
+1. Development Hub, admin only.
+2. The switch `QUOTE_INTAKE_LIVE_PILOT` is set to exactly
+   `create-one-beercelona-test-quote`. It is unset by default.
+3. Safe-state evidence (default status, no automations) is recorded in code
+   through a reviewed change, never a setting. Today it is `null`.
+4. Pinned target: the pilot intake, customer 2055118, contact 2055118 and the
+   job name "Soccer Palooza".
+5. An admin review recorded for the exact request: digest, total, draft
+   revision and production due time. Any price, revision or date change voids
+   it.
+6. The typed phrase `CREATE BEERCELONA TEST QUOTE`.
+7. One live row across the whole Hub, enforced by a partial unique index on
+   `mode = 'live'`.
+
+Gates 2 and 3 are checked before anything is read. The request must be
+exactly one `quoteCreate`, with no `status` field and every line's goods
+status null.
+
+**After the write**
+
+- **Success:** the quote's status is read back, read-only. A status other than
+  "Quote" is reported, never changed.
+- **Definite refusal** (HTTP 4xx or 429): the claim is released.
+- **Anything else** is marked uncertain and **never retried**. A read-only
+  reconciliation scans recent quotes and invoices newest-first. It accepts
+  exactly one match that is on customer 2055118, has the nickname "Soccer
+  Palooza", and was created no earlier than 2 minutes before the claim.
+  Earlier same-name jobs and other accounts are ignored. If it finds zero or
+  several matches, or the scan is incomplete, the attempt stays locked.
+
+**Pricing preview (read-only, Dec 7)**
+
+The existing Hub rules priced the pilot draft at **$10.4525 each, $1,045.25
+total**:
+
+- SanMar garment cost $3.99 × the 1.75 markup = $6.98;
+- decoration $3.47 from the "1stPRINTLOC 2025" (2 colors) and
+  "AddnlPRINTLOC 2025" (1 color) matrices at 100 pieces.
+
+The readiness re-check stopped at "Printavo pricing matrices could not be
+verified": the development Hub has no Printavo API token, because neither a
+stored development connection nor `PRINTAVO_API_TOKEN` exists. Product IDs
+and matrix-column IDs therefore could not be resolved, and no exact request
+was built.
+
+**Still missing for the live write**
+
+- The production due date and time.
+- A Printavo connection in the development Hub.
+- The safe-state evidence: Tyler confirms the default status and the
+  automations in Printavo's settings.
+- The admin review.
+- The switch.
+
 ## Printavo: what must be verified before any live test
 
 The eventual goal is an **editable, unsent Printavo quote**. That requires a

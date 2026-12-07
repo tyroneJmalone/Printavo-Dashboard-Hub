@@ -836,7 +836,46 @@ export async function interpretAndCreateDraft(
   ]);
   const exactCustomers = customerCandidates.filter((candidate) => candidate.matchType === "exact");
   const selectedCustomer = exactCustomers.length === 1 ? exactCustomers[0] : null;
+  const draft = await draftFromFacts(extracted, {
+    customerCandidates, matrices, productResults, selectedCustomer,
+  });
+  const [created] = await db
+    .insert(aiQuoteDraftsTable)
+    .values({ prompt, draft, createdByEmail })
+    .returning();
+  return quoteDraftDto(created);
+}
 
+export type QuoteFacts = Awaited<ReturnType<typeof extractQuotePrompt>>;
+
+/**
+ * Builds and recalculates a draft from already-extracted facts with the
+ * existing Hub rules (product auto-selection, decoration matrix selection,
+ * markup, pricing). Writes nothing. Used by the AI prompt flow and by the
+ * development quote-intake pilot, which supplies a pinned customer.
+ */
+export async function buildDraftFromFacts(
+  facts: QuoteFacts,
+  selectedCustomer: AiQuoteCustomerCandidate | null,
+): Promise<AiQuoteDraftData> {
+  const [customerCandidates, matrices, productResults] = await Promise.all([
+    findCustomers(facts.companyCustomerName ?? "", facts.contactName),
+    listDecorationMatrices(),
+    Promise.all(facts.garments.map((garment) => productSearch(garment.style).catch(() => null))),
+  ]);
+  return draftFromFacts(facts, { customerCandidates, matrices, productResults, selectedCustomer });
+}
+
+async function draftFromFacts(
+  extracted: QuoteFacts,
+  ctx: {
+    customerCandidates: AiQuoteCustomerCandidate[];
+    matrices: Awaited<ReturnType<typeof listDecorationMatrices>>;
+    productResults: Array<Awaited<ReturnType<typeof productSearch>> | null>;
+    selectedCustomer: AiQuoteCustomerCandidate | null;
+  },
+): Promise<AiQuoteDraftData> {
+  const { customerCandidates, matrices, productResults, selectedCustomer } = ctx;
   const garments: AiQuoteGarment[] = extracted.garments.map((garment, index) => {
     const options = productResults[index]
       ? normalizeProductOptions(productResults[index]!)
@@ -876,12 +915,7 @@ export async function interpretAndCreateDraft(
     uncertainties: extracted.uncertainties,
     warnings: [],
   };
-  const draft = await recalculateDraft(initial);
-  const [created] = await db
-    .insert(aiQuoteDraftsTable)
-    .values({ prompt, draft, createdByEmail })
-    .returning();
-  return quoteDraftDto(created);
+  return recalculateDraft(initial);
 }
 
 export async function listQuoteDrafts() {
@@ -1103,11 +1137,23 @@ async function resolveDraftPrintavoPricingColumns(draft: AiQuoteDraftData) {
   }
 }
 
+/**
+ * Options used only by the development quote-intake handoff. CONFIRM QUOTE
+ * passes none, so its request is unchanged (goods status need_ordering and the
+ * production due time derived from the customer due date).
+ */
+export interface QuoteBuildOptions {
+  goodsStatus?: "need_ordering" | "unset";
+  /** Explicit, reviewed production due time (ISO 8601 with offset). */
+  productionDueAt?: string;
+}
+
 export function buildPrintavoQuoteMutation(
   draft: AiQuoteDraftData,
   draftId: string,
   resolvedColumns: Awaited<ReturnType<typeof resolveDraftPrintavoPricingColumns>>,
   productIds: string[],
+  options: QuoteBuildOptions = {},
 ): string {
   const pricingMatrixColumnByDecorationId = new Map(
     resolvedColumns.map((resolved) => [
@@ -1137,7 +1183,7 @@ export function buildPrintavoQuoteMutation(
   return quoteCreateMutation({
     contactId: draft.selectedCustomer!.contactId!,
     customerDueAt: draft.dueDate!,
-    dueAt: newYorkDueAt(draft.dueDate!),
+    dueAt: options.productionDueAt ?? newYorkDueAt(draft.dueDate!),
     nickname: draft.nickname,
     customerNote: draft.customerNote,
     productionNote,
@@ -1158,6 +1204,9 @@ export function buildPrintavoQuoteMutation(
           // Keeping the reviewed unit price here preserves the exact Hub total.
           price: pricing.unitPrice,
           markupPercentage: draft.markup * 100,
+          // Default (CONFIRM QUOTE): need_ordering, unchanged. Quote intake
+          // passes "unset" so the quote never enters Hub Purchasing.
+          ...(options.goodsStatus === "unset" ? { productStatus: null } : {}),
           sizes: garment.sizes.map((size) => ({
             size: toLineItemSizeEnum(size.size)!,
             count: size.quantity,
@@ -1232,7 +1281,11 @@ export async function persistConfirmedPrintavoQuote(input: {
  * Printavo matrix columns and products (read-only), and the exact quoteCreate
  * mutation. Shared by CONFIRM QUOTE and the development quote-intake handoff.
  */
-export async function preparePrintavoQuote(id: string, expectedRevision: number) {
+export async function preparePrintavoQuote(
+  id: string,
+  expectedRevision: number,
+  options: { goodsStatus?: "need_ordering" | "unset"; productionDueAt?: string | null } = {},
+) {
   await recoverStaleCreatingDrafts();
   const [preflight] = await db
     .select()
@@ -1271,7 +1324,13 @@ export async function preparePrintavoQuote(id: string, expectedRevision: number)
   } catch (err) {
     throw new QuoteDraftValidationError(err instanceof Error ? err.message : "Printavo products could not be verified.");
   }
-  const mutation = buildPrintavoQuoteMutation(freshDraft, id, resolvedColumns, products.map((p) => p.id));
+  // An explicit null means "no reviewed production due time": never derive one.
+  // The pricing is still returned so it can be reviewed, but no request is built.
+  if (options.productionDueAt === null) return { freshDraft, mutation: null };
+  const mutation = buildPrintavoQuoteMutation(freshDraft, id, resolvedColumns, products.map((p) => p.id), {
+    goodsStatus: options.goodsStatus,
+    productionDueAt: options.productionDueAt,
+  });
   return { freshDraft, mutation };
 }
 
@@ -1282,7 +1341,8 @@ export async function createPrintavoQuote(
 ) {
   const prepared = await preparePrintavoQuote(id, expectedRevision);
   if (!prepared) return null;
-  const { freshDraft, mutation } = prepared;
+  const { freshDraft } = prepared;
+  const mutation = prepared.mutation!;
 
   const claimed = await db.transaction(async (tx) => {
     const [row] = await tx

@@ -9,6 +9,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { aiQuoteDraftsTable } from "./aiQuoteDrafts";
 
 /**
@@ -102,7 +103,7 @@ export const quoteIntakePrintavoHandoffsTable = pgTable(
       .references(() => quoteIntakeRequestsTable.id, { onDelete: "cascade" }),
     draftId: uuid("draft_id").notNull(),
     draftRevision: integer("draft_revision").notNull(),
-    mode: text("mode").notNull(), // mock
+    mode: text("mode").notNull(), // mock | live (live = the one approved Beercelona pilot)
     status: text("status").notNull(), // claimed | created | unknown
     /** sha256 of the exact quoteCreate request that was (or would be) sent. */
     requestDigest: text("request_digest").notNull(),
@@ -115,7 +116,11 @@ export const quoteIntakePrintavoHandoffsTable = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("quote_intake_printavo_handoffs_uq").on(t.intakeId, t.mode)],
+  (t) => [
+    uniqueIndex("quote_intake_printavo_handoffs_uq").on(t.intakeId, t.mode),
+    // One live Printavo write ever, across every intake (the approved pilot).
+    uniqueIndex("quote_intake_printavo_handoffs_live_once").on(t.mode).where(sql`mode = 'live'`),
+  ],
 );
 
 export type QuoteIntakePrintavoHandoffRow = typeof quoteIntakePrintavoHandoffsTable.$inferSelect;

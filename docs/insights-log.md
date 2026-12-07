@@ -6,6 +6,24 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 7 — Beercelona test quote: the one-time live path is built, and switched off
+
+- **What was approved:** one unsent test quote in Printavo for Beercelona (Tyler's own test customer) and his Tyler Gauthier contact. It must start in the default "Quote" status, send nothing, and stay out of purchasing and production.
+- **What the Hub now does for intake quotes only:** the "goods status" is left empty, so the quote never lands on Purchasing's "needs ordering" list. The production due date must be typed in by an admin; it is never guessed from the customer's due date. The normal CONFIRM QUOTE button works exactly as before for everything else, and it now refuses intake drafts so a test quote can't slip through it.
+- **Safety locks on the live button:** it works only in the development Hub and only for an admin. It is limited to this one customer, contact and job name. It also needs:
+  - a switch that is off by default;
+  - written proof in code that "Quote" has no automations;
+  - an admin review of the exact price and request, where any change voids the review;
+  - a typed confirmation phrase.
+  
+  It can be used **once**, ever. If Printavo's answer is unclear, the Hub never tries again. It only looks for the new quote, read-only. The older Soccer Palooza job and other customers' jobs can never count as a match.
+- **Price preview (existing Hub rules, read-only):** $10.45 per shirt, **$1,045.25** for 100 (SanMar cost $3.99 plus the standard markup, and $3.47 in printing for 2 colors on the front and 1 on the back).
+- **What's missing:**
+  - the production due date (not supplied);
+  - a Printavo connection in the development Hub (none exists, so the final Printavo price-table check couldn't run);
+  - Tyler's check of the "Quote" status and its automations in Printavo settings.
+- Nothing was created in Printavo, nothing was sent, and no switch or setting was changed.
+
 ### Dec 7 — Can Printavo's quote notifications be checked without touching Printavo? (feasibility question)
 
 - **Question:** can the Hub confirm, read-only through its existing Printavo connection, that no automation or timed notification fires for a new quote in the default "Quote" status?

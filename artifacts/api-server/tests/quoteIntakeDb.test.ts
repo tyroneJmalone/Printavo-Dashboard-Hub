@@ -11,6 +11,8 @@ import { createIntakeService } from "../src/lib/quoteIntake/service";
 import { createSyntheticReference } from "../src/lib/quoteIntake/syntheticReference";
 import { runSyntheticDemo } from "../src/lib/quoteIntake/syntheticDemo";
 import { sql } from "drizzle-orm";
+import { buildPrintavoQuoteMutation } from "../src/lib/quoteDrafts/service";
+import type { AiQuoteDraftData } from "@workspace/db";
 
 class Rollback extends Error {}
 
@@ -61,5 +63,57 @@ test("synthetic demo against Postgres: one intake per source, one draft, replays
   }
   const after = await db.execute(sql`select (select count(*) from quote_intake_requests)::int as i, (select count(*) from ai_quote_drafts)::int as d`);
   assert.deepEqual(after.rows[0], before.rows[0], "rolled back: no rows left behind");
-  await pool.end();
 });
+
+test("non-synthetic intake drafts are held from CONFIRM QUOTE, and only one live handoff row can ever exist (rolled back)", async () => {
+  const before = await db.execute(sql`select (select count(*) from quote_intake_requests)::int as i, (select count(*) from quote_intake_printavo_handoffs)::int as h`);
+  try {
+    await db.transaction(async (tx) => {
+      const ids: string[] = [];
+      for (const ref of ["db-test-live-a", "db-test-live-b"]) {
+        const [d] = (await tx.execute(sql`insert into ai_quote_drafts (prompt, draft) values ('db test', '{}'::jsonb) returning id`)).rows as Array<{ id: string }>;
+        const [r] = (await tx.execute(sql`insert into quote_intake_requests (reference, source_kind, source_ref, synthetic, status, short_job_name, request, missing, draft_id, submitted_by)
+          values (${`QI-${ref.slice(-1).toUpperCase()}0000A`.slice(0, 9)}, 'hub_pilot', ${ref}, false, 'handed_off', 'Soccer Palooza', '{}'::jsonb, '[]'::jsonb, ${d!.id}, 'db-test') returning id`)).rows as Array<{ id: string }>;
+        ids.push(r!.id);
+        assert.match((await intakeHoldForDraft(d!.id, tx as unknown as typeof db))!, /Create it only through that request's gated Printavo handoff/);
+      }
+      await tx.execute(sql`insert into quote_intake_printavo_handoffs (intake_id, draft_id, draft_revision, mode, status, request_digest, request_preview, actor)
+        values (${ids[0]}, gen_random_uuid(), 1, 'live', 'claimed', 'x', 'x', 'db-test')`);
+      await tx.execute(sql`savepoint second_live`);
+      await assert.rejects(tx.execute(sql`insert into quote_intake_printavo_handoffs (intake_id, draft_id, draft_revision, mode, status, request_digest, request_preview, actor)
+        values (${ids[1]}, gen_random_uuid(), 1, 'live', 'claimed', 'x', 'x', 'db-test')`),
+        (e: unknown) => /quote_intake_printavo_handoffs_live_once/.test(String((e as { cause?: unknown }).cause ?? e)));
+      await tx.execute(sql`rollback to savepoint second_live`);
+      // Mock rows stay per intake.
+      await tx.execute(sql`insert into quote_intake_printavo_handoffs (intake_id, draft_id, draft_revision, mode, status, request_digest, request_preview, actor)
+        values (${ids[1]}, gen_random_uuid(), 1, 'mock', 'claimed', 'x', 'x', 'db-test')`);
+      throw new Rollback();
+    });
+  } catch (err) {
+    if (!(err instanceof Rollback)) throw err;
+  }
+  const after = await db.execute(sql`select (select count(*) from quote_intake_requests)::int as i, (select count(*) from quote_intake_printavo_handoffs)::int as h`);
+  assert.deepEqual(after.rows[0], before.rows[0], "rolled back: no rows left behind");
+});
+
+test("quote builder: CONFIRM QUOTE output is unchanged; intake options only unset goods status and use the reviewed production time", () => {
+  const draft = {
+    selectedCustomer: { customerId: "c", companyName: "X", contactId: "k", contactName: "Y", contactEmail: null, matchType: "exact" },
+    nickname: "Job", dueDate: "2026-12-11", markup: 1.75, customerNote: "", productionNote: "",
+    garments: [{ id: "g1", sizes: [{ size: "L", quantity: 2 }], description: null,
+      selectedProduct: { styleName: "ST350", title: "Tee", color: "Maroon" } }],
+    decorations: [{ id: "d1", location: "Front", method: "Screen print", colorCount: 1, details: null }],
+    pricing: [{ garmentId: "g1", unitPrice: 10, total: 20 }],
+  } as unknown as AiQuoteDraftData;
+  const cols = [{ decorationId: "d1", pricingMatrixColumnId: "col" }] as never;
+  const normal = buildPrintavoQuoteMutation(draft, "draft-1", cols, ["p1"]);
+  assert.match(normal, /productStatus: need_ordering/);
+  assert.match(normal, /dueAt: "2026-12-11T17:00:00-05:00"/, "CONFIRM QUOTE keeps its existing derived production time");
+  const intake = buildPrintavoQuoteMutation(draft, "draft-1", cols, ["p1"], { goodsStatus: "unset", productionDueAt: "2026-12-10T12:00:00-05:00" });
+  assert.match(intake, /productStatus: null/);
+  assert.doesNotMatch(intake, /need_ordering/);
+  assert.match(intake, /dueAt: "2026-12-10T12:00:00-05:00"/);
+  assert.equal(intake.replace("productStatus: null", "productStatus: need_ordering").replace("2026-12-10T12:00:00-05:00", "2026-12-11T17:00:00-05:00"), normal, "nothing else differs");
+});
+
+test.after(async () => { await pool.end(); });

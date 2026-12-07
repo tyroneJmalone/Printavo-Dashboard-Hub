@@ -146,7 +146,7 @@ export function createPgIntakeStore(database: Database = db): IntakeStore {
   };
 }
 
-/** Hold used by the existing CONFIRM QUOTE route: intake drafts that are synthetic or not fully handed off cannot be created in Printavo. */
+/** Hold used by the existing CONFIRM QUOTE route: every intake-linked draft is held (drafts without an intake are unaffected). */
 export async function intakeHoldForDraft(draftId: string, database: Executor = db): Promise<string | null> {
   const [row] = await database.select({
     reference: quoteIntakeRequestsTable.reference,
@@ -156,5 +156,7 @@ export async function intakeHoldForDraft(draftId: string, database: Executor = d
   if (!row) return null;
   if (row.synthetic) return `This draft came from synthetic quote intake ${row.reference} and can never be created in Printavo.`;
   if (row.status !== "handed_off") return `Quote intake ${row.reference} has open questions. Resolve them before creating the quote.`;
-  return null;
+  // CONFIRM QUOTE would create need-ordering lines and derive a production
+  // date; intake drafts may only go through the gated intake handoff.
+  return `This draft belongs to quote intake ${row.reference}. Create it only through that request's gated Printavo handoff.`;
 }

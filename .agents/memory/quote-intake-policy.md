@@ -14,5 +14,8 @@ description: Rules for the dev-only quote intake (voice / owner Missive comments
 ## Printavo handoff (mock-only, Dec 7 2026)
 - Live quote creation from intake stays fail-closed: safe-state evidence is a reviewed code constant (null), never an env flag/setting. Only a mock writer exists.
 - **Why:** quoteCreate sets no status (Printavo default, inferred "Quote"); statusUpdate is a separate non-atomic, customer-visible call; portal visibility of unsent quotes unverified.
-- Hub Purchasing's needs-ordering scan does NOT exclude quotes, and quoteCreate marks lines need_ordering → any live test quote would show as "to order". Must be fixed (decision: null goods status vs excluding quotes) before a live test.
+- Purchasing isolation decision: intake quotes leave goods status unset (productStatus null); CONFIRM QUOTE keeps need_ordering. CONFIRM QUOTE refuses every intake-linked draft.
+- Live pilot (one quote ever, Beercelona 2055118 / contact 2055118): needs env switch AND reviewed code evidence AND admin review pinning digest/total/revision/production time. Production time is never derived.
+- Uncertain live result is never retried; reconciliation must be exact-account + nickname + created after claim, so the historical same-name job can't match.
+- Development Hub has no Printavo token (no stored dev connection, no env token): matrix/product verification and any live write fail there until Tyler connects one.
 - Beercelona (Tyler's test customer, owns #22251) is unique in the mirror with one "Tyler Gauthier" contact; other same-name contacts belong to other customers.
