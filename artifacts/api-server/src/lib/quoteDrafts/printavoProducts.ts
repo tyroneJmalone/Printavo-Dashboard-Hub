@@ -38,8 +38,63 @@ export function matchPrintavoProduct(identity: ProductIdentity, products: Printa
 
 export type ProductQuery = <T>(query: string) => Promise<T>;
 
+/**
+ * Owner-approved catalog pins for garments whose Printavo search cannot
+ * produce exactly one match (duplicate catalog entries, 25-result cap).
+ * A pin replaces the search for that one vendor/brand/style/color only; it
+ * never groups entries together and other identities keep the search rule.
+ * Printavo has no product-by-id query, so each pin is re-read through the
+ * evidence line item that carries it, and the product returned must pass
+ * the same exact-field match. Missing, edited or unreadable evidence fails closed.
+ */
+export interface PrintavoProductPin {
+  vendor: "sanmar" | "ss";
+  brand: string;
+  style: string;
+  color: string;
+  productId: string;
+  evidenceLineItemId: string;
+  evidence: string;
+}
+export const PRINTAVO_PRODUCT_PINS: readonly PrintavoProductPin[] = [
+  {
+    vendor: "sanmar", brand: "Sport-Tek", style: "ST350", color: "Maroon", productId: "226752",
+    evidenceLineItemId: "113565721",
+    evidence: "Tyler added ST350 Maroon with Printavo's product picker on quote #24115 (2026-12-07); same entry as #22572 and #22882. Search only returns duplicates 226733/226758/226740. Pin approved by Tyler 2026-12-07.",
+  },
+];
+
+export function findPrintavoProductPin(identity: ProductIdentity, pins: readonly PrintavoProductPin[] = PRINTAVO_PRODUCT_PINS): PrintavoProductPin | null {
+  if (!identity.vendor) return null;
+  return pins.find((pin) => pin.vendor === identity.vendor &&
+    normalized(pin.style) === normalized(identity.style) &&
+    normalized(pin.color) === normalized(identity.color) &&
+    (!identity.brand || normalized(pin.brand) === normalized(identity.brand))) ?? null;
+}
+
+async function verifyPin(identity: ProductIdentity, pin: PrintavoProductPin, query: ProductQuery): Promise<PrintavoProduct> {
+  const label = `${identity.style} / ${identity.color}`;
+  let product: PrintavoProduct | null | undefined;
+  try {
+    const result = await query<{ lineItem: { product: PrintavoProduct | null } | null }>(
+      `query { lineItem(id: ${JSON.stringify(pin.evidenceLineItemId)}) { product { id itemNumber color brand catalog { id name } } } }`,
+    );
+    product = result?.lineItem?.product;
+  } catch {
+    throw new PrintavoProductResolutionError(`${label}: the approved Printavo product ${pin.productId} could not be re-checked in Printavo. Nothing was sent; try previewing again later.`);
+  }
+  if (!product || product.id !== pin.productId) {
+    throw new PrintavoProductResolutionError(`${label}: the approved Printavo product ${pin.productId} could not be confirmed (its reference line in Printavo was removed or changed). Nothing was sent. An admin must re-verify the pin.`);
+  }
+  try {
+    return matchPrintavoProduct({ ...identity, brand: identity.brand ?? pin.brand }, [product]);
+  } catch {
+    throw new PrintavoProductResolutionError(`${label}: Printavo product ${pin.productId} no longer reads ${pin.brand} / ${pin.style} / ${pin.color} / ${pin.vendor === "sanmar" ? "SanMar" : "S&S"}. Nothing was sent. An admin must re-verify the pin.`);
+  }
+}
+
 /** Request-scoped caching only: reverify every preview/commit, do not trust an old catalog snapshot. */
-export async function resolvePrintavoProducts(identities: ProductIdentity[], query: ProductQuery): Promise<PrintavoProduct[]> {
+export async function resolvePrintavoProducts(identities: ProductIdentity[], query: ProductQuery, pins: readonly PrintavoProductPin[] = PRINTAVO_PRODUCT_PINS): Promise<PrintavoProduct[]> {
   const cache = new Map<string, Promise<PrintavoProduct[]>>();
   const search = (term: string) => {
     if (!cache.has(term)) cache.set(term, (async () => {
@@ -54,6 +109,8 @@ export async function resolvePrintavoProducts(identities: ProductIdentity[], que
   const resolved: PrintavoProduct[] = [];
   for (const identity of identities) {
     if (!identity.style.trim() || !identity.color.trim()) matchPrintavoProduct(identity, []);
+    const pin = findPrintavoProductPin(identity, pins);
+    if (pin) { resolved.push(await verifyPin(identity, pin, query)); continue; }
     let candidates: PrintavoProduct[];
     try {
       // Printavo has broken pagination and broad search semantics; examine both

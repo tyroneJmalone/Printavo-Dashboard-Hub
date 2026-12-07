@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PrintavoApiError, quoteCreateMutation } from "@workspace/printavo";
-import { matchPrintavoProduct, resolvePrintavoProducts, type PrintavoProduct } from "../src/lib/quoteDrafts/printavoProducts";
+import { findPrintavoProductPin, matchPrintavoProduct, PRINTAVO_PRODUCT_PINS, resolvePrintavoProducts, type PrintavoProduct } from "../src/lib/quoteDrafts/printavoProducts";
 import {
   priceHandoff,
   buildHandoffLines,
@@ -227,6 +227,49 @@ test("ambiguity across the two searches is not hidden by the first match", async
   await assert.rejects(resolvePrintavoProducts([identity], async <T>() => ({
     products: { nodes: [catalogProduct(String(++calls))] },
   } as T)), /multiple exact/);
+});
+
+const maroon = { style: "ST350", color: "Maroon", brand: "Sport-Tek", vendor: "sanmar" as const };
+const maroonProduct = (over: Partial<PrintavoProduct> = {}): PrintavoProduct => ({
+  id: "226752", itemNumber: "ST350", color: "Maroon", brand: "Sport-Tek", catalog: { id: "sanmar", name: "SanMar" }, ...over,
+});
+const pinQuery = (product: PrintavoProduct | null, seen: string[] = []) => async <T>(q: string): Promise<T> => {
+  seen.push(q);
+  assert.doesNotMatch(q, /mutation/);
+  if (q.includes("lineItem(")) return { lineItem: product ? { product } : null } as T;
+  return { products: { nodes: [maroonProduct({ id: "226733" }), maroonProduct({ id: "226758" })] } } as T;
+};
+
+test("approved pin: ST350 Maroon SanMar sends exactly 226752, re-read from its evidence line, never searched", async () => {
+  const pin = PRINTAVO_PRODUCT_PINS.find((p) => p.style === "ST350" && p.color === "Maroon");
+  assert.equal(pin?.productId, "226752");
+  assert.equal(pin?.evidenceLineItemId, "113565721");
+  const seen: string[] = [];
+  const [product] = await resolvePrintavoProducts([{ ...maroon, style: " st350 ", color: "MAROON" }], pinQuery(maroonProduct(), seen));
+  assert.equal(product!.id, "226752");
+  assert.equal(seen.length, 1);
+  assert.match(seen[0]!, /lineItem\(id: "113565721"\)/);
+  assert.doesNotMatch(seen[0]!, /products\(/);
+});
+
+test("approved pin fails closed when its evidence is missing, changed or unreadable", async () => {
+  await assert.rejects(resolvePrintavoProducts([maroon], pinQuery(null)), /could not be confirmed.*Nothing was sent/);
+  await assert.rejects(resolvePrintavoProducts([maroon], pinQuery(maroonProduct({ id: "226733" }))), /could not be confirmed/);
+  for (const changed of [{ color: "Black" }, { itemNumber: "ST350LS" }, { brand: "Other" }, { catalog: { id: "ss", name: "S&S Activewear" } }, { catalog: null }]) {
+    await assert.rejects(resolvePrintavoProducts([maroon], pinQuery(maroonProduct(changed))), /no longer reads.*Nothing was sent/);
+  }
+  await assert.rejects(resolvePrintavoProducts([maroon], async () => { throw Error("timeout"); }), /could not be re-checked.*Nothing was sent/);
+});
+
+test("pins never widen: other vendors, brands, colors and vendor-less lookups keep the exact search rule", async () => {
+  assert.equal(findPrintavoProductPin({ ...maroon, vendor: "ss" }), null);
+  assert.equal(findPrintavoProductPin({ ...maroon, vendor: undefined }), null);
+  assert.equal(findPrintavoProductPin({ ...maroon, brand: "Other" }), null);
+  assert.equal(findPrintavoProductPin({ ...maroon, color: "Maroon Heather" }), null);
+  assert.equal(findPrintavoProductPin({ ...maroon, style: "LST350" }), null);
+  // Without the pin, the same Maroon duplicates still fail as ambiguous.
+  await assert.rejects(resolvePrintavoProducts([maroon], pinQuery(maroonProduct()), []), /multiple exact/);
+  await assert.rejects(resolvePrintavoProducts([{ ...maroon, vendor: undefined }], pinQuery(maroonProduct())), /multiple exact/);
 });
 
 for (const target of ["existing", "new_quote"] as const) {

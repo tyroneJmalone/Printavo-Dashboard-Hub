@@ -50,3 +50,8 @@ A read-only comparison of a user-supplied live quote confirmed the Hub line had 
 Printavo's SanMar catalog holds several entries with identical itemNumber/color/brand/description/catalog (ST350 Maroon: 226733 and 226758 both returned; history shows six Maroon ids). Searches cap at 25 nodes with hasNextPage true and endCursor null, so a "unique" match (ST350 Black → 310619119) can be a truncation artifact. Every past Hub ST350 write (AI drafts Aug/Sep, calculator compare lines Oct 19) sent product: null — there is no known-good catalog-linked ST350 payload.
 **Why:** the exact-one resolver blocks ST350 Maroon as "multiple"; picking either id would be a guess.
 **How to apply:** resolving duplicates needs an approved rule or an explicit per-line product selection, never lowest-id or search-rank choice.
+
+## Approved catalog pins (Tyler, 2026-12-07)
+Printavo's Query has no product-by-id or node field; `lineItem(id){ product{...} }` is the only way to read a specific Product. Tyler approved pinning ST350 Maroon SanMar → 226752 (Printavo's own picker on #24115; search never returns it). A pin replaces search for that one identity, is re-read through its evidence line item and must still pass exact-field match; it never groups duplicate entries.
+**Why:** Tyler rejected relaxing the exact-one rule or sending unlinked lines ($0 cost after Refresh).
+**How to apply:** new pins need owner approval plus a Printavo-picker evidence line; never pin from search rank or history counts alone. If the evidence line is edited/deleted, the pin fails closed and needs re-verification.
