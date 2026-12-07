@@ -22,3 +22,7 @@ For standalone React rendering tests, explicitly set esbuild `jsx: "automatic"`.
 **Why:** The development workspace reported that marker as production even while its existing DB pool used the local development database sidecar.
 
 **How to apply:** Verify the actual development connection target without displaying credentials before any permitted development repair. Never obtain production write credentials or bypass production read-only restrictions.
+
+Dev-only modules (quote intake, etc.) report "development-only" under NODE_ENV=production. For those harnesses use the pino-plugin runner with NODE_ENV=development.
+
+**Why:** a production-mode harness falsely failed the environment gate and skipped every later check.
