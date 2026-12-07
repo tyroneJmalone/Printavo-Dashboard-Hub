@@ -230,16 +230,18 @@ Current blockers for a real quote:
 - **No safe starting state.** The Hub's `quoteCreate` request sets no status,
   so Printavo applies its default quote status (inferred as `Quote`); setting
   a status needs a second call (`statusUpdate`), which is not atomic and is
-  itself a customer-visible change. Whether `QuoteCreateInput` accepts a
-  status is unverified.
+  itself a customer-visible change. Printavo's public reference confirms
+  `QuoteCreateInput` has no status field (Dec 7). Automations are not exposed
+  by the API at all; they need an admin's review in Printavo settings.
 - **Purchasing would list it.** `quoteCreate` marks every line
   `need_ordering`, and Hub Purchasing's needs-ordering scan does **not**
   filter out quotes (5 quotes are on it today). A test quote would appear as
   something to order. Fix options (needs a decision, since CONFIRM QUOTE uses
   the same builder): create quote lines with no goods status, or exclude
   quotes from the needs-ordering scan.
-- **Portal visibility unknown.** Every Printavo quote has a public link. Tyler
-  noted unsent quotes may appear on the customer's public profile. The Hub's
+- **Portal visibility.** Every Printavo quote has a public link. Tyler
+  accepted visibility for the Beercelona test account only (Dec 7); the
+  default `Quote` status and zero notifications are still required. The Hub's
   own Reorder Portal lists invoices only.
 
 Smallest controlled proof (nothing created): a read-only schema

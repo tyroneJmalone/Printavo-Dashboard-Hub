@@ -6,6 +6,14 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 7 — Can Printavo's quote notifications be checked without touching Printavo? (feasibility question)
+
+- **Question:** can the Hub confirm, read-only through its existing Printavo connection, that no automation or timed notification fires for a new quote in the default "Quote" status?
+- **Answer: no.** Printavo's public API reference describes a status only by its name, color, position and type, and the account only by company details. It lists no automations, reminders, email templates or "default status" flag. The quote-creation input has no status field either, so a new quote always takes the account's default quote status. The Hub's copy matches this: "Quote" (status 23946) is first in the quote list, and Beercelona's two existing test quotes sit in it.
+- **What would prove it instead:** an account owner/admin opens Printavo's automation settings and records every enabled automation triggered by the "Quote" status or by time (for example quote follow-ups, expiry or payment reminders), plus any connected tools such as Zapier. A screenshot or written list with the date is enough evidence. It must also say whether a quote created through the API counts as "entering" that status.
+- **Tyler's decision (Dec 7):** Beercelona, with his own contact, is his test account, so portal visibility on that one account is acceptable. The quote must start in the default "Quote" status and send **zero** notifications.
+- Optional and not done: one read-only schema request through the existing connection would confirm the API has no automation data. It is not needed, because the public reference already answers it.
+
 ### Dec 7 — Soccer Palooza for Beercelona: Printavo handoff built with a mock write (development only)
 
 - The quote intake can now hand a finished request to the same checks the "CONFIRM QUOTE" button uses: a unique, verified customer and contact, the exact product, vendor cost and Hub pricing, and the current Printavo pricing matrices. It then builds the exact Printavo request. In this step that request goes to a **mock**, so nothing reaches Printavo.
