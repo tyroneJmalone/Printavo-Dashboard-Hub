@@ -6,12 +6,19 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 7 — Rule confirmed: the stated brand decides shared style numbers (Gildan 2000 vs Bella 2000)
+
+- **Tyler's rule:** when "Gildan" and "2000" appear together (also written G2000, G200 or Gildan 2000), it means the Gildan Ultra Cotton tee, never Bella+Canvas. When "Bella 2000" is written, Bella+Canvas is the brand. The same applies to Gildan's other shared numbers such as 5000 (G500) and 8000 (G800).
+- **Already handled in Purchasing (since July 2026):** vendor lookups use the Printavo brand to choose among products that share a number (S&S lists Bayside 5000 before Gildan 5000), and G-numbers are searched as their Gildan equivalents (G200 ↔ 2000, G500 ↔ 5000, G800 ↔ 8000 and others).
+- **Gap found in quote drafts:** the AI quote draft and quote intake searched vendors using only the style text. When the brand was stored separately ("Gildan" + "2000"), it was ignored, so S&S returned its Bella+Canvas 2000 and S&S's Gildan 2000 was never considered. The QI-493F1C price ($849.75 from SanMar) therefore compared only one vendor and should be redone after the fix.
+- **Proposed fix (not yet made):** pass the brand into the vendor search for quote drafts, and stop to ask when a shared number has no brand.
+
 ### Dec 7 — Development background jobs can now be switched off for testing; QI-493F1C priced
 
 - **Why:** restarting the development Hub used to start every background job immediately (Printavo sync, file copying, catalog refresh with paid AI tagging, swatch measuring, Printavo ⇄ moMINTum task sync, email sync, AutoPrint, SepScope). Tyler wanted to test quote intake without any of that running.
 - **What was added:** a development-only on/off setting (`HUB_DEV_DISABLE_BACKGROUND_WORKERS=true`, set in development only). When it is on, the development API serves pages but starts none of the 13 background jobs. The published app ignores the setting completely, so production behaves exactly as before. To turn the jobs back on in development, remove the setting and restart.
 - **Verified:** after the restart, no sync run, file copy, swatch update, catalog run or task-sync change happened in development over the next five minutes, while the published app kept syncing normally.
-- **QI-493F1C (Beercelona, development draft only):** the existing draft was refreshed (not a new one) to verified Beercelona / Tyler Gauthier. Gildan 2000 Red was found only at SanMar (S&S's "2000" is a different Bella+Canvas shirt). 100 Medium at SanMar's regular price $3.45 × 1.75 markup, plus front screen print on the "1stPRINTLOC 2025" matrix, "2 color" column at the 96-piece break ($2.46), with white ink counted as 2 billable colors once = **$8.4975 each, $849.75 total**. SanMar's temporary sale price ($2.35 until Dec 13) was not used. Customer due Jan 1, 2027; production default Dec 30, 2026 5 p.m. Eastern. Nothing was sent to Printavo and no one was notified.
+- **QI-493F1C (Beercelona, development draft only):** the existing draft was refreshed (not a new one) to verified Beercelona / Tyler Gauthier. Gildan 2000 Red was priced from SanMar (correction, same day: S&S was excluded in error because the brand was not passed to the S&S search — see the entry above). 100 Medium at SanMar's regular price $3.45 × 1.75 markup, plus front screen print on the "1stPRINTLOC 2025" matrix, "2 color" column at the 96-piece break ($2.46), with white ink counted as 2 billable colors once = **$8.4975 each, $849.75 total**. SanMar's temporary sale price ($2.35 until Dec 13) was not used. Customer due Jan 1, 2027; production default Dec 30, 2026 5 p.m. Eastern. Nothing was sent to Printavo and no one was notified.
 
 ### Dec 7 — Mint print rule and "see email for details" added to quote intake (development only)
 

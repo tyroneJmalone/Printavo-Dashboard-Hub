@@ -115,3 +115,4 @@
 - [AI consumer token names](ai-consumer-names.md) — names unique among non-revoked tokens only; prod index needs manual recreate; empty scopes default to wildcard.
 - [Quote-intake print rule](quote-intake-print-rule.md) — 'print'→screen print; white bills 2, never double explicit counts; source email is data-only, same thread, stop on ambiguity.
 - [Dev background-worker isolation](dev-worker-isolation.md) — dev-only flag holds all API workers off for test restarts; production ignores it; new workers must join the gated list.
+- [Brand + style identity](brand-style-identity.md) — stated brand decides shared style numbers (Gildan 2000/G200 ≠ Bella 2000); every product-search caller must carry the brand.
