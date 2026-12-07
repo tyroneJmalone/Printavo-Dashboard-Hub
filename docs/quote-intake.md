@@ -123,7 +123,7 @@ never overwrites a human edit.
 - The assistant uses the **existing Hub context-layer consumer token**
   (`Authorization: Bearer hubctx_…`). The Hub stores only a hash of the token.
   Tokens are created, rotated and revoked by an admin in
-  **Settings → AI context**.
+  **Settings → AI Connections**.
 - The two tools, `submit_quote_intake` and `answer_quote_intake`, are
   **internal-tier only** and need an **explicit scope**. A wildcard (`*`)
   token does **not** get them. They also refuse any call that is not from a
@@ -181,7 +181,7 @@ Re-running it only adds "duplicate" results; it never creates a second request.
 ### Giving an assistant access for a real end-to-end test
 
 1. An admin signs in to the **development** Hub and creates a consumer in
-   **Settings → AI context**: internal tier, scopes exactly
+   **Settings → AI Connections**: internal tier, scopes exactly
    `submit_quote_intake` and `answer_quote_intake` (no `*`), and a low rate limit.
 2. The token is shown once. The admin pastes it directly into the assistant's
    own secret store or connector settings. It is never pasted into chat, email,
@@ -191,7 +191,7 @@ Re-running it only adds "duplicate" results; it never creates a second request.
    API server is running. If the assistant runs outside Replit, use a
    development external access token rather than making the development URL
    public.
-4. After the test, revoke the consumer in Settings → AI context. A published
+4. After the test, revoke the consumer in Settings → AI Connections. A published
    deployment never exposes these tools, even with a valid token.
 
 ## Printavo handoff with a mock write (Dec 7, 2026)

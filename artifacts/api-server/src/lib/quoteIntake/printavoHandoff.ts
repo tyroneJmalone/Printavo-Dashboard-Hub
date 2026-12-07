@@ -40,8 +40,17 @@ export interface SafeStateEvidence {
 }
 export const LIVE_SAFE_STATE_EVIDENCE: SafeStateEvidence | null = null;
 
+/**
+ * Tyler's rule (2026-12-07): every quote created from AI Quoting must start in
+ * the Printavo status "Quote" (status id 23946 in the mirror). quoteCreate has
+ * no status field, so this is the expected account default, checked on
+ * read-back after a write. A mismatch is reported, never changed by the Hub.
+ * This does not cover automations or portal visibility (still unverified).
+ */
+export const REQUIRED_STARTING_STATUS = { id: "23946", name: "Quote" } as const;
+
 export const SAFE_STATE_REQUIREMENTS = [
-  "Printavo's quoteCreate request has no status field in the Hub's adapter, so a new quote takes the account's default quote status; that status cannot be set in the same step.",
+  "Starting status: Tyler confirmed new AI Quoting quotes default to \"Quote\" (2026-12-07); the Hub verifies it on read-back because quoteCreate cannot set a status.",
   "No verified record that the default quote status has no automations (emails, payment requests, tasks, connected-app triggers).",
   "No verified record that a new quote is hidden from the customer portal/public profile (every quote also has a public link).",
   "Hub Purchasing: handled. Quote-intake requests leave every line's goods status unset, so the quote never enters the needs-ordering list (CONFIRM QUOTE is unchanged).",
@@ -654,9 +663,8 @@ export async function runLiveHandoff(
   let statusWarning: string | null = null;
   try {
     status = await reader.quoteStatus(result.quoteId);
-    const expected = deps.safeStateEvidence();
     if (!status) statusWarning = "The new quote's status could not be read back.";
-    else if (expected && status.id !== expected.startingStatusId) statusWarning = `The new quote is in "${status.name}", not the verified default "${expected.startingStatusName}". Check Printavo now.`;
+    else if (status.id !== REQUIRED_STARTING_STATUS.id) statusWarning = `The new quote is in "${status.name}", not the required "${REQUIRED_STARTING_STATUS.name}". Check Printavo now.`;
   } catch (err) {
     statusWarning = `Status read-back failed: ${err instanceof Error ? err.message : "unknown error"}`;
   }

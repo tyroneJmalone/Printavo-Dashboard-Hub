@@ -72,6 +72,7 @@ export default function AiContext() {
 
   const [newName, setNewName] = useState("");
   const [newPlatform, setNewPlatform] = useState("");
+  const [newScopes, setNewScopes] = useState("");
   const [mintedToken, setMintedToken] = useState<{ name: string; token: string } | null>(null);
   const [expandedEvent, setExpandedEvent] = useState<string | null>(null);
 
@@ -112,6 +113,7 @@ export default function AiContext() {
       onSuccess: (data) => {
         setNewName("");
         setNewPlatform("");
+        setNewScopes("");
         setMintedToken({ name: data.consumer.name, token: data.token });
         invalidateConsumers();
       },
@@ -277,10 +279,16 @@ export default function AiContext() {
             className="flex flex-wrap gap-2 mt-3"
             onSubmit={(e) => {
               e.preventDefault();
-              if (newName.trim().length >= 2)
+              if (newName.trim().length >= 2) {
+                const scopes = newScopes.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
                 createConsumer.mutate({
-                  data: { name: newName.trim(), platform: newPlatform.trim() || undefined },
+                  data: {
+                    name: newName.trim(),
+                    platform: newPlatform.trim() || undefined,
+                    scopes: scopes.length > 0 ? scopes : undefined,
+                  },
                 });
+              }
             }}
           >
             <input
@@ -294,6 +302,12 @@ export default function AiContext() {
               placeholder="Platform (optional)"
               value={newPlatform}
               onChange={(e) => setNewPlatform(e.target.value)}
+            />
+            <input
+              className={`${inputCls} w-full`}
+              placeholder="Tool scopes, comma-separated (blank = all standard tools, *). Quote intake needs exact scopes, e.g. submit_quote_intake, answer_quote_intake"
+              value={newScopes}
+              onChange={(e) => setNewScopes(e.target.value)}
             />
             <button type="submit" className={btnCls} disabled={createConsumer.isPending || newName.trim().length < 2}>
               <span className="flex items-center gap-1.5">

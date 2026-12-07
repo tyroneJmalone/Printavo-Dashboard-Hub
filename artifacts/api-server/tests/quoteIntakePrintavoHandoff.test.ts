@@ -402,7 +402,7 @@ test("live pilot: a different starting status is reported, never changed", async
   const h = await reviewedPilot();
   const out = await runLiveHandoff(h.d, liveWriter(), reader([], { status: { id: "999", name: "🤞 QUOTE - Sent" } }), INTAKE_ID, liveInput(h.requestDigest));
   assert.equal(out.outcome, "live_created");
-  if (out.outcome === "live_created") assert.match(out.statusWarning!, /not the verified default "Quote"/);
+  if (out.outcome === "live_created") assert.match(out.statusWarning!, /not the required "Quote"/);
 });
 
 test("live pilot is pinned to Beercelona / Tyler Gauthier and the pilot intake", async () => {
