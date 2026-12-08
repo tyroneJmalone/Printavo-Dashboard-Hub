@@ -6,6 +6,20 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 8 — Comment-triggered Printavo quote: stopped because Missive can't prove Tyler typed the comment
+
+- **Request:** a development-only pilot in which one verified Missive comment genuinely written by Tyler, explicitly asking for a quote, creates one unsent Printavo quote for QI-493F1C (Beercelona), with no second Hub click or typed phrase. The instruction was to stop and report if Tyler's own comments can't be told apart from an integration acting as him.
+- **Finding (stopped here, nothing built):**
+  - Missive's comment data has only the ID, text, time, mentions, author, attachment and task. Nothing shows whether a person typed it or an app posted it.
+  - Missive's AI-app connection can post internal notes and create tasks **as Tyler**, and tasks show up as comments authored by him.
+  - The Hub itself holds a Missive key that belongs to Tyler's account.
+  - So "author = Tyler" proves only "Tyler's account", not "Tyler's hands". QI-493F1C's two comments (Dec 7, 3:16 p.m. and 5:19 p.m. ET) pass the author check, but whether a person or an assistant posted them can't be confirmed either.
+- **Options (proposals, none approved):**
+  1. A one-click "Create quote" button in a Hub sidebar inside Missive, tied to Tyler's Hub sign-in. This is a second click, which the request ruled out, so it needs Tyler's decision.
+  2. Ask Missive support whether the API can expose where a comment came from, then build only if it can.
+  3. Tyler accepts the risk in writing, with every AI app's permission to post notes and create tasks removed from his Missive account. The Hub can't verify that, so this is the weakest option.
+- No requests, flags, switches, Printavo records or production settings were changed.
+
 ### Dec 7 — Rule confirmed: the stated brand decides shared style numbers (Gildan 2000 vs Bella 2000)
 
 - **Tyler's rule:** when "Gildan" and "2000" appear together (also written G2000, G200 or Gildan 2000), it means the Gildan Ultra Cotton tee, never Bella+Canvas. When "Bella 2000" is written, Bella+Canvas is the brand. The same applies to Gildan's other shared numbers such as 5000 (G500) and 8000 (G800).
