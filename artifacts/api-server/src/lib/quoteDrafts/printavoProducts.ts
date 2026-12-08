@@ -62,6 +62,16 @@ export const PRINTAVO_PRODUCT_PINS: readonly PrintavoProductPin[] = [
     evidenceLineItemId: "113565721",
     evidence: "Tyler added ST350 Maroon with Printavo's product picker on quote #24115 (2026-12-07); same entry as #22572 and #22882. Search only returns duplicates 226733/226758/226740. Pin approved by Tyler 2026-12-07.",
   },
+  {
+    vendor: "sanmar", brand: "Gildan", style: "2000", color: "Red", productId: "315335",
+    evidenceLineItemId: "113612892",
+    evidence: "Tyler added Gildan 2000 Red (SanMar) with Printavo's product picker on quote #24115 (2026-12-08). Search returns one of three identical SanMar entries (315332/315335/315350) at random. Pin approved by Tyler 2026-12-08.",
+  },
+  {
+    vendor: "ss", brand: "Gildan", style: "2000", color: "Red", productId: "35078",
+    evidenceLineItemId: "113612891",
+    evidence: "Tyler added Gildan 2000 Red (S&S) with Printavo's product picker on quote #24115 (2026-12-08). Search returns one of two identical S&S entries (35078/35084) at random. Pin approved by Tyler 2026-12-08.",
+  },
 ];
 
 export function findPrintavoProductPin(identity: ProductIdentity, pins: readonly PrintavoProductPin[] = PRINTAVO_PRODUCT_PINS): PrintavoProductPin | null {

@@ -6,6 +6,12 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 8 — QI-493F1C: Gildan 2000 Red pinned from Tyler's picks; who set the token requirement
+
+- **Product pins:** Tyler added Gildan 2000 Red to quote #24115 with Printavo's product picker, once from SanMar (entry 315335) and once from S&S (entry 35078). The Hub now uses exactly those entries and re-checks them against those two lines every time. Three test builds of the QI-493F1C request now come out identical (SanMar 315335, $8.50 × 100, $0.25 discount, Printavo total $849.75).
+- **Who set the token requirement, and why:** Tyler chose it on Dec 7, 2026, when he picked "the assistant's request is the approval" for this path instead of a click in the Hub. Because no person clicks anything on this path, the Hub needs some proof that the request came from an assistant Tyler personally authorized. That proof is a Hub assistant token that Tyler created, limited to the two quote tools. The rule that the agent never uses that token itself keeps the agent from acting as the approver.
+- **API server restart:** the "no restart" instruction came from the assistant's request message, not from a technical risk. Development background jobs stay off across restarts, so after Tyler asked, the server was restarted to load the fix.
+
 ### Dec 8 — QI-493F1C: the 25-cent rounding gap is fixed with a Printavo discount; product choice is the new blocker
 
 **Rounding fix (development only).** Printavo keeps unit prices to whole cents, so $8.4975 × 100 becomes $8.50 × 100 = $850.00. Printavo's own quote form has a "discount" field. Checked against the live Printavo setup (without writing anything): the field is a plain dollar amount when "discount is percentage" is off, and all 424 copied Printavo orders with a dollar discount show total = subtotal − discount exactly. None of Mint's 19,854 copied orders has sales tax, and the Hub never sets tax, so the discount has no tax effect here. The Hub now sends this one request as $8.50 × 100 with a visible $0.25 discount, so Printavo shows $849.75. The price, product, quantities and tax are unchanged. The discount is allowed only for this pinned request, must equal the rounding gap exactly, can never exceed half a cent per piece, and the Hub reads the total back after creation and flags any difference.
