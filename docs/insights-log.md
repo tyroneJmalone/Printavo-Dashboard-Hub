@@ -6,6 +6,14 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 8 — Why the published PO queue still showed old lines for invoice #23416
+
+- **What Tyler saw:** the Purchasing PO queue (published Hub) still showed invoice #23416's original line details hours after a line was changed in Printavo.
+- **What the published Hub has (checked read-only):** two lines marked "need ordering": CORE365 CE10Y Black youth (58 pcs: S10/M30/L16/XL2) and CE10 Black (2 × XL). The order and its lines were last refreshed at about 8:20 PM Eastern on Dec 7, during the nightly full refresh.
+- **What Printavo has now (one read-only check):** the same two lines are now A4 A4NB3142 Black (58 pcs, same sizes) and A4 A4N3142 Black (2 × XL), and neither has a goods status any more. Printavo's last-updated time for the invoice is 9:17 AM Eastern on Dec 8.
+- **Why the 5-minute refresh misses it:** to stay inside Printavo's shared request limit, every 5 minutes the Hub re-checks only the newest ~400 invoices (down to #23629 today), and its goods-status check covers only the newest 250. Invoice #23416 is about 594 invoices back, so it is only refreshed by the nightly full refresh (about 8 PM Eastern). The "Sync now" button deliberately never does the nightly-sized refresh. This matches the documented freshness promise: recent orders within 5 minutes, older orders up to about 24 hours.
+- **Options discussed:** (1) wait for tonight's refresh, which will correct it automatically; (2) add a "refresh this invoice from Printavo" action to the PO queue, which costs one Printavo request per click and fixes a single order on demand; (3) have the 5-minute check also cover invoices still waiting for goods, however old, instead of only the newest ones, which costs more requests per cycle but removes this blind spot for Purchasing. Nothing was changed.
+
 ### Dec 8 — QI-493F1C created in Printavo: quote #24127, $849.75
 
 Tyler said "create it" in Replit chat after choosing no button and no token for this one quote. Replit Agent ran the Hub's normal direct-quote create step, recorded under its own name ("Replit Agent, on Tyler's direct instruction"), not as Tyrone. All other checks still applied: the exact request and total from the preview, one write only, and no retry if the result was uncertain. Result: unsent quote **#24127** for Beercelona / Tyler Gauthier. Printavo read it back as status "Quote" with a subtotal of $850.00 (100 × $8.50, Gildan 2000 Red, SanMar entry 315335), a $0.25 dollar discount, $0 tax and a total of **$849.75**. No email was sent and nobody was contacted. Goods status is unset, so the quote stays out of Purchasing. The one-quote trial limit is now used up.
