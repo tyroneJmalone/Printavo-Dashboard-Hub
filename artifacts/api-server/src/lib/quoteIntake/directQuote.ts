@@ -3,7 +3,7 @@ import type { AiQuoteCustomerCandidate, AiQuoteDraftData } from "@workspace/db";
 import type { QuoteFacts } from "../quoteDrafts/service";
 import {
   LIVE_SAFE_STATE_EVIDENCE, REQUIRED_STARTING_STATUS, WriterRejectedError, assertQuoteCreateOnly, checkReadiness, defaultProductionDueAt, digest, requestPreserved, totalOf,
-  type CheckCode, type CheckItem, type HandoffDeps, type HandoffRow, type LiveQuoteWriter, type PilotReader, type SafeStateEvidence,
+  type CheckCode, type CheckItem, type HandoffDeps, type HandoffRow, type LiveQuoteWriter, type PilotReader, type QuoteTotals, type SafeStateEvidence,
 } from "./printavoHandoff";
 import { IntakeError, type IntakeRecord, type IntakeRequest, type IntakeStore } from "./types";
 import { applyPrintRules } from "./evaluate";
@@ -105,8 +105,36 @@ export const ADOPTABLE_MISSIVE_INTAKES = [{
   customerId: "2055118",
   contactId: "2055118",
   expectedTotal: "849.75",
+  /**
+   * Printavo stores whole-cent unit prices: 8.4975 × 100 = 849.75 arrives as
+   * 8.50 × 100 = 850.00. Tyler's agreed $849.75 is kept with a transparent
+   * $0.25 quote-level dollar discount (Printavo's own discount field, not a
+   * price, product, quantity or tax change). Enforced to equal exactly the
+   * rounding gain; anything else refuses.
+   */
+  roundingDiscount: "0.25",
 }] as const;
-export type AdoptablePin = { reference: string; intakeId: string; draftId: string; conversationId: string; ownerUserId: string; commentIds: readonly string[]; customerId: string; contactId: string; expectedTotal: string };
+export type AdoptablePin = { reference: string; intakeId: string; draftId: string; conversationId: string; ownerUserId: string; commentIds: readonly string[]; customerId: string; contactId: string; expectedTotal: string; roundingDiscount?: string };
+
+const cents = (v: string) => Math.round(Number(v) * 100);
+
+/**
+ * The quote-level discount that restores the agreed total after Printavo's
+ * whole-cent rounding, or a refusal reason. Allowed only when the pin names it
+ * and it equals exactly (Printavo line total − agreed total), is positive, and
+ * is no larger than the maximum rounding gain (half a cent per piece).
+ */
+export function roundingDiscountFor(pin: Pick<AdoptablePin, "expectedTotal" | "roundingDiscount">, draft: AiQuoteDraftData): { discount: number; printavoLineTotal: string } | { error: string } {
+  const line = printavoLineTotal(draft);
+  const gap = cents(line) - cents(pin.expectedTotal);
+  if (gap === 0) return pin.roundingDiscount ? { error: `Printavo already shows ${line}; the pinned rounding discount ${pin.roundingDiscount} is not needed.` } : { discount: 0, printavoLineTotal: line };
+  if (!pin.roundingDiscount) return { error: `Printavo stores whole-cent unit prices, so this quote would show ${line} in Printavo, not the confirmed ${pin.expectedTotal}.` };
+  const qty = draft.pricing.reduce((t, p) => t + p.quantity, 0);
+  if (gap < 0) return { error: `Printavo would show ${line}, below the confirmed ${pin.expectedTotal}; a discount cannot fix that.` };
+  if (gap !== cents(pin.roundingDiscount)) return { error: `Printavo would show ${line}; the gap ${(gap / 100).toFixed(2)} is not the approved rounding discount ${pin.roundingDiscount}.` };
+  if (gap > Math.ceil(qty / 2)) return { error: `The gap ${(gap / 100).toFixed(2)} is larger than whole-cent rounding can explain for ${qty} pieces.` };
+  return { discount: gap / 100, printavoLineTotal: line };
+}
 
 /**
  * The total Printavo itself will show: it stores whole-cent unit prices and
@@ -225,7 +253,14 @@ async function trustProblems(deps: DirectDeps, caller: DirectCaller): Promise<st
   return out;
 }
 
-interface DirectMeta { consumerId: string; payloadDigest: string; productionDueAt: string | null; customerId: string; nickname: string; requestRef?: string; adopted?: boolean }
+interface DirectMeta { consumerId: string; payloadDigest: string; productionDueAt: string | null; customerId: string; nickname: string; requestRef?: string; adopted?: boolean; confirmedTotal?: string; roundingDiscount?: number }
+
+/** Handoff deps that build the request with the adoption's rounding discount (if any). */
+function handoffFor(deps: DirectDeps, meta: DirectMeta | null): HandoffDeps {
+  const discount = meta?.adopted ? meta.roundingDiscount ?? 0 : 0;
+  if (!discount) return deps.handoff;
+  return { ...deps.handoff, prepare: (id, rev, due) => deps.handoff.prepare(id, rev, due, { discountDollars: discount }) };
+}
 
 function metaFrom(events: Array<{ kind: string; detail: Record<string, unknown> | null }>): DirectMeta | null {
   const e = [...events].reverse().find((x) => x.kind === "direct_requested");
@@ -272,12 +307,12 @@ export interface DirectPreview {
   checks: CheckItem[];
   readyToCreate: boolean;
   createBlockers: string[];
-  preview: { requestDigest: string; total: string; productionDueAt: string | null; productionDueSource: string | null; customerDueDate: string | null; pricing: AiQuoteDraftData["pricing"]; printRule: string[] } | null;
+  preview: { requestDigest: string; total: string; printavoTotals?: { lineTotal: string; discount: string; total: string; note: string }; productionDueAt: string | null; productionDueSource: string | null; customerDueDate: string | null; pricing: AiQuoteDraftData["pricing"]; printRule: string[] } | null;
   note: string;
 }
 
 async function previewFor(deps: DirectDeps, record: IntakeRecord, meta: DirectMeta, caller: DirectCaller, outcome: DirectPreview["outcome"]): Promise<DirectPreview> {
-  const { readiness, prepared } = await checkReadiness(deps.handoff, record.id, undefined, "direct", meta.productionDueAt ?? undefined);
+  const { readiness, prepared } = await checkReadiness(handoffFor(deps, meta), record.id, undefined, "direct", meta.productionDueAt ?? undefined);
   const checks = readiness.checks.filter((c) => DIRECT_REQUIRED.includes(c.code));
   const ok = DIRECT_REQUIRED.every((code) => checks.find((c) => c.code === code)?.ok === true) && Boolean(prepared?.mutation);
   const createBlockers = [
@@ -287,6 +322,11 @@ async function previewFor(deps: DirectDeps, record: IntakeRecord, meta: DirectMe
   ];
   const preview = prepared?.mutation ? {
     requestDigest: digest(prepared.mutation), total: totalOf(prepared.freshDraft),
+    ...(meta.adopted ? { printavoTotals: {
+      lineTotal: printavoLineTotal(prepared.freshDraft), discount: (meta.roundingDiscount ?? 0).toFixed(2),
+      total: ((cents(printavoLineTotal(prepared.freshDraft)) - Math.round((meta.roundingDiscount ?? 0) * 100)) / 100).toFixed(2),
+      note: meta.roundingDiscount ? "Printavo stores whole-cent unit prices; a quote-level dollar discount keeps the agreed total. No product, quantity or tax change." : "No rounding difference.",
+    } } : {}),
     productionDueAt: readiness.productionDueAt, productionDueSource: readiness.productionDueSource,
     customerDueDate: readiness.customerDueDate, pricing: prepared.freshDraft.pricing,
     printRule: applyPrintRules(record.request).notes,
@@ -426,20 +466,23 @@ async function adoptMissiveIntake(deps: DirectDeps, caller: DirectCaller, actor:
   const productionDueAt = defaultProductionDueAt(draft!.draft.dueDate ?? null);
   if (!productionDueAt) throw new IntakeError("conflict", "Not adopted: the draft has no valid customer due date. Nothing was changed.");
   let price: string;
-  let printavoPrice: string;
+  let rounding: ReturnType<typeof roundingDiscountFor>;
   try {
-    const prepared = await deps.handoff.prepare(draft!.id, draft!.revision, productionDueAt);
-    if (!prepared?.mutation) throw new Error("No exact request could be built.");
-    assertQuoteCreateOnly(prepared.mutation);
-    price = totalOf(prepared.freshDraft);
-    printavoPrice = printavoLineTotal(prepared.freshDraft);
+    const base = await deps.handoff.prepare(draft!.id, draft!.revision, productionDueAt);
+    if (!base?.mutation) throw new Error("No exact request could be built.");
+    price = totalOf(base.freshDraft);
+    rounding = roundingDiscountFor(pin, base.freshDraft);
+    if ("discount" in rounding && rounding.discount) {
+      const withDiscount = await deps.handoff.prepare(draft!.id, draft!.revision, productionDueAt, { discountDollars: rounding.discount });
+      if (!withDiscount?.mutation) throw new Error("No exact request could be built.");
+      assertQuoteCreateOnly(withDiscount.mutation);
+    } else assertQuoteCreateOnly(base.mutation);
   } catch (err) {
     throw new IntakeError("conflict", `Not adopted: ${err instanceof Error ? err.message : "pricing could not be verified"} Nothing was changed.`);
   }
   if (price !== pin.expectedTotal) throw new IntakeError("conflict", `Not adopted: the Hub's current total is ${price}, not the confirmed ${pin.expectedTotal}. Nothing was changed.`);
-  if (printavoPrice !== pin.expectedTotal) {
-    throw new IntakeError("conflict", `Not adopted: Printavo stores whole-cent unit prices, so this quote would show ${printavoPrice} in Printavo, not the confirmed ${pin.expectedTotal}. Nothing was changed; the requester must approve the Printavo total.`);
-  }
+  if ("error" in rounding) throw new IntakeError("conflict", `Not adopted: ${rounding.error} Nothing was changed.`);
+  const roundingDiscount = rounding.discount || undefined;
 
   const adopted = await deps.store.run(lock, async (tx) => {
     const again = await tx.findByReference(pin.reference);
@@ -449,10 +492,10 @@ async function adoptMissiveIntake(deps: DirectDeps, caller: DirectCaller, actor:
     const wasSynthetic = again.synthetic;
     const record = wasSynthetic ? await tx.promoteFromSynthetic(again.id) : again;
     if (!record || record.synthetic) throw new IntakeError("conflict", `${pin.reference} could not be promoted. Nothing was changed.`);
-    const meta: DirectMeta = { consumerId: caller.consumerId!, payloadDigest: pd, productionDueAt, customerId: pin.customerId, nickname: draft!.draft.nickname, requestRef: input.requestRef, adopted: true };
+    const meta: DirectMeta = { consumerId: caller.consumerId!, payloadDigest: pd, productionDueAt, customerId: pin.customerId, nickname: draft!.draft.nickname, requestRef: input.requestRef, adopted: true, confirmedTotal: pin.expectedTotal, ...(roundingDiscount ? { roundingDiscount } : {}) };
     const fresh = await tx.addEvent(record.id, { kind: "direct_requested", messageRef: `direct:${input.requestRef}`, actor, detail: {
       ...meta, consumerName: caller.name, scope: PREVIEW_SCOPE, contactId: pin.contactId, draftId: pin.draftId, draftRevision: draft!.revision,
-      intakeReference: pin.reference, sourceComments: [...pin.commentIds], promotedFromSynthetic: wasSynthetic, confirmedTotal: pin.expectedTotal,
+      intakeReference: pin.reference, sourceComments: [...pin.commentIds], promotedFromSynthetic: wasSynthetic, printavoLineTotal: rounding.printavoLineTotal,
       instruction: input.instruction.slice(0, 2000), receivedAt: deps.now().toISOString(),
     } });
     if (!fresh) throw new IntakeError("conflict", "This request reference was already recorded. Nothing new was changed.");
@@ -529,7 +572,7 @@ export async function createUnsentQuote(deps: DirectDeps, caller: DirectCaller, 
   if (!meta) return refuse("This intake has no direct-request record.");
   if (meta.consumerId !== caller.consumerId) return refuse("Only the assistant token that previewed this request can create it.");
 
-  const { readiness, prepared } = await checkReadiness(deps.handoff, record.id, undefined, "direct", meta.productionDueAt ?? undefined);
+  const { readiness, prepared } = await checkReadiness(handoffFor(deps, meta), record.id, undefined, "direct", meta.productionDueAt ?? undefined);
   const blocked = readiness.checks.filter((c) => DIRECT_REQUIRED.includes(c.code) && !c.ok);
   if (blocked.length || !prepared?.mutation) return refuse(`Not ready: ${blocked.map((c) => c.message).join(" ") || "no request could be built."}`);
   const requestDigest = digest(prepared.mutation);
@@ -537,6 +580,17 @@ export async function createUnsentQuote(deps: DirectDeps, caller: DirectCaller, 
   if (requestDigest !== input.previewDigest) return refuse("The request differs from the preview being approved. Preview again and approve the new digest.");
   if (total !== input.previewTotal) return refuse(`The total changed since the preview (now ${total}). Preview again.`);
   try { assertQuoteCreateOnly(prepared.mutation); } catch (err) { return refuse(err instanceof Error ? err.message : "Request shape refused."); }
+  let expectedPrintavoTotal: string | null = null;
+  if (meta.adopted) {
+    const pin = pinsOf(deps).find((p) => p.reference === record.reference);
+    if (!pin || meta.confirmedTotal !== pin.expectedTotal) return refuse("The adopted request no longer matches its pinned approval.");
+    const r = roundingDiscountFor(pin, prepared.freshDraft);
+    if ("error" in r) return refuse(r.error);
+    if (Math.round(r.discount * 100) !== Math.round((meta.roundingDiscount ?? 0) * 100)) return refuse("The rounding discount differs from the preview. Preview again.");
+    const hasDiscount = /\bdiscount:\s*\d/.test(prepared.mutation);
+    if (Boolean(r.discount) !== hasDiscount || (r.discount && !prepared.mutation.includes(`discount: ${r.discount.toFixed(2)}, discountAsPercentage: false`))) return refuse("The request's discount is not the approved whole-cent rounding discount.");
+    expectedPrintavoTotal = pin.expectedTotal;
+  } else if (/\bdiscount\s*:/.test(prepared.mutation)) return refuse("Only a pinned adopted request may carry a discount.");
 
   const row = { intakeId: record.id, draftId: readiness.draftId!, draftRevision: readiness.draftRevision!, requestDigest, requestPreview: prepared.mutation, actor };
   if (!deps.handoff.ledger.claimDirect) return refuse("The ledger cannot claim direct writes.");
@@ -580,6 +634,17 @@ export async function createUnsentQuote(deps: DirectDeps, caller: DirectCaller, 
     statusWarning = `Status read-back failed: ${err instanceof Error ? err.message : "unknown error"}`;
   }
   await deps.handoff.ledger.addEvent(record.id, "direct_status_readback", actor, { quoteId: result.quoteId, status, warning: statusWarning });
+  if (expectedPrintavoTotal && deps.reader.quoteTotals) {
+    let totals: QuoteTotals | null = null;
+    let totalsWarning: string | null = null;
+    try {
+      totals = await deps.reader.quoteTotals(result.quoteId);
+      if (!totals || totals.total === null) totalsWarning = "The new quote's total could not be read back.";
+      else if (Math.round(totals.total * 100) !== cents(expectedPrintavoTotal)) totalsWarning = `Printavo shows ${totals.total.toFixed(2)}, not the agreed ${expectedPrintavoTotal}. The Hub changed nothing; check Printavo now.`;
+    } catch (err) { totalsWarning = `Total read-back failed: ${err instanceof Error ? err.message : "unknown error"}`; }
+    await deps.handoff.ledger.addEvent(record.id, "direct_totals_readback", actor, { quoteId: result.quoteId, totals, expected: expectedPrintavoTotal, warning: totalsWarning });
+    if (totalsWarning) statusWarning = statusWarning ? `${statusWarning} ${totalsWarning}` : totalsWarning;
+  }
   return { outcome: "created", intakeReference: record.reference, quoteId: result.quoteId, visualId: result.visualId, status, statusWarning, note: NOTE };
 }
 

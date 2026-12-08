@@ -208,7 +208,7 @@ export interface HandoffDeps {
    * unset, explicit production due time). Returns mutation null when no
    * reviewed production due time exists. Throws the existing errors.
    */
-  prepare(draftId: string, expectedRevision: number, productionDueAt: string | null): Promise<{ freshDraft: AiQuoteDraftData; mutation: string | null } | null>;
+  prepare(draftId: string, expectedRevision: number, productionDueAt: string | null, options?: { discountDollars?: number }): Promise<{ freshDraft: AiQuoteDraftData; mutation: string | null } | null>;
   /** Reviewed production due time for this intake, or null. Never derived. */
   productionDueAt(record: IntakeRecord): Promise<string | null>;
   /**
@@ -251,7 +251,11 @@ export interface PilotReader {
   recentOrders(since: string): Promise<{ complete: boolean; orders: PilotCandidate[] }>;
   /** Status of the created quote, read right after creation. */
   quoteStatus(quoteId: string): Promise<{ id: string; name: string } | null>;
+  /** Money fields of the created quote, read right after creation (optional). */
+  quoteTotals?(quoteId: string): Promise<QuoteTotals | null>;
 }
+
+export interface QuoteTotals { subtotal: number | null; discount: number | null; discountAsPercentage: boolean | null; salesTax: number | null; salesTaxAmount: number | null; total: number | null }
 
 const norm = (v: string | null | undefined) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 

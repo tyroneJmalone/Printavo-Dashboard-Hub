@@ -238,7 +238,7 @@ export interface IntakeEvent {
     | "pilot_created" | "pilot_reviewed" | "printavo_live_created" | "printavo_live_rejected" | "printavo_live_unknown"
     | "pilot_status_readback" | "pilot_reconciled" | "pilot_reconcile_unresolved"
     | "direct_requested" | "direct_duplicate" | "direct_preview" | "direct_create_refused" | "direct_create_authorized" | "direct_created"
-    | "direct_rejected" | "direct_unknown" | "direct_status_readback" | "direct_reconciled" | "direct_reconcile_unresolved";
+    | "direct_rejected" | "direct_unknown" | "direct_status_readback" | "direct_totals_readback" | "direct_reconciled" | "direct_reconcile_unresolved";
   messageRef: string | null;
   actor: string;
   detail: Record<string, unknown> | null;

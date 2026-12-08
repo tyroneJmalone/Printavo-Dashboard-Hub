@@ -7,7 +7,7 @@ import { isQuoteIntakeEnabled, getQuoteIntakeService } from "./index";
 import {
   LIVE_SAFE_STATE_EVIDENCE, WriterRejectedError, assertQuoteCreateOnly, liveGateBlockers,
   type CheckItem, type HandoffDeps, type HandoffLedger, type HandoffMode, type HandoffRow, type LiveQuoteWriter,
-  type PilotCandidate, type PilotReader, type PilotReview,
+  type PilotCandidate, type PilotReader, type PilotReview, type QuoteTotals,
 } from "./printavoHandoff";
 import type { IntakeRequest } from "./types";
 
@@ -132,7 +132,7 @@ export function createPgHandoffDeps(): HandoffDeps {
     verifyCustomerContact: verifyCustomerContactFromMirror,
     // Intake only: goods status unset (stays out of Purchasing) and the
     // reviewed production due time; never the derived CONFIRM QUOTE default.
-    prepare: (draftId, rev, productionDueAt) => preparePrintavoQuote(draftId, rev, { goodsStatus: "unset", productionDueAt }),
+    prepare: (draftId, rev, productionDueAt, options) => preparePrintavoQuote(draftId, rev, { goodsStatus: "unset", productionDueAt, discountDollars: options?.discountDollars }),
     productionDueAt: async (record) => (await ledger.latestReview(record.id))?.productionDueAt ?? null,
     // Prefill only: the latest requested time noted in the pilot's history.
     async requestedProductionDueAt(record) {
@@ -213,6 +213,11 @@ export function createPrintavoPilotReader(): PilotReader {
     async quoteStatus(quoteId) {
       const r = await client().query<{ quote: { status: { id: string; name: string } | null } | null }>(singleOrderStatusQuery("quote", quoteId));
       return r.quote?.status ?? null;
+    },
+    async quoteTotals(quoteId) {
+      if (!/^\d{1,20}$/.test(quoteId)) throw new Error("Invalid quote id.");
+      const r = await client().query<{ quote: QuoteTotals | null }>(`query { quote(id: "${quoteId}") { subtotal discount discountAsPercentage salesTax salesTaxAmount total } }`);
+      return r.quote ?? null;
     },
   };
 }

@@ -6,6 +6,14 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 8 — QI-493F1C: the 25-cent rounding gap is fixed with a Printavo discount; product choice is the new blocker
+
+**Rounding fix (development only).** Printavo keeps unit prices to whole cents, so $8.4975 × 100 becomes $8.50 × 100 = $850.00. Printavo's own quote form has a "discount" field. Checked against the live Printavo setup (without writing anything): the field is a plain dollar amount when "discount is percentage" is off, and all 424 copied Printavo orders with a dollar discount show total = subtotal − discount exactly. None of Mint's 19,854 copied orders has sales tax, and the Hub never sets tax, so the discount has no tax effect here. The Hub now sends this one request as $8.50 × 100 with a visible $0.25 discount, so Printavo shows $849.75. The price, product, quantities and tax are unchanged. The discount is allowed only for this pinned request, must equal the rounding gap exactly, can never exceed half a cent per piece, and the Hub reads the total back after creation and flags any difference.
+
+**New blocker found: three identical "Gildan 2000 Red / SanMar" entries in Printavo.** Printavo's product search returns at most 25 results and shows a different one of the three entries (315332, 315335, 315350) each time. The Hub's "exactly one match" check therefore passes by chance and picks a different entry from one check to the next. The Hub's safety check then sees that the request changed between preview and create and refuses, which happens most of the time. When the two checks happen to agree, the quote would link to an arbitrary one of the three entries. The fix that worked for ST350 Maroon applies here: Tyler picks the product in Printavo's own product picker on a quote, and the Hub pins that entry. Copied order history shows 315332 on two old 2019 lines; that is evidence, not an approval.
+
+**Still needed for the real quote:** (1) Tyler's pick of the Gildan 2000 Red entry; (2) the approved assistant token holder ("Tyrone") making the preview and create calls. No quote was created.
+
 ### Dec 8 — QI-493F1C one-record pilot: ready except for a 25-cent Printavo rounding difference
 
 - **What Tyler authorized (live call, relayed through Dot):** send his existing Missive request QI-493F1C to Printavo as one unsent quote at the regular $849.75. Reuse the existing draft, with no new button, no repeat comment and no second approval.

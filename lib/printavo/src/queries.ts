@@ -618,6 +618,13 @@ export interface QuoteCreateInput {
   customerNote?: string;
   productionNote?: string;
   lineItemGroups: QuoteCreateLineItemGroup[];
+  /**
+   * Optional quote-level dollar discount (Printavo `discount` with
+   * `discountAsPercentage: false`). Verified 2026-12-08 against the live
+   * schema (both Float/Boolean on QuoteCreateInput) and 424 mirrored orders,
+   * which all satisfy total = subtotal − discount. Omitted unless > 0.
+   */
+  discountDollars?: number;
 }
 
 /**
@@ -654,6 +661,14 @@ export function quoteCreateMutation(input: QuoteCreateInput): string {
   if (input.productionNote) {
     parts.push(`productionNote: ${lit(input.productionNote)}`);
   }
+  const discount = input.discountDollars;
+  if (discount !== undefined && discount !== 0) {
+    if (!Number.isFinite(discount) || discount < 0 || Math.round(discount * 100) !== Number((discount * 100).toFixed(6))) {
+      throw new Error(`Quote discount must be a non-negative whole-cent dollar amount (got ${discount}).`);
+    }
+    parts.push(`discount: ${discount.toFixed(2)}`, "discountAsPercentage: false");
+  }
+  const totals = discount ? "\n      subtotal\n      discount\n      discountAsPercentage\n      salesTax" : "";
 
   return `mutation {
     quoteCreate(input: { ${parts.join(", ")} }) {
@@ -663,7 +678,7 @@ export function quoteCreateMutation(input: QuoteCreateInput): string {
       nickname
       total
       customerDueAt
-      dueAt
+      dueAt${totals}
     }
   }`;
 }

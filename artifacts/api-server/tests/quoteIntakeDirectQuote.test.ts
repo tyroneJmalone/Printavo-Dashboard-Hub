@@ -144,15 +144,16 @@ function harness(o: Opts = {}) {
         return { record: r, draft: d ? { id: d.id, status: d.status, revision: d.revision, draft: d.draft } : null };
       },
       async verifyCustomerContact() { return { code: "customer_contact", ok: true, message: "unique in mirror" }; },
-      async prepare(draftId, _rev, productionDueAt) {
+      async prepare(draftId, _rev, productionDueAt, options) {
         const d = m.drafts.get(draftId)!;
         const price = o.price?.value ?? 9.43;
         const fresh = { ...d.draft, pricing: d.draft.pricing.map((p) => ({ ...p, unitPrice: price, total: Math.round(price * p.quantity * 100) / 100 })) };
         const mutation = productionDueAt ? quoteCreateMutation({
           contactId: fresh.selectedCustomer!.contactId!, customerDueAt: fresh.dueDate!, dueAt: productionDueAt, nickname: fresh.nickname,
           productionNote: "Front — Screen print — 2 color",
-          lineItemGroups: [{ position: 1, lineItems: [{ position: 1, itemNumber: "ST350", productId: "p1", description: "Tee", color: "Maroon", price, markupPercentage: 175, productStatus: null, sizes: [{ size: "size_m", count: 20 }, { size: "size_l", count: 30 }] } as never],
+          lineItemGroups: [{ position: 1, lineItems: [{ position: 1, itemNumber: "ST350", productId: "p1", description: "Tee", color: "Maroon", price, markupPercentage: 175, productStatus: null, sizes: fresh.garments[0]!.sizes.map((z) => ({ size: `size_${z.size.toLowerCase()}`, count: z.quantity })) } as never],
             imprints: [{ details: "Front — Screen print — 2 color", pricingMatrixColumnId: "col-2" }] }],
+          ...(options?.discountDollars ? { discountDollars: options.discountDollars } : {}),
         }) : null;
         return { freshDraft: fresh, mutation };
       },
@@ -166,6 +167,15 @@ function harness(o: Opts = {}) {
     reader: {
       async recentOrders() { return o.recent ?? { complete: true, orders: [] }; },
       async quoteStatus() { calls.statusReads++; return o.status === undefined ? { id: "23946", name: "Quote" } : o.status; },
+      async quoteTotals() {
+        // Printavo arithmetic as observed on 424 mirrored orders: total = Σ(whole-cent price × qty) − dollar discount (no sales tax).
+        const req = calls.write[calls.write.length - 1] ?? "";
+        const price = Number(/price: (\d+\.\d{2})/.exec(req)?.[1] ?? 0);
+        const qty = [...req.matchAll(/count: (\d+)/g)].reduce((t, m) => t + Number(m[1]), 0);
+        const discount = Number(/discount: (\d+\.\d{2})/.exec(req)?.[1] ?? 0);
+        const subtotal = Math.round(price * 100) * qty / 100;
+        return { subtotal, discount, discountAsPercentage: discount ? false : null, salesTax: 0, salesTaxAmount: 0, total: Math.round((subtotal - discount) * 100) / 100 };
+      },
     },
     newReference: () => "QI-D1RECT",
   };
@@ -473,12 +483,12 @@ test("print rule (direct): explicit two-pass count not doubled; black = 1; DTF h
 
 // ── Adopting the existing Missive request QI-493F1C (pinned) ───────────────
 
-import { ADOPTABLE_MISSIVE_INTAKES } from "../src/lib/quoteIntake/directQuote";
+import { ADOPTABLE_MISSIVE_INTAKES, roundingDiscountFor, type AdoptablePin } from "../src/lib/quoteIntake/directQuote";
 import { requestPreserved, statedBillableColors } from "../src/lib/quoteIntake/printavoHandoff";
 import { classifyComment } from "../src/lib/quoteIntake/missiveComments";
 
 // Test pin: the real pin's ids with a whole-cent total, so the happy path can run.
-const PIN = { ...ADOPTABLE_MISSIVE_INTAKES[0], expectedTotal: "850.00" };
+const PIN: AdoptablePin = { ...ADOPTABLE_MISSIVE_INTAKES[0], expectedTotal: "850.00", roundingDiscount: undefined };
 const BEER_PRICE = { value: 8.5 }; // 100 × 8.50 = 850.00
 
 function seedMissive(h: ReturnType<typeof harness>, o: { synthetic?: boolean; method?: string; draftStatus?: string; selected?: string } = {}) {
@@ -571,15 +581,52 @@ test("adopt: refuses unpinned refs, wrong ids, wrong total, unverified comments,
   }
 });
 
-test("adopt: the real pin ($849.75 at 8.4975/ea) is refused because Printavo would show $850.00 — nothing promoted", async () => {
-  const real = { ...ADOPTABLE_MISSIVE_INTAKES[0] };
+test("adopt (real pin): $849.75 kept with a $0.25 dollar discount; price, product, quantity and tax unchanged; one quote reads back 849.75", async () => {
+  const real: AdoptablePin = { ...ADOPTABLE_MISSIVE_INTAKES[0] };
   assert.equal(real.expectedTotal, "849.75");
+  assert.equal(real.roundingDiscount, "0.25");
   const h = beerHarness({ pin: real, price: { value: 8.4975 } });
   seedMissive(h);
-  await rejects(previewDirectQuote(h.deps, TYRONE, adopt({ expectedTotal: "849.75" })), /would show 850.00 in Printavo, not the confirmed 849.75/);
-  assert.equal(h.m.records.get(PIN.intakeId)!.synthetic, true);
-  assert.equal(h.m.events.some((e) => e.kind === "direct_requested"), false);
+  const p = await previewDirectQuote(h.deps, TYRONE, adopt({ expectedTotal: "849.75" }));
+  assert.equal(p.readyToCreate, true, JSON.stringify(p.createBlockers));
+  assert.equal(p.preview!.total, "849.75");
+  assert.deepEqual({ ...p.preview!.printavoTotals!, note: undefined }, { lineTotal: "850.00", discount: "0.25", total: "849.75", note: undefined });
   assert.equal(h.calls.write.length, 0);
+  const c = await createUnsentQuote(h.deps, TYRONE, approve(p, { requestRef: "dot-qi493f1c-0001", intakeReference: "QI-493F1C" }));
+  assert.equal(c.outcome, "created");
+  assert.equal(h.calls.write.length, 1);
+  const req = h.calls.write[0]!;
+  assert.match(req, /price: 8\.50,/);
+  assert.match(req, /count: 100 /);
+  assert.match(req, /discount: 0\.25, discountAsPercentage: false/);
+  assert.doesNotMatch(req, /salesTax\s*:/);
+  assert.doesNotMatch(req, /fees\s*:/);
+  assert.doesNotMatch(req, /\bstatus\s*:/);
+  if (c.outcome === "created") assert.equal(c.statusWarning, null, "status Quote and total 849.75 read back");
+  const back = h.m.events.find((e) => e.kind === "direct_totals_readback")!;
+  assert.equal((back.detail as { totals: { total: number } }).totals.total, 849.75);
+  const dup = await createUnsentQuote(h.deps, TYRONE, approve(p, { requestRef: "dot-qi493f1c-0001", intakeReference: "QI-493F1C" }));
+  assert.equal(dup.outcome, "duplicate");
+  assert.equal(h.calls.write.length, 1);
+});
+
+test("rounding discount: only the exact rounding gain, never a real price cut", () => {
+  const d = (unitPrice: number, quantity: number) => ({ pricing: [{ unitPrice, quantity, total: unitPrice * quantity }] }) as unknown as AiQuoteDraftData;
+  assert.deepEqual(roundingDiscountFor({ expectedTotal: "849.75", roundingDiscount: "0.25" }, d(8.4975, 100)), { discount: 0.25, printavoLineTotal: "850.00" });
+  assert.match((roundingDiscountFor({ expectedTotal: "849.75" }, d(8.4975, 100)) as { error: string }).error, /would show 850.00/);
+  assert.match((roundingDiscountFor({ expectedTotal: "849.50", roundingDiscount: "0.25" }, d(8.4975, 100)) as { error: string }).error, /not the approved rounding discount/);
+  assert.match((roundingDiscountFor({ expectedTotal: "849.00", roundingDiscount: "1.00" }, d(8.4975, 100)) as { error: string }).error, /larger than whole-cent rounding|not the approved/);
+  assert.match((roundingDiscountFor({ expectedTotal: "850.00", roundingDiscount: "0.25" }, d(8.50, 100)) as { error: string }).error, /not needed/);
+});
+
+test("rounding discount: the real pin refuses when the Hub price drifts off 849.75, or when a non-adopted request carries a discount", async () => {
+  const real: AdoptablePin = { ...ADOPTABLE_MISSIVE_INTAKES[0] };
+  const h = beerHarness({ pin: real, price: { value: 8.49 } });
+  seedMissive(h);
+  await rejects(previewDirectQuote(h.deps, TYRONE, adopt({ expectedTotal: "849.75" })), /current total is 849.00/);
+  assert.equal(h.m.records.get(PIN.intakeId)!.synthetic, true);
+  assert.throws(() => quoteCreateMutation({ contactId: "1", customerDueAt: "2027-01-01", dueAt: "2026-12-30T17:00:00-05:00", nickname: "x", lineItemGroups: [], discountDollars: 0.255 }), /whole-cent/);
+  assert.doesNotMatch(quoteCreateMutation({ contactId: "1", customerDueAt: "2027-01-01", dueAt: "2026-12-30T17:00:00-05:00", nickname: "x", lineItemGroups: [] }), /discount/);
 });
 
 test("adopt: needs the approved token with both scopes; other tokens and refs cannot reuse the adoption", async () => {

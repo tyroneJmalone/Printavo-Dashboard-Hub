@@ -1171,6 +1171,8 @@ export interface QuoteBuildOptions {
   goodsStatus?: "need_ordering" | "unset";
   /** Explicit, reviewed production due time (ISO 8601 with offset). */
   productionDueAt?: string;
+  /** Quote-level whole-cent dollar discount. Only the pinned direct adoption passes this (Printavo cent rounding). */
+  discountDollars?: number;
 }
 
 export function buildPrintavoQuoteMutation(
@@ -1212,6 +1214,7 @@ export function buildPrintavoQuoteMutation(
     nickname: draft.nickname,
     customerNote: draft.customerNote,
     productionNote,
+    ...(options.discountDollars ? { discountDollars: options.discountDollars } : {}),
     lineItemGroups: draft.garments.map((garment, index) => {
       const pricing = draft.pricing.find((line) => line.garmentId === garment.id)!;
       return {
@@ -1309,7 +1312,7 @@ export async function persistConfirmedPrintavoQuote(input: {
 export async function preparePrintavoQuote(
   id: string,
   expectedRevision: number,
-  options: { goodsStatus?: "need_ordering" | "unset"; productionDueAt?: string | null } = {},
+  options: { goodsStatus?: "need_ordering" | "unset"; productionDueAt?: string | null; discountDollars?: number } = {},
 ) {
   await recoverStaleCreatingDrafts();
   const [preflight] = await db
@@ -1355,6 +1358,7 @@ export async function preparePrintavoQuote(
   const mutation = buildPrintavoQuoteMutation(freshDraft, id, resolvedColumns, products.map((p) => p.id), {
     goodsStatus: options.goodsStatus,
     productionDueAt: options.productionDueAt,
+    discountDollars: options.discountDollars,
   });
   return { freshDraft, mutation };
 }
