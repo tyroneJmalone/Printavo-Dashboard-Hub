@@ -12,6 +12,7 @@ import {
 import { createMissiveReader, type MissiveReader } from "./missiveReader";
 import { extractEmailFacts, type EmailSource } from "./emailFacts";
 import type { IntakeService } from "./service";
+import { TYRONE_QUOTE_LABEL } from "./labelTrigger";
 import { CLARIFICATION_RECIPIENT, IntakeError, type MissiveCommentEvidence, type SourceVerification } from "./types";
 
 /** The verified account owner for this pass. Fixed, not configurable. */
@@ -71,11 +72,10 @@ export async function checkMissiveConversation(
   }
   const earliest = new Date(Math.max(MISSIVE_COMMENT_EARLIEST.getTime(), now.getTime() - MISSIVE_COMMENT_MAX_AGE_DAYS * 86_400_000));
   const comments = await reader().listComments(conversationId, owner, earliest);
-  // The existing Missive connection cannot see Tyler's private TyroneQuote label
-  // (verified 2026-12-08: it is not a shared label and the API exposes no
-  // private labels), so new create-quote comments fail closed here. QI answers still apply.
+  // The Hub reads the TyroneQuote organization label itself on this one conversation.
+  const labeled = (await reader().conversationLabelIds(conversationId, owner)).includes(TYRONE_QUOTE_LABEL.id);
   return processConversation({
-    labeled: false,
+    labeled,
     emailSource: threadEmailSource(thread.id),
     service,
     conversationId,
@@ -146,6 +146,12 @@ export function liveAssistantVerifierDeps(): AssistantVerifierDeps {
       );
       const row = rows[0];
       return row ? { conversationId: row.provider_thread_id, authorUserId: row.author_provider_id } : null;
+    },
+    async labelSeen(conversationId) {
+      // Read live from Missive with Tyler's own token; never the assistant's claim or a cached copy.
+      const owner = await reader().resolveOwner(QUOTE_INTAKE_OWNER_EMAIL);
+      if (!owner) return false;
+      return (await reader().conversationLabelIds(conversationId, owner)).includes(TYRONE_QUOTE_LABEL.id);
     },
     now: () => new Date(),
   };

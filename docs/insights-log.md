@@ -6,6 +6,10 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 8 — TyroneQuote is now visible to the Hub (organization label)
+
+You re-created TyroneQuote as an organization label. A read-only check with your existing Missive connection now finds it, and no conversations carry it yet. The Hub's quote checks now read that label directly from Missive, one conversation at a time, whenever a conversation is checked. No background scanning, nothing posted. Why the switch was needed: Missive only lets outside apps see organization labels, never personal ones, even when the app is signed in as you.
+
 ### Dec 8 — Missive quote requests now key off the "TyroneQuote" label, not @Tyrone (development only)
 
 **What you asked:** use a dedicated Missive label, TyroneQuote, for both the voice-quote handoff and Tyler's "create a quote" comments, so ordinary @Tyrone conversations never start a quote.

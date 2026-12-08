@@ -3,8 +3,9 @@ import type { ConnectorComment, VerifiedOwner } from "./missiveComments";
 /**
  * Read-only access to ONE selected Missive conversation through the existing
  * Missive connection (the per-teammate tokens already stored as secrets).
- * GET requests only, through the shared paced client. No labels are read, no
- * message bodies are read, nothing is posted, and no new credential is used.
+ * GET requests only, through the shared paced client. Only the conversation's
+ * shared-label ids are read (never personal labels, which the API does not
+ * expose); no message bodies are read, nothing is posted, no new credential.
  *
  * Owner verification: for each configured account, the connector's own user
  * list marks the token owner with `me: true`. The owner is the account whose
@@ -77,6 +78,14 @@ export function createMissiveReader(deps: MissiveReaderDeps) {
         }
       }
       return null;
+    },
+
+    /** Shared-label ids on ONE conversation, read with the owner's token. Unreadable → empty (fail closed). */
+    async conversationLabelIds(conversationId: string, owner: OwnerAccount): Promise<string[]> {
+      const payload = await deps.get<Json>(`/v1/conversations/${encodeURIComponent(conversationId)}`, owner.account.token);
+      const conv = arr(payload.conversations)[0] ?? ((typeof payload.conversation === "object" && payload.conversation) ? (payload.conversation as Json) : null);
+      if (!conv || str(conv.id) !== conversationId) return [];
+      return arr(conv.shared_labels).map((l) => str(l.id)).filter(Boolean);
     },
 
     /** Owner-visible comments on one conversation, newest pages first, stopping at `since`. */

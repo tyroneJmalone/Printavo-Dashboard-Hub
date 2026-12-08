@@ -11,6 +11,7 @@ import {
   TYRONE_QUOTE_LABEL, evaluateVoiceConversation, processLabeledConversation, voiceRequestRef, type LabelSnapshot,
 } from "../src/lib/quoteIntake/labelTrigger";
 import { verifyAssistantComment } from "../src/lib/quoteIntake/missiveHandoff";
+import { createMissiveReader } from "../src/lib/quoteIntake/missiveReader";
 import { memoryIntakeStore } from "./quoteIntakeMemoryStore";
 
 const NOW = new Date("2026-12-08T15:00:00Z");
@@ -32,7 +33,18 @@ const snap = (over: Partial<LabelSnapshot> = {}): LabelSnapshot => ({
 const REQUEST = ["Create a quote", "Customer: Harbor Light Running Co", "Contact: Riley Placeholder", "Style: BC3001", "Color: Heather Navy", "Qty: 40", "Decoration: Front, Screen print, 2 colors"].join("\n");
 
 test("label constant is exactly TyroneQuote with Tyler's label id", () => {
-  assert.deepEqual(TYRONE_QUOTE_LABEL, { name: "TyroneQuote", id: "label-01a25721-13f6-7fef-8f52-5101d7183b2b" });
+  assert.deepEqual(TYRONE_QUOTE_LABEL, { name: "TyroneQuote", id: "01a2572e-f019-78f7-bbd9-11a9e9cb19da" });
+});
+
+test("live reader reads shared-label ids for one conversation only; mismatched or empty payloads count as unlabeled", async () => {
+  const calls: string[] = [];
+  const owner = { userId: SYN_OWNER.userId, email: SYN_OWNER.email, account: { label: "primary", token: "tok-t" } };
+  const reader = (payload: unknown) => createMissiveReader({ accounts: () => [], get: async <T,>(p: string, tok?: string) => { calls.push(`${tok} ${p}`); return payload as T; } });
+  const ok = await reader({ conversations: [{ id: CONV, shared_labels: [{ id: OTHER_LABEL }, { id: TYRONE_QUOTE_LABEL.id, name: "TyroneQuote" }] }] }).conversationLabelIds(CONV, owner);
+  assert.deepEqual(ok, [OTHER_LABEL, TYRONE_QUOTE_LABEL.id]);
+  assert.deepEqual(await reader({ conversations: [{ id: "someone-else", shared_labels: [{ id: TYRONE_QUOTE_LABEL.id }] }] }).conversationLabelIds(CONV, owner), []);
+  assert.deepEqual(await reader({}).conversationLabelIds(CONV, owner), []);
+  assert.ok(calls.every((c) => c === `tok-t /v1/conversations/${CONV}`), "one GET with the owner's token, nothing else");
 });
 
 test("voice path: label applied after the post links only to a request Tyrone's authenticated call already handed in", async () => {

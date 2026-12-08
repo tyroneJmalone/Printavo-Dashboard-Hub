@@ -22,12 +22,13 @@ import type { SourceVerification } from "./types";
  * Retries and replays are deduped by the existing intake service (one open
  * request per source, per-comment replay guard).
  *
- * Visibility caveat (probed read-only 2026-12-08): the given label id is not one
- * of the organization's shared labels, Missive's API rejects it as a shared-label
- * filter, and the API documents no private-label field. Until the Hub can SEE the
- * label itself, live callers must pass labelSeen=false and nothing triggers.
+ * Visibility: Missive's API exposes only organization (shared) labels. Tyler's
+ * original personal label was invisible; on 2026-12-08 he made TyroneQuote an
+ * organization label, which the Hub's existing credential reads (read-only probe).
+ * Live callers read the label on the ONE conversation being checked; anything
+ * unreadable counts as unlabeled.
  */
-export const TYRONE_QUOTE_LABEL = { name: "TyroneQuote", id: "label-01a25721-13f6-7fef-8f52-5101d7183b2b" } as const;
+export const TYRONE_QUOTE_LABEL = { name: "TyroneQuote", id: "01a2572e-f019-78f7-bbd9-11a9e9cb19da" } as const;
 
 const VOICE_SUBJECT_RE = /^\s*Voice Quote:\s*(\S.{0,199})$/i;
 
