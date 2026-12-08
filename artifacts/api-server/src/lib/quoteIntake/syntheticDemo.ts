@@ -112,7 +112,7 @@ export function harborOpening(now: Date): ConnectorComment[] {
 export const harborSizes = (now: Date, ref: string) =>
   synComment(SYN_CONV_HARBOR, "syn-cmt-harbor-0002", SYN_OWNER.userId, minutesBefore(now, 20), `${ref}\nSizes: S 8, M 14, L 12, XL 6`);
 
-/** A conversation that only carries the private @Tyrone label and a teammate note. */
+/** A conversation without the TyroneQuote label: only an @Tyrone note from a teammate. */
 export function labelOnly(now: Date): ConnectorComment[] {
   return [synComment(SYN_CONV_LABEL_ONLY, "syn-cmt-label-0001", SYN_TEAMMATE_ID, minutesBefore(now, 15), "Labeled @Tyrone for later.", "Andrew")];
 }
@@ -134,8 +134,10 @@ export async function runSyntheticDemo(service: IntakeService, actor: string, no
     steps.push({ label, outcome: r.outcome, reference: r.intake.reference, status: r.intake.status, draftId: r.intake.draftId, draftAction: r.draftAction });
     return r;
   };
+  // Synthetic stand-in for "the TyroneQuote label was seen": ISC and Harbor carry it; the label-only conversation does not.
   const check = async (label: string, conversationId: string, comments: ConnectorComment[]) => {
-    const result = await processConversation({ service, conversationId, comments, owner: SYN_OWNER, verificationMethod: "synthetic_connector", actor, now, earliest: new Date(0) });
+    const labeled = conversationId === SYN_CONV_ISC || conversationId === SYN_CONV_HARBOR;
+    const result = await processConversation({ service, conversationId, comments, owner: SYN_OWNER, verificationMethod: "synthetic_connector", actor, now, earliest: new Date(0), labeled });
     for (const r of result.results) {
       steps.push({
         label: `${label} · comment ${r.commentId}`,

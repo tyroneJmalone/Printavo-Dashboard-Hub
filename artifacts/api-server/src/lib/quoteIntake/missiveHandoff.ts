@@ -71,7 +71,11 @@ export async function checkMissiveConversation(
   }
   const earliest = new Date(Math.max(MISSIVE_COMMENT_EARLIEST.getTime(), now.getTime() - MISSIVE_COMMENT_MAX_AGE_DAYS * 86_400_000));
   const comments = await reader().listComments(conversationId, owner, earliest);
+  // The existing Missive connection cannot see Tyler's private TyroneQuote label
+  // (verified 2026-12-08: it is not a shared label and the API exposes no
+  // private labels), so new create-quote comments fail closed here. QI answers still apply.
   return processConversation({
+    labeled: false,
     emailSource: threadEmailSource(thread.id),
     service,
     conversationId,
@@ -119,6 +123,8 @@ export interface AssistantVerifierDeps {
   ownerUserId(): Promise<string | null>;
   /** The Hub's own mirrored copy of a comment, if the sync has seen it. */
   mirroredComment(commentId: string): Promise<{ conversationId: string; authorUserId: string | null } | null>;
+  /** Whether the Hub itself has seen the TyroneQuote label on the conversation. Never the assistant's word. */
+  labelSeen?(conversationId: string): Promise<boolean>;
   now(): Date;
 }
 
@@ -164,11 +170,11 @@ export async function verifyAssistantComment(
   const now = deps.now();
   const decision = classifyComment(
     { id: evidence.commentId, conversationId: evidence.conversationId, authorUserId: evidence.authorUserId, createdAt: new Date(evidence.createdAt), text: evidence.text },
-    { owner: { userId: ownerUserId, email: QUOTE_INTAKE_OWNER_EMAIL }, conversationId: evidence.conversationId, now },
+    { owner: { userId: ownerUserId, email: QUOTE_INTAKE_OWNER_EMAIL }, conversationId: evidence.conversationId, now, labeled: (await deps.labelSeen?.(evidence.conversationId)) === true },
   );
   if (decision.kind === "ignored") throw new IntakeError("invalid", `Not eligible: ${IGNORE_REASON_TEXT[decision.reason]}`);
   if (expect.kind === "request" && decision.kind !== "request") {
-    throw new IntakeError("invalid", "Not eligible: a new request must be the owner's explicit request to Tyrone, with no existing intake reference.");
+    throw new IntakeError("invalid", "Not eligible: a new request must be the owner's explicit create-quote comment on a TyroneQuote-labeled conversation, with no existing intake reference.");
   }
   if (expect.kind === "answer" && (decision.kind !== "answer" || decision.reference !== expect.reference)) {
     throw new IntakeError("invalid", `Not eligible: an answer must be the owner's comment that includes exactly ${expect.reference}.`);

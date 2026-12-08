@@ -34,8 +34,10 @@ function setup() {
 const codes = (r: IntakeRecord) => r.missing.map((m) => m.code);
 const NOW = new Date("2026-12-07T15:00:00Z");
 type Svc = ReturnType<typeof setup>["service"];
+/** Synthetic "TyroneQuote label seen" set: the label-only and unrelated conversations do not carry it. */
+const LABELED = new Set<string>([SYN_CONV_ISC, SYN_CONV_HARBOR, "syn-missive-conv-beercelona-0010"]);
 const check = (service: Svc, conversationId: string, comments: ConnectorComment[], now = NOW) =>
-  processConversation({ service, conversationId, comments, owner: SYN_OWNER, verificationMethod: "synthetic_connector", actor: ACTOR, now });
+  processConversation({ service, conversationId, comments, owner: SYN_OWNER, verificationMethod: "synthetic_connector", actor: ACTOR, now, labeled: LABELED.has(conversationId) });
 
 test("spoken request with a missing size breakdown stays one open request with an email preview to Tyler only", async () => {
   const { mem, service } = setup();
@@ -130,7 +132,7 @@ test("Missive: only the owner's explicit request comment creates an intake; team
   const res = await check(service, SYN_CONV_ISC, iscOpening(NOW));
   assert.deepEqual(res.results.map((r) => r.decision), ["ignored", "ignored", "request"]);
   assert.match(res.results[0]!.reason!, /Not written by the verified account owner/, "display name 'Tyler' on a teammate's comment does not count");
-  assert.match(res.results[1]!.reason!, /without an explicit request/, "quoted customer text is never an instruction");
+  assert.match(res.results[1]!.reason!, /without an explicit create-quote request/, "quoted customer text is never an instruction");
   assert.equal(JSON.stringify(res).includes("500 hoodies"), false, "ignored comment text is not echoed back");
   const r = res.results[2]!;
   assert.equal(r.outcome, "created");
@@ -369,11 +371,13 @@ import { createMissiveReader } from "../src/lib/quoteIntake/missiveReader";
 import { parseConversationId, verifyAssistantComment, type AssistantVerifierDeps } from "../src/lib/quoteIntake/missiveHandoff";
 import { createQuoteIntakeTools } from "../src/lib/quoteIntake/contextTools";
 
-test("request wording: only a line addressed to Tyrone asking for a quote", () => {
+test("request wording: an explicit create-quote line on a TyroneQuote-labeled conversation", () => {
   const owner = SYN_OWNER;
-  const c = (text: string) => classifyComment(synComment("c-000001", "m-000001", owner.userId, NOW, text), { owner, conversationId: "c-000001", now: NOW }).kind;
-  for (const yes of ["Tyrone, create a quote", "@Tyrone please make a quote", "Hi Tyrone: could you draft a new quote", "notes first\nTyrone, start a quote"]) assert.equal(c(yes), "request", yes);
-  for (const no of ["Did Tyrone create a quote?", "Tyrone, don't create a quote", "> Tyrone, create a quote", "create a quote", "Tyrone, quote this"]) assert.equal(c(no), "ignored", no);
+  const c = (text: string, labeled = true) => classifyComment(synComment("c-000001", "m-000001", owner.userId, NOW, text), { owner, conversationId: "c-000001", now: NOW, labeled }).kind;
+  for (const yes of ["Create a quote", "Please make a quote", "Tyrone, create a quote", "@Tyrone please make a quote", "Hi Tyrone: could you draft a new quote", "notes first\nTyrone, start a quote"]) assert.equal(c(yes), "request", yes);
+  for (const no of ["Did Tyrone create a quote?", "Tyrone, don't create a quote", "> Tyrone, create a quote", "Tyrone, quote this", "@Tyrone can you check the art?"]) assert.equal(c(no), "ignored", no);
+  // Without the label, even a perfect owner request (with or without @Tyrone) does nothing.
+  for (const text of ["Tyrone, create a quote", "@Tyrone please make a quote", "Create a quote"]) assert.equal(c(text, false), "ignored", text);
 });
 
 test("labeled-line parsing is deterministic and never guesses", () => {
@@ -432,6 +436,7 @@ test("assistant path: verified evidence only; mirror conflicts reject; name spoo
   const verifier = (mirror: Record<string, { conversationId: string; authorUserId: string | null }> = {}): AssistantVerifierDeps => ({
     ownerUserId: async () => SYN_OWNER.userId,
     mirroredComment: async (id) => mirror[id] ?? null,
+    labelSeen: async (conv) => LABELED.has(conv),
     now: () => NOW,
   });
   const ev = { conversationId: SYN_CONV_HARBOR, commentId: "syn-cmt-harbor-0001", authorUserId: SYN_OWNER.userId, createdAt: new Date(NOW.getTime() - 60_000).toISOString(), text: "Tyrone, create a quote\nQty: 40" };
@@ -492,6 +497,7 @@ test("Soccer Palooza voice payload: complete on first hand-in, one draft, replay
 
 // Printavo handoff (mock writer only).
 import "./quoteIntakePrintavoHandoff.test";
+import "./quoteIntakeLabelTrigger.test";
 
 // ── Mint print rule + source-email data (mock only) ─────────────────────────
 import { applyPrintRule } from "../src/lib/quoteIntake/printRule";
@@ -559,7 +565,7 @@ function emailSource(o: { messages?: ThreadEmail[]; facts?: EmailFacts | (() => 
 }
 const beerComment = (id = "syn-cmt-beer-0001", text = BEER_COMMENT) => synComment(BEER_CONV, id, SYN_OWNER.userId, new Date("2026-12-07T14:00:00Z"), text);
 const checkWithEmail = (service: Svc, comments: ConnectorComment[], source: EmailSource) =>
-  processConversation({ service, conversationId: BEER_CONV, comments, owner: SYN_OWNER, verificationMethod: "synthetic_connector", actor: ACTOR, now: NOW, emailSource: source });
+  processConversation({ service, conversationId: BEER_CONV, comments, owner: SYN_OWNER, verificationMethod: "synthetic_connector", actor: ACTOR, now: NOW, emailSource: source, labeled: true });
 
 test("Missive + email data: Beercelona fixture → one draft, screen print, white ink billed as 2, reasons shown, provenance kept, email never authorizes", async () => {
   const { mem, service } = setup();

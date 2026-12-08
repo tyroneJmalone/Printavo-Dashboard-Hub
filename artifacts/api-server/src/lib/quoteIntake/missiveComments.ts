@@ -14,7 +14,10 @@ import { commentPointsToEmail, useSourceEmail, type EmailSource } from "./emailF
  *
  * The ONLY eligible sources are internal comments in one explicitly selected
  * work conversation, written by the verified account owner:
- *   - a new comment asking Tyrone to create a quote, or
+ *   - a new explicit create-quote comment on a conversation that carries the
+ *     dedicated TyroneQuote label (Tyler, 2026-12-08). An @Tyrone mention is
+ *     ordinary correspondence: it is neither needed nor enough, and the label
+ *     alone is never an instruction; or
  *   - the owner's answer that carries the exact intake reference (QI-XXXXXX).
  *
  * Identity is the comment author's Missive user id as returned by the
@@ -54,13 +57,15 @@ export type IgnoreReason =
   | "wrong_conversation"
   | "no_explicit_request"
   | "ambiguous_reference"
+  | "not_labeled"
   | "empty";
 
 export const IGNORE_REASON_TEXT: Record<IgnoreReason, string> = {
   not_owner: "Not written by the verified account owner (other teammates, customers and integrations cannot trigger a quote).",
   too_old: "Older than the eligibility window; old comments never trigger a quote.",
   wrong_conversation: "Comment does not belong to the selected conversation.",
-  no_explicit_request: "Owner comment without an explicit request to Tyrone and without an intake reference.",
+  no_explicit_request: "Owner comment without an explicit create-quote request and without an intake reference.",
+  not_labeled: "The conversation does not carry the TyroneQuote label (or the Hub cannot see it), so a create-quote comment does nothing. An @Tyrone mention never starts a quote.",
   ambiguous_reference: "Mentions more than one intake reference, so it cannot be tied to one request.",
   empty: "Empty comment.",
 };
@@ -71,12 +76,14 @@ export const MISSIVE_COMMENT_MAX_AGE_DAYS = 7;
 
 const QI_RE = /\bQI-[A-F0-9]{6}\b/gi;
 /**
- * A line that ADDRESSES Tyrone with a create-a-quote request:
- * "Tyrone, please create a quote", "@Tyrone make a quote", "Hi Tyrone: draft a new quote".
- * Mentions such as "did Tyrone create a quote?" or "Tyrone, don't create a quote" do not match.
+ * A line that IS an explicit create-a-quote request: "Create a quote",
+ * "Please make a quote", "Tyrone, create a quote". Addressing Tyrone is
+ * optional and adds nothing. Mentions such as "did Tyrone create a quote?",
+ * "don't create a quote" or quoted text do not match. Only counts on a
+ * conversation carrying the TyroneQuote label.
  */
 const REQUEST_RE =
-  /^\s*(?:(?:hey|hi|hello)\s+)?@?tyrone\b[\s,:;-]*(?:please\s+|can you\s+|could you\s+|would you\s+)?(?:please\s+)?(?:create|make|start|draft|prepare|build|put together)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+|this\s+)?(?:new\s+)?quote\b/im;
+  /^\s*(?:(?:hey|hi|hello)\s+)?(?:@?tyrone\b[\s,:;-]*)?(?:please\s+|can you\s+|could you\s+|would you\s+)?(?:please\s+)?(?:create|make|start|draft|prepare|build|put together)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+|this\s+)?(?:new\s+)?quote\b/im;
 
 /** Drops quoted lines so forwarded or quoted third-party text can never trigger anything. */
 export function ownWords(text: string): string {
@@ -90,7 +97,11 @@ export function ownWords(text: string): string {
 
 export function classifyComment(
   comment: ConnectorComment,
-  ctx: { owner: VerifiedOwner; conversationId: string; now: Date; earliest?: Date; maxAgeDays?: number },
+  ctx: {
+    owner: VerifiedOwner; conversationId: string; now: Date; earliest?: Date; maxAgeDays?: number;
+    /** True only when the caller has SEEN the TyroneQuote label on this conversation. Unknown = false. */
+    labeled?: boolean;
+  },
 ): CommentDecision {
   if (comment.conversationId !== ctx.conversationId) return { kind: "ignored", reason: "wrong_conversation" };
   // Identity: exact connector user id only. Names and emails are ignored.
@@ -106,8 +117,9 @@ export function classifyComment(
   const refs = new Set([...text.matchAll(QI_RE)].map((m) => m[0].toUpperCase()));
   if (refs.size > 1) return { kind: "ignored", reason: "ambiguous_reference" };
   if (refs.size === 1) return { kind: "answer", reference: [...refs][0]! };
-  if (REQUEST_RE.test(text)) return { kind: "request" };
-  return { kind: "ignored", reason: "no_explicit_request" };
+  if (!REQUEST_RE.test(text)) return { kind: "ignored", reason: "no_explicit_request" };
+  if (ctx.labeled !== true) return { kind: "ignored", reason: "not_labeled" };
+  return { kind: "request" };
 }
 
 // ---------------------------------------------------------------------------
@@ -329,11 +341,13 @@ export async function processConversation(args: {
   maxAgeDays?: number;
   /** Only the Hub's signed-in conversation check supplies this; other paths never read email. */
   emailSource?: EmailSource;
+  /** Whether the TyroneQuote label was actually seen on this conversation. Default false (fail closed). */
+  labeled?: boolean;
 }): Promise<ConversationCheck> {
   const ordered = [...args.comments].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
   const results: CommentResult[] = [];
   for (const comment of ordered) {
-    const decision = classifyComment(comment, { owner: args.owner, conversationId: args.conversationId, now: args.now, earliest: args.earliest, maxAgeDays: args.maxAgeDays });
+    const decision = classifyComment(comment, { owner: args.owner, conversationId: args.conversationId, now: args.now, earliest: args.earliest, maxAgeDays: args.maxAgeDays, labeled: args.labeled });
     const base: CommentResult = {
       commentId: comment.id,
       createdAt: comment.createdAt.toISOString(),

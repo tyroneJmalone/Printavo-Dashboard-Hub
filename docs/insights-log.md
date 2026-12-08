@@ -6,6 +6,20 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 8 — Missive quote requests now key off the "TyroneQuote" label, not @Tyrone (development only)
+
+**What you asked:** use a dedicated Missive label, TyroneQuote, for both the voice-quote handoff and Tyler's "create a quote" comments, so ordinary @Tyrone conversations never start a quote.
+
+**What changed (development, tested with made-up data only):**
+- A "create a quote" comment from Tyler now only counts when the conversation carries the TyroneQuote label. Mentioning @Tyrone is no longer needed and is never enough on its own.
+- The label by itself never creates anything; it only marks which conversations to look at.
+- Voice path: when Tyrone posts the compiled details in a "Voice Quote: (customer)" conversation and applies the label last, the Hub only links that conversation to a request Tyrone already handed in through his own authenticated Hub connection. The Missive post itself can't prove who spoke, so it never creates a quote alone.
+- Repeated or retried checks of the same comment never create a second request.
+
+**What is blocked (checked read-only against your Missive account, nothing processed):**
+- **The Hub can't see the label.** The label ID you gave isn't one of the organization's 111 shared labels, and Missive's API rejects it as a shared-label filter. Missive's API documents only shared labels, not personal ones. Until the Hub can actually see the label, nothing triggers from it. Fix options: make TyroneQuote a shared (organization) label, visible only to you if Missive allows that; or have Tyrone pass the conversation to the Hub's authenticated call itself.
+- **Who wrote a comment is still not provable.** Missive shows "Tyler" for a comment whether you typed it or an app acting as you did. The voice path avoids this because Tyrone's own Hub token is the authority.
+
 ### Dec 8 — PO queue can pull any invoice or quote from Printavo by number (development; needs publish)
 
 Tyler asked for a way to force a sync of one order from inside the PO queue, so a new hot item doesn't wait for the regular refresh.

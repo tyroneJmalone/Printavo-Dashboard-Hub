@@ -674,5 +674,6 @@ test("request matching: brand + style, stated billable count; Missive author gua
   const base = { id: "c1", conversationId: PIN.conversationId, createdAt: new Date("2026-12-08T14:00:00Z") };
   assert.equal(classifyComment({ ...base, authorUserId: "someone-else", text: "@tyrone please create a quote" }, ctx).kind, "ignored");
   assert.equal(classifyComment({ ...base, authorUserId: PIN.ownerUserId, text: "Looks good, thanks!" }, ctx).kind, "ignored");
-  assert.equal(classifyComment({ ...base, authorUserId: PIN.ownerUserId, text: "@tyrone please create a quote" }, ctx).kind, "request");
+  assert.equal(classifyComment({ ...base, authorUserId: PIN.ownerUserId, text: "@tyrone please create a quote" }, ctx).kind, "ignored", "no TyroneQuote label seen → no request");
+  assert.equal(classifyComment({ ...base, authorUserId: PIN.ownerUserId, text: "@tyrone please create a quote" }, { ...ctx, labeled: true }).kind, "request");
 });
