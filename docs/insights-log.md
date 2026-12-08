@@ -6,6 +6,29 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 8 — Proposed: one "Voice Quote Queue" conversation (not built yet)
+
+**Your question:** could quote requests come in as individual comments on a single Missive conversation called "Voice Quote Queue", labeled TyroneQuote, with the Hub watching it for new requests and preventing duplicates?
+
+**Answer: yes. It's simpler and safer than one conversation per request.**
+- The Hub watches exactly one known conversation, so it never has to discover new conversations, sync other mailboxes or prove each new thread is private.
+- The Hub can already read comments on a single conversation.
+
+**Duplicate safeguards (proposed):**
+- Each Missive comment ID is handled at most once, so a repeat check is skipped.
+- A start marker means the Hub ignores comments that existed before monitoring began, so nothing old is replayed.
+- Edited or deleted comments are never re-processed automatically.
+- A near-identical request (same customer, style, color and quantities within a short window) is held as "possible duplicate" for a person to decide, never silently dropped.
+- Only one environment may monitor the queue (development OR published, never both), or each would take in every request.
+
+**Monitoring:** the Hub would check only that one conversation every 1–2 minutes with the existing Missive connection. Missive webhooks are an alternative, but they need a Missive rule and a public address.
+
+**Open points:**
+- **Who writes the comments:** if Dot posts with Tyler's token, a comment from Dot looks identical to one Tyler typed.
+- **Comments vs. posts:** comments are readable. Integration "posts" don't have a documented way to be listed.
+- **What a comment may do:** recommended is a Hub preview only, with Printavo creation still requiring a separate explicit approval.
+- **Which environment monitors first:** to be decided.
+
 ### Dec 8 — TyroneQuote is now visible to the Hub (organization label)
 
 You re-created TyroneQuote as an organization label. A read-only check with your existing Missive connection now finds it, and no conversations carry it yet. The Hub's quote checks now read that label directly from Missive, one conversation at a time, whenever a conversation is checked. No background scanning, nothing posted. Why the switch was needed: Missive only lets outside apps see organization labels, never personal ones, even when the app is signed in as you.
