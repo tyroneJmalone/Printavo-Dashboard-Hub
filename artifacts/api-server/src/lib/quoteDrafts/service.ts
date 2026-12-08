@@ -25,6 +25,20 @@ import { getPrintavoClient } from "../printavoGateway";
 import { resolvePrintavoProducts } from "./printavoProducts";
 import { listDecorationMatrices } from "../pricing/matrices";
 import { productSearch } from "../purchasing/productFinder";
+import { optionsForBrand, resolveGarmentBrand } from "../purchasing/brandIdentity";
+
+/** Vendor search for one garment: the stated brand decides shared style numbers. */
+function searchGarment(garment: { style: string; brand?: string | null }) {
+  return productSearch(garment.style, { brandHint: garment.brand ?? null });
+}
+
+/** Warning for a shared style number whose brand was never stated (stop and ask, never guess). */
+function brandAmbiguityWarning(garment: Pick<AiQuoteGarment, "style" | "brand" | "productOptions">): string | null {
+  const { ambiguous } = resolveGarmentBrand(garment.productOptions, garment.brand, garment.style);
+  return ambiguous.length > 1
+    ? `${garment.style}: this style number belongs to more than one brand (${ambiguous.join(", ")}). State the brand.`
+    : null;
+}
 import { automaticMatrixColumnIndex } from "./embroideryStitchTiers";
 import { extractQuotePrompt } from "./extract";
 import {
@@ -488,12 +502,16 @@ function normalizeProductOptions(
     }));
 }
 
-function autoSelectProduct(
-  garment: Pick<AiQuoteGarment, "color" | "sizes">,
+export function autoSelectProduct(
+  garment: Pick<AiQuoteGarment, "color" | "sizes" | "style" | "brand">,
   options: AiQuoteProductOption[],
   basis: GarmentPriceBasis,
 ): AiQuoteGarment["selectedProduct"] {
-  const selections = options.flatMap((option) => {
+  // Shared style numbers: only the stated (or style-named) brand may be picked;
+  // with no brand and competing brands, pick nothing so a person decides.
+  const resolved = resolveGarmentBrand(options, garment.brand, garment.style);
+  if (resolved.ambiguous.length > 1) return null;
+  const selections = optionsForBrand(options, resolved.brand).flatMap((option) => {
     const color = option.colors.find((candidate) => sameText(candidate.name, garment.color));
     if (!color) return [];
     const offers = garment.sizes.map((requested) =>
@@ -624,7 +642,11 @@ async function verifyGarment(
 ): Promise<AiQuoteGarment> {
   let options: AiQuoteProductOption[];
   try {
-    options = normalizeProductOptions(await productSearch(garment.style));
+    // A manual pick keeps its own brand; otherwise the stated brand decides.
+    options = normalizeProductOptions(await searchGarment({
+      style: garment.style,
+      brand: garment.selectedProduct?.brand ?? garment.brand,
+    }));
   } catch {
     throw new QuoteDraftValidationError(
       `${garment.style}: vendor product data could not be verified. Try saving again.`,
@@ -716,6 +738,8 @@ async function recalculateDraft(input: AiQuoteDraftData): Promise<AiQuoteDraftDa
   const matrixById = new Map(matrices.map((matrix) => [matrix.id, matrix]));
   for (const garment of garments) {
     if (!garment.selectedProduct) {
+      const ambiguity = brandAmbiguityWarning(garment);
+      if (ambiguity) warnings.push(ambiguity);
       warnings.push(`${garment.style}: select a verified vendor product and color.`);
     }
     if (garment.sizes.reduce((sum, size) => sum + size.quantity, 0) <= 0) {
@@ -829,7 +853,7 @@ export async function interpretAndCreateDraft(
     listDecorationMatrices(),
     Promise.all(
       extracted.garments.map((garment) =>
-        productSearch(garment.style).catch(() => null),
+        searchGarment(garment).catch(() => null),
       ),
     ),
   ]);
@@ -860,7 +884,7 @@ export async function buildDraftFromFacts(
   const [customerCandidates, matrices, productResults] = await Promise.all([
     findCustomers(facts.companyCustomerName ?? "", facts.contactName),
     listDecorationMatrices(),
-    Promise.all(facts.garments.map((garment) => productSearch(garment.style).catch(() => null))),
+    Promise.all(facts.garments.map((garment) => searchGarment(garment).catch(() => null))),
   ]);
   return draftFromFacts(facts, { customerCandidates, matrices, productResults, selectedCustomer });
 }

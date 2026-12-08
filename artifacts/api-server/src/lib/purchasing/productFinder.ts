@@ -1,5 +1,6 @@
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
+import { brandsMatch, normBrand } from "./brandIdentity";
 import {
   vendorLookup,
   type VendorId,
@@ -28,17 +29,18 @@ interface AliasGroup {
 const STYLE_ALIAS_GROUPS: ReadonlyArray<AliasGroup> = [
   // Gildan marketing number ↔ manufacturer number (both vendors accept the
   // manufacturer number; customers frequently say the G-number).
-  { styles: ["g500", "5000"], brand: "Gildan" },
+  // "G2000"/"G5000"/"G8000" are common shop shorthand for the same tees.
+  { styles: ["g500", "g5000", "5000"], brand: "Gildan" },
   { styles: ["g500l", "5000l"], brand: "Gildan" },
   { styles: ["g500b", "5000b"], brand: "Gildan" },
-  { styles: ["g200", "2000"], brand: "Gildan" },
+  { styles: ["g200", "g2000", "2000"], brand: "Gildan" },
   { styles: ["g200l", "2000l"], brand: "Gildan" },
   { styles: ["g240", "2400"], brand: "Gildan" },
   { styles: ["g185", "18500"], brand: "Gildan" },
   { styles: ["g185b", "18500b"], brand: "Gildan" },
   { styles: ["g180", "18000"], brand: "Gildan" },
   { styles: ["g180b", "18000b"], brand: "Gildan" },
-  { styles: ["g800", "8000"], brand: "Gildan" },
+  { styles: ["g800", "g8000", "8000"], brand: "Gildan" },
   { styles: ["g640", "64000"], brand: "Gildan" },
   { styles: ["g424", "42400"], brand: "Gildan" },
   { styles: ["g420", "42000"], brand: "Gildan" },
@@ -49,16 +51,30 @@ function normStyle(s: string): string {
   return s.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
-/** Other members of the query's alias group, with the group's brand (empty when unknown). */
-export function styleAliases(query: string): { style: string; brand: string }[] {
+/**
+ * Other members of the query's alias group, with the group's brand (empty
+ * when unknown). The query may carry brand words ("Gildan G2000"); a stated
+ * brand — typed or passed as `brandHint` — that is NOT the group's brand
+ * disables the aliases, so "Bella 2000" never turns into a Gildan search.
+ */
+export function styleAliases(query: string, brandHint?: string | null): { style: string; brand: string }[] {
   const n = normStyle(query);
   if (!n) return [];
+  const tokens = query.trim().split(/\s+/).map(normStyle).filter(Boolean);
   for (const group of STYLE_ALIAS_GROUPS) {
-    if (group.styles.includes(n)) {
-      return group.styles
-        .filter((g) => g !== n)
-        .map((g) => ({ style: g.toUpperCase(), brand: group.brand }));
+    let member: string | null = group.styles.includes(n) ? n : null;
+    if (!member) {
+      const hit = tokens.find((t) => group.styles.includes(t));
+      if (!hit) continue;
+      // The remaining words must be the group's brand ("gildan g2000"), never another brand.
+      const rest = query.trim().split(/\s+/).filter((w) => normStyle(w) !== hit).join(" ");
+      if (!brandsMatch(rest, group.brand)) continue;
+      member = hit;
     }
+    if (normBrand(brandHint) && !brandsMatch(brandHint, group.brand)) return [];
+    return group.styles
+      .filter((g) => g !== member)
+      .map((g) => ({ style: g.toUpperCase(), brand: group.brand }));
   }
   return [];
 }
@@ -80,8 +96,9 @@ async function searchOneVendor(
   vendor: VendorId,
   query: string,
   aliases: { style: string; brand: string }[],
+  brandHint: string | null,
 ): Promise<ProductSearchVendorResult> {
-  const lookup = await vendorLookup(vendor, query);
+  const lookup = await vendorLookup(vendor, query, brandHint ? { brandHint } : {});
   // An exact hit needs no alias help. A "closest" hit can be plain WRONG when
   // the query is a known alias (S&S resolves "G500" to Onna NN500 by fuzzy
   // search — the Gildan 5000 only surfaces via the alias), so aliases are
@@ -106,14 +123,16 @@ async function searchOneVendor(
  * issue) degrades to a not-found entry with an error note rather than
  * failing the whole search — the other vendor's result is still useful.
  */
-export async function productSearch(query: string): Promise<
+export async function productSearch(query: string, opts: { brandHint?: string | null } = {}): Promise<
   ProductSearchResult & { vendorErrors: { vendor: VendorId; error: string }[] }
 > {
-  const aliases = styleAliases(query);
+  // A stated brand decides shared numbers (Gildan 2000 vs Bella 2000).
+  const brandHint = normBrand(opts.brandHint) ? opts.brandHint!.trim() : null;
+  const aliases = styleAliases(query, brandHint);
   const vendorIds: VendorId[] = ["sanmar", "ss"];
   const vendorErrors: { vendor: VendorId; error: string }[] = [];
   const settled = await Promise.allSettled(
-    vendorIds.map((v) => searchOneVendor(v, query, aliases)),
+    vendorIds.map((v) => searchOneVendor(v, query, aliases, brandHint)),
   );
   const vendors: ProductSearchVendorResult[] = settled.map((s, i) => {
     const vendor = vendorIds[i]!;
