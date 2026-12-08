@@ -86,6 +86,11 @@ function txOps(ex: Executor): IntakeTx {
       }).where(eq(quoteIntakeRequestsTable.id, record.id)).returning();
       return toRecord(row!);
     },
+    async promoteFromSynthetic(id) {
+      const [row] = await ex.update(quoteIntakeRequestsTable).set({ synthetic: false, updatedAt: new Date() })
+        .where(and(eq(quoteIntakeRequestsTable.id, id), eq(quoteIntakeRequestsTable.synthetic, true))).returning();
+      return row ? toRecord(row) : null;
+    },
     async addEvent(intakeId, event) {
       const rows = await ex.insert(quoteIntakeEventsTable).values({
         intakeId, kind: event.kind, messageRef: event.messageRef, actor: event.actor, detail: event.detail,

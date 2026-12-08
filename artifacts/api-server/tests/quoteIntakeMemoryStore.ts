@@ -26,6 +26,7 @@ export function memoryIntakeStore() {
       return clone(row);
     },
     async update(record) { intakes.set(record.id, { ...clone(record), updatedAt: new Date().toISOString() }); return clone(intakes.get(record.id)!); },
+    async promoteFromSynthetic(rid) { const r = intakes.get(rid); if (!r?.synthetic) return null; r.synthetic = false; return clone(r); },
     async addEvent(intakeId, event) {
       const list = events.get(intakeId)!;
       if (event.messageRef && list.some((e) => e.messageRef === event.messageRef)) return false;

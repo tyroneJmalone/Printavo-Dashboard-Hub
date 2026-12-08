@@ -52,6 +52,7 @@ function memory() {
     async findById(id) { return records.get(id) ?? null; },
     async insert(rec) { const r = { ...rec, id: `i${++seq}`, createdAt: NOW, updatedAt: NOW } as IntakeRecord; records.set(r.id, r); return r; },
     async update(r) { records.set(r.id, r); return r; },
+    async promoteFromSynthetic(id) { const r = records.get(id); if (!r?.synthetic) return null; r.synthetic = false; return r; },
     async addEvent(intakeId, e) { events.push({ ...e, intakeId, createdAt: NOW }); return true; },
     async hasEvent() { return false; },
     async getDraft(id) { const d = drafts.get(id); return d ? { id: d.id, status: d.status, revision: d.revision } : null; },
@@ -468,4 +469,163 @@ test("print rule (direct): explicit two-pass count not doubled; black = 1; DTF h
   const p = await previewDirectQuote(e.deps, TYRONE, request({ requestRef: "plain-0001" }));
   assert.deepEqual(p.preview!.printRule, []);
   assert.equal([...e.m.drafts.values()][0]!.draft.decorations[0]!.colorCount, 2);
+});
+
+// ── Adopting the existing Missive request QI-493F1C (pinned) ───────────────
+
+import { ADOPTABLE_MISSIVE_INTAKES } from "../src/lib/quoteIntake/directQuote";
+import { requestPreserved, statedBillableColors } from "../src/lib/quoteIntake/printavoHandoff";
+import { classifyComment } from "../src/lib/quoteIntake/missiveComments";
+
+// Test pin: the real pin's ids with a whole-cent total, so the happy path can run.
+const PIN = { ...ADOPTABLE_MISSIVE_INTAKES[0], expectedTotal: "850.00" };
+const BEER_PRICE = { value: 8.5 }; // 100 × 8.50 = 850.00
+
+function seedMissive(h: ReturnType<typeof harness>, o: { synthetic?: boolean; method?: string; draftStatus?: string; selected?: string } = {}) {
+  const draft = {
+    customerQuery: "Beercelona", contactQuery: "Tyler Gauthier", customerCandidates: [],
+    selectedCustomer: { customerId: o.selected ?? PIN.customerId, companyName: "Beercelona", contactId: PIN.contactId, contactName: "Tyler Gauthier", contactEmail: null, matchType: "exact" },
+    nickname: "Beercelona shirts", dueDate: "2027-01-01", markup: 1.75, garmentPriceBasis: "regular", customerNote: "", productionNote: "",
+    garments: [{ id: "g0", brand: "Gildan", style: "2000", description: null, color: "Red", sizes: [{ size: "M", quantity: 100 }], productOptions: [],
+      selectedProduct: { vendor: "sanmar", styleName: "2000", brand: "Gildan", title: "Tee", color: "Red", garmentCost: 3.45, image: null } }],
+    decorations: [{ id: "d0", location: "Front", method: "Screen print", colorCount: 2, details: "Ink: White — white ink, two passes, price as 2 colors", matrixId: "m", matrixColumnIndex: 1 }],
+    pricing: [{ garmentId: "g0", quantity: 100, garmentCost: 3.45, garmentMarkup: 6.04, decorationCost: 2.46, unitPrice: 8.4975, total: 849.75 }],
+    uncertainties: [], warnings: [],
+  } as unknown as AiQuoteDraftData;
+  h.m.drafts.set(PIN.draftId, { id: PIN.draftId, status: o.draftStatus ?? "draft", revision: 3, draft });
+  h.m.records.set(PIN.intakeId, {
+    id: PIN.intakeId, reference: PIN.reference, sourceKind: "missive_comment", sourceRef: PIN.conversationId, threadRef: PIN.conversationId,
+    synthetic: o.synthetic ?? true, status: "handed_off", shortJobName: "Beercelona shirts", missing: [], reorder: null, approval: null, clarificationPreview: null,
+    draftId: PIN.draftId, draftRevision: 3, revision: 4, submittedBy: "hub:tyler@mintprintworks.com", createdAt: NOW, updatedAt: NOW,
+    request: {
+      customer: { name: "Beercelona", customerId: null }, contact: { name: "Tyler Gauthier", email: null },
+      garments: [{ style: "Gildan 2000", description: null, color: "Red", sizes: [{ size: "M", quantity: 100 }], totalQuantity: null }],
+      decorations: [{ location: "Front", method: "screen print", colorCount: null, details: "white ink, two passes, price as 2 colors" }],
+      dueDate: "2027-01-01", reorder: { isReorder: false, priorJobRef: null, sameAsBefore: null, changes: [] }, referenceNotes: [],
+    },
+  } as unknown as IntakeRecord);
+  PIN.commentIds.forEach((commentId, i) => h.m.events.push({
+    intakeId: PIN.intakeId, kind: (i === 0 ? "submitted" : "answer_applied") as IntakeEvent["kind"], messageRef: commentId, actor: "hub:tyler@mintprintworks.com", createdAt: NOW,
+    detail: { verification: { method: o.method ?? "hub_connector", ownerUserId: PIN.ownerUserId, commentId, commentCreatedAt: NOW } },
+  }));
+}
+
+const adopt = (extra: Record<string, unknown> = {}) => ({
+  requestRef: "dot-qi493f1c-0001", intakeReference: "QI-493F1C",
+  customer: { printavoCustomerId: "2055118", name: "Beercelona" }, contact: { printavoContactId: "2055118", name: "Tyler Gauthier" },
+  expectedTotal: "850.00", instruction: "Tyler (live call): format my Missive comment as a quote and send it to Printavo.", ...extra,
+});
+const beerHarness = (o: Opts & { pin?: typeof PIN } = {}) => {
+  const h = harness({ customerName: "Beercelona", contactName: "Tyler Gauthier", price: BEER_PRICE, ...o });
+  h.deps.adoptablePins = () => [o.pin ?? PIN];
+  return h;
+};
+
+test("adopt: reuses QI-493F1C and its draft, promotes only it, one unsent quote, duplicates write nothing", async () => {
+  const h = beerHarness();
+  seedMissive(h);
+  const p = await previewDirectQuote(h.deps, TYRONE, adopt());
+  assert.equal(p.intakeReference, "QI-493F1C");
+  assert.equal(p.draftId, PIN.draftId);
+  assert.equal(p.preview!.total, "850.00");
+  assert.equal(p.preview!.productionDueAt, "2026-12-30T17:00:00-05:00");
+  assert.equal(p.readyToCreate, true, JSON.stringify(p.createBlockers));
+  assert.equal(h.m.records.size, 1, "no new intake");
+  assert.equal(h.m.drafts.size, 1, "no new draft");
+  assert.equal(h.m.records.get(PIN.intakeId)!.synthetic, false);
+  const audit = h.m.events.find((e) => e.kind === "direct_requested")!;
+  assert.equal(audit.detail!.promotedFromSynthetic, true);
+  assert.deepEqual(audit.detail!.sourceComments, [...PIN.commentIds]);
+  assert.equal(h.calls.write.length, 0, "preview never writes to Printavo");
+  const again = await previewDirectQuote(h.deps, TYRONE, adopt({ instruction: "same, repeated" }));
+  assert.equal(again.outcome, "duplicate");
+  const c = await createUnsentQuote(h.deps, TYRONE, approve(p, { requestRef: "dot-qi493f1c-0001", intakeReference: "QI-493F1C" }));
+  assert.equal(c.outcome, "created");
+  assert.equal(h.calls.write.length, 1);
+  assert.match(h.calls.write[0]!, /^\s*mutation\s*\{\s*quoteCreate/);
+  assert.match(h.calls.write[0]!, /productStatus:\s*null/);
+  assert.doesNotMatch(h.calls.write[0]!, /\bstatus\s*:/);
+  if (c.outcome === "created") assert.deepEqual(c.status, { id: "23946", name: "Quote" });
+  const dup = await createUnsentQuote(h.deps, TYRONE, approve(p, { requestRef: "dot-qi493f1c-0001", intakeReference: "QI-493F1C" }));
+  assert.equal(dup.outcome, "duplicate");
+  assert.equal(h.calls.write.length, 1, "no second write");
+});
+
+test("adopt: refuses unpinned refs, wrong ids, wrong total, unverified comments, closed drafts — nothing promoted", async () => {
+  const cases: Array<[string, (h: ReturnType<typeof harness>) => void, Record<string, unknown>, RegExp, Opts?]> = [
+    ["unpinned", (h) => seedMissive(h), { intakeReference: "QI-19FED1" }, /not an existing request approved/],
+    ["customer id", (h) => seedMissive(h), { customer: { printavoCustomerId: "999", name: "Beercelona" } }, /pinned Beercelona/],
+    ["confirmed total", (h) => seedMissive(h), { expectedTotal: "659.75" }, /not the approved 850.00/],
+    ["price drift", (h) => seedMissive(h), {}, /current total is 660.00/, { price: { value: 6.6 } }],
+    ["assistant-attested comment", (h) => seedMissive(h, { method: "assistant_attested" }), {}, /verified Missive check/],
+    ["closed draft", (h) => seedMissive(h, { draftStatus: "created" }), {}, /no longer open/],
+    ["draft customer", (h) => seedMissive(h, { selected: "1" }), {}, /selected customer/],
+    ["mirror name", (h) => seedMissive(h), {}, /could not be verified/, { customerName: "Beercelona North" }],
+  ];
+  for (const [name, seed, extra, re, o] of cases) {
+    const h = beerHarness(o);
+    seed(h);
+    await assert.rejects(previewDirectQuote(h.deps, TYRONE, adopt(extra)), (e: unknown) => e instanceof IntakeError && re.test(e.message), name);
+    assert.equal(h.m.records.get(PIN.intakeId)!.synthetic, true, `${name}: still test data`);
+    assert.equal(h.calls.write.length, 0, name);
+  }
+});
+
+test("adopt: the real pin ($849.75 at 8.4975/ea) is refused because Printavo would show $850.00 — nothing promoted", async () => {
+  const real = { ...ADOPTABLE_MISSIVE_INTAKES[0] };
+  assert.equal(real.expectedTotal, "849.75");
+  const h = beerHarness({ pin: real, price: { value: 8.4975 } });
+  seedMissive(h);
+  await rejects(previewDirectQuote(h.deps, TYRONE, adopt({ expectedTotal: "849.75" })), /would show 850.00 in Printavo, not the confirmed 849.75/);
+  assert.equal(h.m.records.get(PIN.intakeId)!.synthetic, true);
+  assert.equal(h.m.events.some((e) => e.kind === "direct_requested"), false);
+  assert.equal(h.calls.write.length, 0);
+});
+
+test("adopt: needs the approved token with both scopes; other tokens and refs cannot reuse the adoption", async () => {
+  const a = beerHarness(); seedMissive(a);
+  await rejects(previewDirectQuote(a.deps, { ...TYRONE, scopes: [PREVIEW_SCOPE] }, adopt()), /create_unsent_quote scope/);
+  const b = beerHarness({ trust: { createdByEmail: "someone@mintprintworks.com" } }); seedMissive(b);
+  await rejects(previewDirectQuote(b.deps, TYRONE, adopt()), /approved requester/);
+  assert.equal(b.m.records.get(PIN.intakeId)!.synthetic, true);
+  const h = beerHarness(); seedMissive(h);
+  const p = await previewDirectQuote(h.deps, TYRONE, adopt());
+  await rejects(previewDirectQuote(h.deps, TYRONE, adopt({ requestRef: "dot-qi493f1c-0002" })), /already adopted under request reference/);
+  await rejects(previewDirectQuote(h.deps, { ...TYRONE, consumerId: "c-other" }, adopt()), /different assistant token/);
+  await rejects(createUnsentQuote(h.deps, TYRONE, approve(p, { requestRef: "dot-qi493f1c-0002", intakeReference: "QI-493F1C" })), /has not been adopted under/);
+  await rejects(createUnsentQuote(h.deps, { ...TYRONE, consumerId: "c-other" }, approve(p, { requestRef: "dot-qi493f1c-0001", intakeReference: "QI-493F1C" })), /Only the assistant token that previewed/);
+  assert.equal(h.calls.write.length, 0);
+});
+
+test("adopt: switch off or uncertain result — no retry, read-only reconciliation", async () => {
+  const off = beerHarness({ env: {} }); seedMissive(off);
+  const po = await previewDirectQuote(off.deps, TYRONE, adopt());
+  assert.equal(po.readyToCreate, false);
+  await rejects(createUnsentQuote(off.deps, TYRONE, approve(po, { requestRef: "dot-qi493f1c-0001", intakeReference: "QI-493F1C" })), /capability switch/);
+  assert.equal(off.calls.write.length, 0);
+  const h = beerHarness({ writer: "uncertain", recent: { complete: true, orders: [] } }); seedMissive(h);
+  const p = await previewDirectQuote(h.deps, TYRONE, adopt());
+  const args = approve(p, { requestRef: "dot-qi493f1c-0001", intakeReference: "QI-493F1C" });
+  await rejects(createUnsentQuote(h.deps, TYRONE, args), /uncertain result and is locked/);
+  await rejects(createUnsentQuote(h.deps, TYRONE, args), /uncertain result and is locked/);
+  assert.equal(h.calls.write.length, 1, "never retried");
+});
+
+test("request matching: brand + style, stated billable count; Missive author guard unchanged", () => {
+  assert.equal(statedBillableColors("white ink, two passes, price as 2 colors"), 2);
+  assert.equal(statedBillableColors("white ink, two passes"), null);
+  const h = beerHarness(); seedMissive(h);
+  const rec = h.m.records.get(PIN.intakeId)!;
+  const draft = h.m.drafts.get(PIN.draftId)!.draft;
+  assert.equal(requestPreserved(rec, draft).ok, true, requestPreserved(rec, draft).message);
+  const bella = structuredClone(draft); bella.garments[0]!.selectedProduct!.brand = "Bella+Canvas";
+  assert.equal(requestPreserved(rec, bella).ok, false, "Bella 2000 is not Gildan 2000");
+  const three = structuredClone(draft); three.decorations[0]!.colorCount = 3;
+  assert.equal(requestPreserved(rec, three).ok, false);
+  const owner = { userId: PIN.ownerUserId, email: "tyler@mintprintworks.com" };
+  const ctx = { owner, conversationId: PIN.conversationId, now: new Date("2026-12-08T15:00:00Z") };
+  const base = { id: "c1", conversationId: PIN.conversationId, createdAt: new Date("2026-12-08T14:00:00Z") };
+  assert.equal(classifyComment({ ...base, authorUserId: "someone-else", text: "@tyrone please create a quote" }, ctx).kind, "ignored");
+  assert.equal(classifyComment({ ...base, authorUserId: PIN.ownerUserId, text: "Looks good, thanks!" }, ctx).kind, "ignored");
+  assert.equal(classifyComment({ ...base, authorUserId: PIN.ownerUserId, text: "@tyrone please create a quote" }, ctx).kind, "request");
 });

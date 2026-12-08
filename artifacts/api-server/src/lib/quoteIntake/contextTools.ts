@@ -3,7 +3,7 @@ import { getQuoteIntakeService, IntakeError } from "./index";
 import { answerIntakeSchema, missiveCommentEvidenceSchema, submitIntakeSchema, type IntakeRecord, type SourceVerification } from "./types";
 import type { IntakeOutcome, IntakeService } from "./service";
 import { liveAssistantVerifierDeps, verifyAssistantComment, type AssistantVerifierDeps } from "./missiveHandoff";
-import { CREATE_SCOPE, PREVIEW_SCOPE, createUnsentQuote, directCreateSchema, directPreviewSchema, previewDirectQuote, type DirectDeps } from "./directQuote";
+import { CREATE_SCOPE, PREVIEW_SCOPE, createUnsentQuote, directCreateSchema, directPreviewToolSchema, previewDirectQuote, type DirectDeps } from "./directQuote";
 import { createPgDirectDeps } from "./pgDirect";
 
 /**
@@ -146,8 +146,8 @@ export function createDirectQuoteTools(deps: () => DirectDeps = (() => { let d: 
       name: PREVIEW_SCOPE,
       title: "Preview a quote for a real customer (development only)",
       description:
-        "Build a priced preview from an explicit, complete quote request: exact Printavo customer and contact ids and names, nickname, customer due date, garments (style, color, sizes) and decorations. Verifies the customer and contact in the Printavo mirror and prices with the existing Hub rules. Its only write is a Hub intake and a Hub AI Quote Draft; nothing is written to Printavo or sent. Idempotent on requestRef. Returns the request digest and total that a later create_unsent_quote call must echo.",
-      schema: directPreviewSchema,
+        "Build a priced preview from an explicit, complete quote request: exact Printavo customer and contact ids and names, nickname, customer due date, garments (style, color, sizes) and decorations. Verifies the customer and contact in the Printavo mirror and prices with the existing Hub rules. Its only write is a Hub intake and a Hub AI Quote Draft; nothing is written to Printavo or sent. Idempotent on requestRef. Returns the request digest and total that a later create_unsent_quote call must echo. To use an existing, approved Missive comment request instead (no new intake or draft), pass intakeReference, the exact customer and contact ids and names, expectedTotal, requestRef and the requester's instruction; then pass the same intakeReference and requestRef to create_unsent_quote.",
+      schema: directPreviewToolSchema,
       allowedTiers: ["internal"],
       isAction: true,
       requiresExplicitScope: true,

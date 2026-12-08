@@ -255,6 +255,17 @@ export interface PilotReader {
 
 const norm = (v: string | null | undefined) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 
+/**
+ * An explicit billable color count stated in the requester's own decoration
+ * text ("price as 2 colors", "bill as 3 colors"). Only this exact wording
+ * counts; nothing is inferred from ink names or passes.
+ */
+export function statedBillableColors(details: string | null | undefined): number | null {
+  const m = /\b(?:price|priced|bill|billed|charge|charged)\s+as\s+(\d{1,2})\s+colou?rs?\b/i.exec(details ?? "");
+  const n = m ? Number(m[1]) : NaN;
+  return n >= 1 && n <= 20 ? n : null;
+}
+
 /** The draft must still say exactly what the request said (a reviewer may add verified selections, not change the order). */
 export function requestPreserved(record: IntakeRecord, draft: AiQuoteDraftData): CheckItem {
   // Compare against the request as the Mint print rule prepares it ("print" → screen print, billable colors).
@@ -269,7 +280,10 @@ export function requestPreserved(record: IntakeRecord, draft: AiQuoteDraftData):
     const want = g.sizes.map((s) => `${s.size.toUpperCase()}:${s.quantity}`).sort().join(",");
     const have = d.sizes.map((s) => `${s.size.toUpperCase()}:${s.quantity}`).sort().join(",");
     if (want !== have) problems.push(`sizes ${have} ≠ ${want}`);
-    if (g.style && !norm(d.selectedProduct?.styleName ?? d.style).includes(norm(g.style))) problems.push(`style ${d.selectedProduct?.styleName ?? d.style} ≠ ${g.style}`);
+    // "Gildan 2000" matches brand Gildan + style 2000; the brand must be the stated one.
+    const styleName = d.selectedProduct?.styleName ?? d.style;
+    const branded = norm(`${d.selectedProduct?.brand ?? d.brand ?? ""} ${styleName}`);
+    if (g.style && !norm(styleName).includes(norm(g.style)) && branded !== norm(g.style)) problems.push(`style ${styleName} ≠ ${g.style}`);
     const color = d.selectedProduct?.color ?? d.color;
     if (g.color && norm(color) !== norm(g.color)) problems.push(`color ${color} ≠ ${g.color}`);
   });
@@ -277,7 +291,8 @@ export function requestPreserved(record: IntakeRecord, draft: AiQuoteDraftData):
   req.decorations.forEach((r, i) => {
     const d = draft.decorations[i];
     if (!d) return;
-    if (norm(d.location) !== norm(r.location) || norm(d.method) !== norm(r.method) || (d.colorCount ?? null) !== (r.colorCount ?? null)) {
+    const wantCount = r.colorCount ?? statedBillableColors(r.details);
+    if (norm(d.location) !== norm(r.location) || norm(d.method) !== norm(r.method) || (d.colorCount ?? null) !== (wantCount ?? null)) {
       problems.push(`decoration ${i + 1} is ${d.location}/${d.method}/${d.colorCount ?? "?"} instead of ${r.location}/${r.method}/${r.colorCount ?? "?"}`);
     }
   });

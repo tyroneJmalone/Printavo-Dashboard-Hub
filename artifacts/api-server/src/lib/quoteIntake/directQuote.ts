@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { AiQuoteCustomerCandidate, AiQuoteDraftData } from "@workspace/db";
 import type { QuoteFacts } from "../quoteDrafts/service";
 import {
-  LIVE_SAFE_STATE_EVIDENCE, REQUIRED_STARTING_STATUS, WriterRejectedError, assertQuoteCreateOnly, checkReadiness, defaultProductionDueAt, digest, totalOf,
+  LIVE_SAFE_STATE_EVIDENCE, REQUIRED_STARTING_STATUS, WriterRejectedError, assertQuoteCreateOnly, checkReadiness, defaultProductionDueAt, digest, requestPreserved, totalOf,
   type CheckCode, type CheckItem, type HandoffDeps, type HandoffRow, type LiveQuoteWriter, type PilotReader, type SafeStateEvidence,
 } from "./printavoHandoff";
 import { IntakeError, type IntakeRecord, type IntakeRequest, type IntakeStore } from "./types";
@@ -83,11 +83,68 @@ export const directPreviewSchema = z.object({
 });
 export type DirectPreviewInput = z.infer<typeof directPreviewSchema>;
 
+/**
+ * Existing Missive-comment quote requests the direct path may adopt instead of
+ * creating a new intake. Tyler directed on 2026-12-08 (live call) that his
+ * existing Missive request QI-493F1C, for his own Beercelona test customer at
+ * the regular $849.75, go to Printavo as one unsent quote without a new
+ * button, repeat comment or second approval, and that this one test intake be
+ * promoted from test data for that single handoff. Pinned in code, never taken
+ * from input. The Missive author check itself is unchanged: adoption also
+ * requires the approved assistant token with both direct scopes, and every
+ * create gate still applies.
+ */
+export const ADOPTABLE_MISSIVE_INTAKES = [{
+  reference: "QI-493F1C",
+  intakeId: "67104dfb-2d92-46e9-85de-3f69cb3eb8a4",
+  draftId: "41cf8a9e-6ea6-4a8d-9957-c8543f5633d5",
+  conversationId: "73ee3aa6-e1f9-44df-9015-9daa92286948",
+  ownerUserId: "c481f1e9-0320-4cf8-999e-675fa2c6764d",
+  /** The request comment and the answer comment, both Tyler's, both applied by the Hub's verified check. */
+  commentIds: ["01a25226-95bb-7805-a93c-91ecd42fd5a4", "01a25297-3af7-7b51-8ebe-21d673eac8ca"],
+  customerId: "2055118",
+  contactId: "2055118",
+  expectedTotal: "849.75",
+}] as const;
+export type AdoptablePin = { reference: string; intakeId: string; draftId: string; conversationId: string; ownerUserId: string; commentIds: readonly string[]; customerId: string; contactId: string; expectedTotal: string };
+
+/**
+ * The total Printavo itself will show: it stores whole-cent unit prices and
+ * multiplies by quantity, so a Hub price like 8.4975 × 100 = 849.75 arrives
+ * as 8.50 × 100 = 850.00. Mirrors the request builder's toFixed(2).
+ */
+export function printavoLineTotal(draft: AiQuoteDraftData): string {
+  const cents = draft.pricing.reduce((t, p) => t + Math.round(Number(p.unitPrice.toFixed(2)) * 100) * p.quantity, 0);
+  return (cents / 100).toFixed(2);
+}
+
+export const directAdoptSchema = z.object({
+  requestRef: ref,
+  /** The existing intake to adopt (must be pinned above). */
+  intakeReference: z.string().trim().regex(/^QI-[A-F0-9]{6}$/),
+  customer: z.object({ printavoCustomerId: z.string().regex(/^\d{1,20}$/), name: txt(200) }),
+  contact: z.object({ printavoContactId: z.string().regex(/^\d{1,20}$/), name: txt(200) }),
+  /** The total the requester confirmed; the Hub's current price must equal it exactly. */
+  expectedTotal: z.string().regex(/^\d+\.\d{2}$/),
+  instruction: txt(2000),
+});
+export type DirectAdoptInput = z.infer<typeof directAdoptSchema>;
+
+/** Tool-facing shape: either a full new request or an adoption of an existing intake. Each branch is parsed strictly. */
+export const directPreviewToolSchema = directPreviewSchema.partial().extend({
+  requestRef: ref,
+  instruction: txt(2000),
+  intakeReference: directAdoptSchema.shape.intakeReference.optional(),
+  expectedTotal: directAdoptSchema.shape.expectedTotal.optional(),
+});
+
 export const directCreateSchema = z.object({
   requestRef: ref,
   /** The exact preview being approved: request digest and total returned by preview_direct_quote. */
   previewDigest: z.string().regex(/^[a-f0-9]{64}$/),
   previewTotal: z.string().regex(/^\d+\.\d{2}$/),
+  /** Only for an adopted existing intake: its reference (the requestRef must match the adoption). */
+  intakeReference: z.string().trim().regex(/^QI-[A-F0-9]{6}$/).optional(),
   /** The requester's explicit create instruction, kept for the audit record only. */
   instruction: txt(2000),
 });
@@ -119,7 +176,11 @@ export interface DirectDeps {
   writer: LiveQuoteWriter;
   reader: PilotReader;
   newReference(): string;
+  /** Test seam; production always uses ADOPTABLE_MISSIVE_INTAKES. */
+  adoptablePins?(): readonly AdoptablePin[];
 }
+
+const pinsOf = (deps: DirectDeps): readonly AdoptablePin[] => deps.adoptablePins?.() ?? ADOPTABLE_MISSIVE_INTAKES;
 
 const norm = (v: string | null | undefined) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 
@@ -164,7 +225,7 @@ async function trustProblems(deps: DirectDeps, caller: DirectCaller): Promise<st
   return out;
 }
 
-interface DirectMeta { consumerId: string; payloadDigest: string; productionDueAt: string | null; customerId: string; nickname: string }
+interface DirectMeta { consumerId: string; payloadDigest: string; productionDueAt: string | null; customerId: string; nickname: string; requestRef?: string; adopted?: boolean }
 
 function metaFrom(events: Array<{ kind: string; detail: Record<string, unknown> | null }>): DirectMeta | null {
   const e = [...events].reverse().find((x) => x.kind === "direct_requested");
@@ -244,6 +305,9 @@ async function previewFor(deps: DirectDeps, record: IntakeRecord, meta: DirectMe
 export async function previewDirectQuote(deps: DirectDeps, caller: DirectCaller, raw: unknown): Promise<DirectPreview> {
   if (!deps.enabled()) throw new IntakeError("disabled", "Direct quotes are development-only.");
   const actor = tokenActor(caller, PREVIEW_SCOPE);
+  if (raw && typeof raw === "object" && (raw as Record<string, unknown>).intakeReference !== undefined) {
+    return adoptMissiveIntake(deps, caller, actor, directAdoptSchema.parse(raw));
+  }
   const input = directPreviewSchema.parse(raw);
   const pd = payloadDigest(input);
   const productionDueAt = directProductionDueAt(input);
@@ -289,6 +353,135 @@ export async function previewDirectQuote(deps: DirectDeps, caller: DirectCaller,
   return out;
 }
 
+const adoptDigest = (input: DirectAdoptInput) => digest(JSON.stringify({
+  intakeReference: input.intakeReference.toUpperCase(),
+  customer: [input.customer.printavoCustomerId, norm(input.customer.name)],
+  contact: [input.contact.printavoContactId, norm(input.contact.name)],
+  expectedTotal: input.expectedTotal,
+}));
+
+/** Every adoption fact that must still hold; returns problems (empty = ok). Reads only. */
+async function adoptionProblems(deps: DirectDeps, pin: AdoptablePin, record: IntakeRecord): Promise<string[]> {
+  const out: string[] = [];
+  if (record.id !== pin.intakeId) out.push(`${pin.reference} is not the pinned intake.`);
+  if (record.sourceKind !== "missive_comment" || record.sourceRef !== pin.conversationId) out.push(`${pin.reference} is not the pinned Missive conversation request.`);
+  if (record.status !== "handed_off" || record.missing.length) out.push(`${pin.reference} is not complete and handed off.`);
+  if (record.draftId !== pin.draftId) out.push(`${pin.reference} no longer points at the pinned draft.`);
+  const events = (await deps.store.get(record.id))?.events ?? [];
+  for (const commentId of pin.commentIds) {
+    const e = events.find((x) => x.messageRef === commentId && (x.kind === "submitted" || x.kind === "answer_applied"));
+    const v = (e?.detail as { verification?: { method?: string; ownerUserId?: string; commentId?: string } } | null)?.verification;
+    if (!e || v?.method !== "hub_connector" || v.ownerUserId !== pin.ownerUserId || v.commentId !== commentId) {
+      out.push(`Tyler's comment ${commentId} is not recorded as applied by the Hub's verified Missive check.`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Adopts one pinned, existing Missive-comment request instead of creating a
+ * new intake or draft. Promotes it from test data only after the draft still
+ * matches the comments, the exact customer/contact verify in the mirror, and
+ * the Hub's current price equals the confirmed total. Never writes to Printavo.
+ */
+async function adoptMissiveIntake(deps: DirectDeps, caller: DirectCaller, actor: string, input: DirectAdoptInput): Promise<DirectPreview> {
+  const pin = pinsOf(deps).find((p) => p.reference === input.intakeReference.toUpperCase());
+  if (!pin) throw new IntakeError("invalid", `${input.intakeReference} is not an existing request approved for direct adoption. Nothing was changed.`);
+  if (!caller.scopes.includes(CREATE_SCOPE)) throw new IntakeError("invalid", `Adopting an existing request needs a token that also has the ${CREATE_SCOPE} scope.`);
+  const trust = await trustProblems(deps, caller);
+  if (trust.length) throw new IntakeError("invalid", trust.join(" "));
+  const pd = adoptDigest(input);
+  const lock = `source:missive_comment:${pin.conversationId}`;
+
+  const current = await deps.store.run(lock, (tx) => tx.findByReference(pin.reference));
+  if (!current) throw new IntakeError("not_found", `${pin.reference} was not found. Nothing was changed.`);
+  const existingMeta = metaFrom((await deps.store.get(current.id))?.events ?? []);
+  if (existingMeta) {
+    if (existingMeta.consumerId !== caller.consumerId) throw new IntakeError("conflict", `${pin.reference} was already adopted by a different assistant token.`);
+    if (existingMeta.requestRef !== input.requestRef || existingMeta.payloadDigest !== pd) {
+      await deps.handoff.ledger.addEvent(current.id, "direct_duplicate", actor, { refused: true, reason: "adoption repeated with a different reference or details", payloadDigest: pd });
+      throw new IntakeError("conflict", `${pin.reference} was already adopted under request reference ${existingMeta.requestRef ?? "unknown"} with the confirmed details. Reuse that reference.`);
+    }
+    await deps.handoff.ledger.addEvent(current.id, "direct_duplicate", actor, { refused: false, payloadDigest: pd });
+    return withTotalCheck(await previewFor(deps, current, existingMeta, caller, "duplicate"), input.expectedTotal);
+  }
+
+  // Everything below is read-only until the promotion transaction.
+  const problems = await adoptionProblems(deps, pin, current);
+  if (input.customer.printavoCustomerId !== pin.customerId || input.contact.printavoContactId !== pin.contactId) problems.push("The customer or contact id is not the pinned Beercelona test customer/contact.");
+  if (input.expectedTotal !== pin.expectedTotal) problems.push(`The confirmed total ${input.expectedTotal} is not the approved ${pin.expectedTotal}.`);
+  const loaded = await deps.handoff.loadIntake(current.id);
+  const draft = loaded?.draft ?? null;
+  if (!draft || draft.id !== pin.draftId || draft.status !== "draft") problems.push("The pinned draft is missing or no longer open.");
+  if (problems.length) throw new IntakeError("conflict", `Not adopted: ${problems.join(" ")} Nothing was changed.`);
+  const sel = draft!.draft.selectedCustomer;
+  if (sel?.customerId !== pin.customerId || sel?.contactId !== pin.contactId) throw new IntakeError("conflict", "Not adopted: the draft's selected customer/contact is not the pinned one. Nothing was changed.");
+  const verified = await deps.verifyCustomer(sel);
+  if (!verified || verified.customerId !== pin.customerId || verified.contactId !== pin.contactId
+    || norm(verified.companyName) !== norm(input.customer.name) || norm(verified.contactName) !== norm(input.contact.name)) {
+    throw new IntakeError("conflict", "Not adopted: the exact customer and contact could not be verified in the Printavo mirror with these names. Nothing was changed.");
+  }
+  const preserved = requestPreserved(current, draft!.draft);
+  if (!preserved.ok) throw new IntakeError("conflict", `Not adopted: ${preserved.message} Nothing was changed.`);
+  const productionDueAt = defaultProductionDueAt(draft!.draft.dueDate ?? null);
+  if (!productionDueAt) throw new IntakeError("conflict", "Not adopted: the draft has no valid customer due date. Nothing was changed.");
+  let price: string;
+  let printavoPrice: string;
+  try {
+    const prepared = await deps.handoff.prepare(draft!.id, draft!.revision, productionDueAt);
+    if (!prepared?.mutation) throw new Error("No exact request could be built.");
+    assertQuoteCreateOnly(prepared.mutation);
+    price = totalOf(prepared.freshDraft);
+    printavoPrice = printavoLineTotal(prepared.freshDraft);
+  } catch (err) {
+    throw new IntakeError("conflict", `Not adopted: ${err instanceof Error ? err.message : "pricing could not be verified"} Nothing was changed.`);
+  }
+  if (price !== pin.expectedTotal) throw new IntakeError("conflict", `Not adopted: the Hub's current total is ${price}, not the confirmed ${pin.expectedTotal}. Nothing was changed.`);
+  if (printavoPrice !== pin.expectedTotal) {
+    throw new IntakeError("conflict", `Not adopted: Printavo stores whole-cent unit prices, so this quote would show ${printavoPrice} in Printavo, not the confirmed ${pin.expectedTotal}. Nothing was changed; the requester must approve the Printavo total.`);
+  }
+
+  const adopted = await deps.store.run(lock, async (tx) => {
+    const again = await tx.findByReference(pin.reference);
+    if (!again || again.id !== pin.intakeId || again.draftId !== pin.draftId || again.revision !== current.revision) {
+      throw new IntakeError("conflict", `${pin.reference} changed while it was being checked. Nothing was changed; preview again.`);
+    }
+    const wasSynthetic = again.synthetic;
+    const record = wasSynthetic ? await tx.promoteFromSynthetic(again.id) : again;
+    if (!record || record.synthetic) throw new IntakeError("conflict", `${pin.reference} could not be promoted. Nothing was changed.`);
+    const meta: DirectMeta = { consumerId: caller.consumerId!, payloadDigest: pd, productionDueAt, customerId: pin.customerId, nickname: draft!.draft.nickname, requestRef: input.requestRef, adopted: true };
+    const fresh = await tx.addEvent(record.id, { kind: "direct_requested", messageRef: `direct:${input.requestRef}`, actor, detail: {
+      ...meta, consumerName: caller.name, scope: PREVIEW_SCOPE, contactId: pin.contactId, draftId: pin.draftId, draftRevision: draft!.revision,
+      intakeReference: pin.reference, sourceComments: [...pin.commentIds], promotedFromSynthetic: wasSynthetic, confirmedTotal: pin.expectedTotal,
+      instruction: input.instruction.slice(0, 2000), receivedAt: deps.now().toISOString(),
+    } });
+    if (!fresh) throw new IntakeError("conflict", "This request reference was already recorded. Nothing new was changed.");
+    return { record, meta };
+  });
+  const out = withTotalCheck(await previewFor(deps, adopted.record, adopted.meta, caller, "previewed"), input.expectedTotal);
+  await deps.handoff.ledger.addEvent(adopted.record.id, "direct_preview", actor, { requestDigest: out.preview?.requestDigest ?? null, total: out.preview?.total ?? null, readyToCreate: out.readyToCreate, blockers: out.createBlockers.slice(0, 10), adopted: true });
+  return out;
+}
+
+function withTotalCheck(p: DirectPreview, expected: string): DirectPreview {
+  if (!p.preview || p.preview.total === expected) return p;
+  // (The whole-cent Printavo total is enforced before adoption.)
+  return { ...p, readyToCreate: false, createBlockers: [...p.createBlockers, `The current total ${p.preview.total} is not the confirmed ${expected}.`] };
+}
+
+/** The adopted intake for a create call: pinned, adopted under exactly this requestRef. */
+async function adoptedRecord(deps: DirectDeps, intakeReference: string, requestRef: string): Promise<IntakeRecord | null> {
+  const pin = pinsOf(deps).find((p) => p.reference === intakeReference.toUpperCase());
+  if (!pin) throw new IntakeError("invalid", `${intakeReference} is not an existing request approved for direct adoption.`);
+  const record = await deps.store.run(`source:missive_comment:${pin.conversationId}`, (tx) => tx.findByReference(pin.reference));
+  if (!record) return null;
+  const meta = metaFrom((await deps.store.get(record.id))?.events ?? []);
+  if (!meta?.adopted || meta.requestRef !== requestRef) throw new IntakeError("not_found", `${pin.reference} has not been adopted under request reference ${requestRef}. Call preview_direct_quote first.`);
+  const problems = await adoptionProblems(deps, pin, record);
+  if (problems.length) throw new IntakeError("conflict", problems.join(" "));
+  return record;
+}
+
 async function previewExisting(deps: DirectDeps, caller: DirectCaller, record: IntakeRecord, pd: string, actor: string): Promise<DirectPreview> {
   const meta = metaFrom((await deps.store.get(record.id))?.events ?? []);
   if (!meta) throw new IntakeError("conflict", "This request reference belongs to an intake without a direct-request record.");
@@ -314,7 +507,9 @@ const RECONCILE_SKEW_MS = 2 * 60 * 1000;
 export async function createUnsentQuote(deps: DirectDeps, caller: DirectCaller, raw: unknown): Promise<DirectCreateOutcome> {
   const actor = tokenActor(caller, CREATE_SCOPE);
   const input = directCreateSchema.parse(raw);
-  const record = await deps.store.run(`direct_request:${input.requestRef}`, (tx) => tx.findBySource("direct_request", input.requestRef));
+  const record = input.intakeReference
+    ? await adoptedRecord(deps, input.intakeReference, input.requestRef)
+    : await deps.store.run(`direct_request:${input.requestRef}`, (tx) => tx.findBySource("direct_request", input.requestRef));
   if (!record) throw new IntakeError("not_found", "No previewed direct request with this reference. Call preview_direct_quote first.");
   const refuse = async (reason: string): Promise<never> => {
     await deps.handoff.ledger.addEvent(record.id, "direct_create_refused", actor, { reason: reason.slice(0, 1000), consumerId: caller.consumerId, instruction: input.instruction.slice(0, 2000) });

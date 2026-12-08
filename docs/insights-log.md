@@ -6,6 +6,30 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 8 — QI-493F1C one-record pilot: ready except for a 25-cent Printavo rounding difference
+
+- **What Tyler authorized (live call, relayed through Dot):** send his existing Missive request QI-493F1C to Printavo as one unsent quote at the regular $849.75. Reuse the existing draft, with no new button, no repeat comment and no second approval.
+- **Read-only checks against development (all passed):**
+  - Printavo access works.
+  - Customer Beercelona and contact Tyler Gauthier (2055118) are verified and unique.
+  - The draft matches both of Tyler's comments.
+  - The Hub total is $849.75 (100 × Gildan 2000 Red at $3.45 regular cost).
+  - Production is due Dec 30, 5 p.m. Eastern.
+  - The request is a quoteCreate only. It sets no status (Printavo default "Quote"), sends no email and does no Purchasing routing.
+  - No Beercelona quote exists except #24115 "vacation shirts", an unrelated quote from Dec 7.
+- **The finding that stopped the write:** Printavo stores unit prices in whole cents. $849.75 ÷ 100 = $8.4975 each, which goes to Printavo as $8.50. Printavo would therefore show **$850.00**, not the approved $849.75. A total of exactly $849.75 is not possible at quantity 100.
+  - The same rounding affects any Hub quote whose unit price has more than 2 decimals; the CONFIRM QUOTE path is not new here.
+- **What changed (development code only):**
+  - The assistant's existing preview/create tools can now adopt this one pinned Missive request instead of creating a new one.
+  - Adoption requires all of the following: both of Tyler's comments recorded by the Hub's verified Missive check, the exact customer/contact, the approved total, and the approved assistant token with both scopes. All the usual create gates still apply: one write, no retry on an uncertain result, read-only reconciliation.
+  - Only that pinned request can be promoted from test data, and only at the moment of adoption.
+  - Adoption now refuses when the total Printavo will show differs from the approved total. Nothing is promoted or written in that case.
+  - Matching fixes: "Gildan 2000" now matches brand Gildan + style 2000, and "price as 2 colors" counts as a stated 2-color charge.
+  - The Missive author check, the Soccer Palooza pilot and all other test data are unchanged.
+- **Still needed:**
+  - Tyler chooses between approving $850.00 ($8.50 each) and another option.
+  - The holder of the approved "Tyrone" assistant token makes the preview and create calls. The Hub does not hold that token and will not act as it.
+
 ### Dec 8 — Comment-triggered Printavo quote: stopped because Missive can't prove Tyler typed the comment
 
 - **Request:** a development-only pilot in which one verified Missive comment genuinely written by Tyler, explicitly asking for a quote, creates one unsent Printavo quote for QI-493F1C (Beercelona), with no second Hub click or typed phrase. The instruction was to stop and report if Tyler's own comments can't be told apart from an integration acting as him.

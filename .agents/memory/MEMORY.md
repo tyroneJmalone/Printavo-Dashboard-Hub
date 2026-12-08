@@ -117,3 +117,4 @@
 - [Dev background-worker isolation](dev-worker-isolation.md) — dev-only flag holds all API workers off for test restarts; production ignores it; new workers must join the gated list.
 - [Missive comment authorship](missive-comment-authorship.md) — comment author can't distinguish Tyler from an app/MCP acting as Tyler; never sole authorization for writes.
 - [Brand + style identity](brand-style-identity.md) — stated brand decides shared style numbers (Gildan 2000/G200 ≠ Bella 2000); every product-search caller must carry the brand.
+- [Printavo whole-cent totals](printavo-whole-cent-totals.md) — sub-cent Hub unit prices round in Printavo ($849.75 → $850.00); approved-total gates must check the Printavo total.

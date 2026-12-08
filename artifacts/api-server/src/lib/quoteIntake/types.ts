@@ -288,6 +288,8 @@ export interface IntakeTx {
   findById(id: string): Promise<IntakeRecord | null>;
   insert(record: Omit<IntakeRecord, "id" | "createdAt" | "updatedAt">): Promise<IntakeRecord>;
   update(record: IntakeRecord): Promise<IntakeRecord>;
+  /** Clears the test-data flag only while it is still set; null when it was not. Only the pinned direct adoption calls this. */
+  promoteFromSynthetic(id: string): Promise<IntakeRecord | null>;
   /** Returns false when (intake, messageRef) was already recorded — the replay guard. */
   addEvent(intakeId: string, event: Omit<IntakeEvent, "createdAt">): Promise<boolean>;
   hasEvent(intakeId: string, messageRef: string): Promise<boolean>;
