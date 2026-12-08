@@ -3143,6 +3143,43 @@ export interface NeedsOrderingOrder {
   lineItems: NeedsOrderingLineItem[];
 }
 
+export interface PullNeedsOrderingOrderRequest {
+  /**
+     * @minLength 1
+     * @maxLength 12
+     */
+  visualId: string;
+}
+
+export type PullNeedsOrderingOrderResultOrderType = typeof PullNeedsOrderingOrderResultOrderType[keyof typeof PullNeedsOrderingOrderResultOrderType];
+
+
+export const PullNeedsOrderingOrderResultOrderType = {
+  invoice: 'invoice',
+  quote: 'quote',
+} as const;
+
+export type PullNeedsOrderingOrderResultLinesItem = {
+  id: string;
+  itemNumber: string | null;
+  color: string | null;
+  description: string | null;
+  items: number;
+  productStatus: string | null;
+};
+
+export interface PullNeedsOrderingOrderResult {
+  orderId: string;
+  visualId: string;
+  orderType: PullNeedsOrderingOrderResultOrderType;
+  nickname: string | null;
+  customerCompany: string | null;
+  statusName: string | null;
+  detailOutcome: string;
+  needOrderingLines: number;
+  lines: PullNeedsOrderingOrderResultLinesItem[];
+}
+
 export interface NeedsOrderingRefreshResult {
   orderId: string;
   /** written, unchanged, truncated or missing_order */

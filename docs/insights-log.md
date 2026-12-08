@@ -6,6 +6,15 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 8 — PO queue can pull any invoice or quote from Printavo by number (development; needs publish)
+
+Tyler asked for a way to force a sync of one order from inside the PO queue, so a new hot item doesn't wait for the regular refresh.
+- **How it works:** in the PO queue, type an invoice or quote number in "Pull an invoice or quote from Printavo" and click **Pull now**. The Hub finds the order in Printavo by its number using Printavo's own search, then copies the order and all its line items into the Hub right away. It only reads; nothing in Printavo changes.
+- **What you see:** every line on that order with its goods status. Lines marked **Need ordering** show up in the queue immediately, and a "Show in queue" button filters the queue to that order. If no line is marked, nothing is added. The panel says to set the Goods Status to Need Ordering in Printavo and pull again.
+- **Why lines not marked Need ordering are not added automatically:** the queue, PO builder and status rules all treat "Need ordering" in Printavo as the signal that something must be bought. Adding unmarked lines would split that source of truth. A direct "add this line to the cart" option is possible later if wanted.
+- **Edge cases:** if a quote and an invoice share the number (a converted quote), the invoice is used. Unknown numbers get a clear "Printavo has no invoice or quote #…" message.
+- **Tested against live Printavo (reads only, development data):** #23416 pulled 10 lines, 2 of them Need ordering; quote #24127 pulled 1 line, none Need ordering; a non-existent number and a non-number gave clear errors.
+
 ### Dec 8 — Purchasing queue now keeps older invoices fresh (both fixes, development; needs publish)
 
 Tyler chose both fixes for the stale #23416 lines:

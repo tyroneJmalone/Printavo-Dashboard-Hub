@@ -470,6 +470,11 @@ export interface OrderTotals {
   quotes: { totalNodes: number };
 }
 
+export interface OrdersByVisualId {
+  invoices: { nodes: PvOrderNode[] };
+  quotes: { nodes: PvOrderNode[] };
+}
+
 export interface QuotesPage {
   quotes: Connection<PvOrderNode>;
 }

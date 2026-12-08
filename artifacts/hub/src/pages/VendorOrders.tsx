@@ -11,6 +11,7 @@ import { applySelectedQueueVendor, queueSourceVendor } from "@/components/purcha
 import { pricingContext, purchaseTotal, savedSourceVendor, selectedPurchaseTotals } from "@/components/purchasing/queuePricing";
 import { CartDrawer } from "@/components/purchasing/CartDrawer";
 import { RefreshInvoiceButton } from "@/components/purchasing/RefreshInvoiceButton";
+import { PullOrderPanel } from "@/components/purchasing/PullOrderPanel";
 import { Truck, Loader2, PackageSearch, Layers, Boxes, CalendarClock, ShoppingCart, Plus, Check, AlertTriangle, Search, Filter } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { BulkCleanupDialog, type SelectedLineItemInfo, type TargetStatus } from "@/components/purchasing/BulkCleanupDialog";
@@ -374,6 +375,7 @@ export default function VendorOrders() {
             {poDataLoading && <Loader2 className="h-3 w-3 animate-spin" aria-label="Loading purchase order membership" />}
             {poDataError && <span className="text-red-400" role="status">PO highlights unavailable</span>}
           </div>
+          <PullOrderPanel onShowInQueue={(visualId) => { setSearchQuery(visualId); setMissingStyleOnly(false); }} />
         </div>
 
         {error && (

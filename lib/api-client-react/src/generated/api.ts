@@ -430,6 +430,8 @@ import type {
   ProductSearchRequest,
   ProductSearchResult,
   ProductionWorkloadReport,
+  PullNeedsOrderingOrderRequest,
+  PullNeedsOrderingOrderResult,
   PurchasingApprovedMapping,
   PurchasingMappingApproval,
   PushStartResponse,
@@ -8920,6 +8922,77 @@ export function useGetNeedsOrdering<TData = Awaited<ReturnType<typeof getNeedsOr
 
 
 
+
+export const getPullNeedsOrderingOrderUrl = () => {
+
+
+
+
+  return `/api/purchasing/needs-ordering/pull`
+}
+
+/**
+ * Looks up the order by its Printavo number, syncs it and its line items into the Hub now (reads only, never writes to Printavo), and returns every line with its goods status.
+ * @summary Pull one invoice or quote from Printavo by number
+ */
+export const pullNeedsOrderingOrder = async (pullNeedsOrderingOrderRequest: PullNeedsOrderingOrderRequest, options?: RequestInit): Promise<PullNeedsOrderingOrderResult> => {
+
+  return customFetch<PullNeedsOrderingOrderResult>(getPullNeedsOrderingOrderUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(pullNeedsOrderingOrderRequest)
+  }
+);}
+
+
+
+
+export const getPullNeedsOrderingOrderMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pullNeedsOrderingOrder>>, TError,{data: BodyType<PullNeedsOrderingOrderRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof pullNeedsOrderingOrder>>, TError,{data: BodyType<PullNeedsOrderingOrderRequest>}, TContext> => {
+
+const mutationKey = ['pullNeedsOrderingOrder'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof pullNeedsOrderingOrder>>, {data: BodyType<PullNeedsOrderingOrderRequest>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  pullNeedsOrderingOrder(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PullNeedsOrderingOrderMutationResult = NonNullable<Awaited<ReturnType<typeof pullNeedsOrderingOrder>>>
+    export type PullNeedsOrderingOrderMutationBody = BodyType<PullNeedsOrderingOrderRequest>
+    export type PullNeedsOrderingOrderMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Pull one invoice or quote from Printavo by number
+ */
+export const usePullNeedsOrderingOrder = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pullNeedsOrderingOrder>>, TError,{data: BodyType<PullNeedsOrderingOrderRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof pullNeedsOrderingOrder>>,
+        TError,
+        {data: BodyType<PullNeedsOrderingOrderRequest>},
+        TContext
+      > => {
+      return useMutation(getPullNeedsOrderingOrderMutationOptions(options));
+    }
 
 export const getRefreshNeedsOrderingOrderUrl = (orderId: string,) => {
 

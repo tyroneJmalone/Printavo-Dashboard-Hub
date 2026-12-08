@@ -1825,6 +1825,25 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NeedsOrderingResult"
+  /purchasing/needs-ordering/pull:
+    post:
+      operationId: pullNeedsOrderingOrder
+      tags: [purchasing]
+      summary: Pull one invoice or quote from Printavo by number
+      description: Looks up the order by its Printavo number, syncs it and its line items into the Hub now (reads only, never writes to Printavo), and returns every line with its goods status.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PullNeedsOrderingOrderRequest"
+      responses:
+        "200":
+          description: Pulled order
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PullNeedsOrderingOrderResult"
   /purchasing/needs-ordering/{orderId}/refresh:
     post:
       operationId: refreshNeedsOrderingOrder
@@ -11406,6 +11425,35 @@ components:
           items:
             $ref: "#/components/schemas/NeedsOrderingLineItem"
       required: [orderId, visualId, orderType, nickname, customerCompany, contactName, statusName, invoiceAt, productionDueAt, customerDueAt, detailSyncedAt, lineItems]
+    PullNeedsOrderingOrderRequest:
+      type: object
+      required: [visualId]
+      properties:
+        visualId: { type: string, minLength: 1, maxLength: 12 }
+    PullNeedsOrderingOrderResult:
+      type: object
+      required: [orderId, visualId, orderType, nickname, customerCompany, statusName, detailOutcome, lines, needOrderingLines]
+      properties:
+        orderId: { type: string }
+        visualId: { type: string }
+        orderType: { type: string, enum: [invoice, quote] }
+        nickname: { type: string, nullable: true }
+        customerCompany: { type: string, nullable: true }
+        statusName: { type: string, nullable: true }
+        detailOutcome: { type: string }
+        needOrderingLines: { type: integer }
+        lines:
+          type: array
+          items:
+            type: object
+            required: [id, itemNumber, color, description, items, productStatus]
+            properties:
+              id: { type: string }
+              itemNumber: { type: string, nullable: true }
+              color: { type: string, nullable: true }
+              description: { type: string, nullable: true }
+              items: { type: integer }
+              productStatus: { type: string, nullable: true }
     NeedsOrderingRefreshResult:
       type: object
       required: [orderId, outcome, changed, needOrderingLines]

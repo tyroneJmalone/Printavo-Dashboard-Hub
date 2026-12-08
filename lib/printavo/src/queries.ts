@@ -125,6 +125,18 @@ export function quotesPageQuery(args: OrderPageArgs = {}): string {
 }
 
 /**
+ * Look up invoices and quotes by visual number using Printavo's search
+ * (verified live Dec 2026: query: "23416" returns that invoice). Search can
+ * match more than the number, so callers must filter on exact visualId.
+ */
+export function ordersByVisualIdQuery(visualId: string): string {
+  return `query {
+    invoices(first: 10, query: ${lit(visualId)}) { nodes { ${ORDER_NODE_FIELDS} } }
+    quotes(first: 10, query: ${lit(visualId)}) { nodes { ${ORDER_NODE_FIELDS} } }
+  }`;
+}
+
+/**
  * Order-list totals: history-backfill progress denominator + final
  * gap verification (DB row count vs Printavo's totalNodes).
  */

@@ -4768,6 +4768,38 @@ export const GetNeedsOrderingResponse = zod.object({
 
 
 /**
+ * Looks up the order by its Printavo number, syncs it and its line items into the Hub now (reads only, never writes to Printavo), and returns every line with its goods status.
+ * @summary Pull one invoice or quote from Printavo by number
+ */
+export const pullNeedsOrderingOrderBodyVisualIdMax = 12;
+
+
+
+export const PullNeedsOrderingOrderBody = zod.object({
+  "visualId": zod.string().min(1).max(pullNeedsOrderingOrderBodyVisualIdMax)
+})
+
+export const PullNeedsOrderingOrderResponse = zod.object({
+  "orderId": zod.string(),
+  "visualId": zod.string(),
+  "orderType": zod.enum(['invoice', 'quote']),
+  "nickname": zod.string().nullable(),
+  "customerCompany": zod.string().nullable(),
+  "statusName": zod.string().nullable(),
+  "detailOutcome": zod.string(),
+  "needOrderingLines": zod.number(),
+  "lines": zod.array(zod.object({
+  "id": zod.string(),
+  "itemNumber": zod.string().nullable(),
+  "color": zod.string().nullable(),
+  "description": zod.string().nullable(),
+  "items": zod.number(),
+  "productStatus": zod.string().nullable()
+}))
+})
+
+
+/**
  * Fetches the invoice's current line items from Printavo (one read) and updates the Hub's copy so the queue reflects changes without waiting for the nightly refresh. Never writes to Printavo.
  * @summary Re-read one invoice's line items from Printavo now
  */

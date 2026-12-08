@@ -26,6 +26,7 @@ import {
   SetCatalogTagOverrideBody,
   SetCatalogColorFamilyBody,
   BulkSetLineItemProductStatusBody,
+  PullNeedsOrderingOrderBody,
   BulkSetLineItemProductStatusResponse,
 } from "@workspace/api-zod";
 import { searchCatalog, catalogFilters } from "../lib/catalog/search";
@@ -37,6 +38,7 @@ import { normalizeMappingSource, verifiedMappingTarget } from "../lib/purchasing
 import { sql, and, eq } from "drizzle-orm";
 import { loadNeedsOrdering } from "../lib/purchasing/needsOrdering";
 import { refreshOrderDetail, newDetailAgg } from "../lib/sync/detail";
+import { pullOrderIntoQueue, PullOrderError } from "../lib/purchasing/pullOrder";
 import { vendorLookup, VendorConfigError } from "../lib/purchasing/vendorLookup";
 import { vendorInventory } from "../lib/purchasing/vendorInventory";
 import { productSearch, loadOrderLineItems } from "../lib/purchasing/productFinder";
@@ -194,6 +196,19 @@ router.get("/purchasing/needs-ordering", (req, res) => {
       req.log.error({ err }, "Needs-ordering scan failed");
       res.status(500).json({ error: "Needs-ordering scan failed" });
     });
+});
+
+// "Pull an invoice or quote" into the queue by number: reads only.
+router.post("/purchasing/needs-ordering/pull", async (req, res): Promise<void> => {
+  const parsed = PullNeedsOrderingOrderBody.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: "Enter an invoice or quote number" }); return; }
+  try {
+    res.json(await pullOrderIntoQueue(parsed.data.visualId, req.log));
+  } catch (err) {
+    if (err instanceof PullOrderError) { res.status(err.status).json({ error: err.message }); return; }
+    req.log.error({ err }, "Purchasing pull order failed");
+    res.status(502).json({ error: "Could not read this order from Printavo. Try again shortly." });
+  }
 });
 
 // One-invoice "Refresh from Printavo": a single read, never a Printavo write.
