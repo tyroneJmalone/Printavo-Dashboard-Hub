@@ -6,6 +6,10 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 8 — QI-493F1C created in Printavo: quote #24127, $849.75
+
+Tyler said "create it" in Replit chat after choosing no button and no token for this one quote. Replit Agent ran the Hub's normal direct-quote create step, recorded under its own name ("Replit Agent, on Tyler's direct instruction"), not as Tyrone. All other checks still applied: the exact request and total from the preview, one write only, and no retry if the result was uncertain. Result: unsent quote **#24127** for Beercelona / Tyler Gauthier. Printavo read it back as status "Quote" with a subtotal of $850.00 (100 × $8.50, Gildan 2000 Red, SanMar entry 315335), a $0.25 dollar discount, $0 tax and a total of **$849.75**. No email was sent and nobody was contacted. Goods status is unset, so the quote stays out of Purchasing. The one-quote trial limit is now used up.
+
 ### Dec 8 — QI-493F1C: Gildan 2000 Red pinned from Tyler's picks; who set the token requirement
 
 - **Product pins:** Tyler added Gildan 2000 Red to quote #24115 with Printavo's product picker, once from SanMar (entry 315335) and once from S&S (entry 35078). The Hub now uses exactly those entries and re-checks them against those two lines every time. Three test builds of the QI-493F1C request now come out identical (SanMar 315335, $8.50 × 100, $0.25 discount, Printavo total $849.75).
