@@ -17,3 +17,5 @@ description: What the incremental poll covers per-tick vs once-daily, and the fo
 **How to apply:** any future "detect drift → repair" path must not trust content-hash equality as proof of freshness; either force the write or delete the stored hash.
 
 Debugging tip: real run durations/breakdowns live in `sync_runs` (columns: run_type, status, started_at, finished_at, stats jsonb — stats.trigger, per-list pages/earlyStopped, productStatusSweep, details).
+
+**Open-goods exception (added Dec 2026):** invoices that still have a need_ordering line are re-read every poll even when they sit beyond the sweep/list windows (least-recently-checked first, capped per poll), and the PO queue has a per-invoice "Refresh from Printavo" read. **Why:** long-running jobs deep in history showed stale lines in Purchasing for up to a day. **How to apply:** any new Purchasing-facing state must not rely on newest-first windows alone.

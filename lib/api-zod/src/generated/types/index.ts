@@ -740,6 +740,7 @@ export * from './moduleAccessModule';
 export * from './moduleAccessResponse';
 export * from './needsOrderingLineItem';
 export * from './needsOrderingOrder';
+export * from './needsOrderingRefreshResult';
 export * from './needsOrderingResult';
 export * from './newCollectionItem';
 export * from './newCollectionItemVendor';

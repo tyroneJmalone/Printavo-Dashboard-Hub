@@ -367,6 +367,7 @@ import type {
   MissiveWebhookSecret,
   MissiveWebhookSettings,
   ModuleAccessResponse,
+  NeedsOrderingRefreshResult,
   NeedsOrderingResult,
   NicheReportResponse,
   NotificationLogItem,
@@ -8919,6 +8920,77 @@ export function useGetNeedsOrdering<TData = Awaited<ReturnType<typeof getNeedsOr
 
 
 
+
+export const getRefreshNeedsOrderingOrderUrl = (orderId: string,) => {
+
+
+
+
+  return `/api/purchasing/needs-ordering/${orderId}/refresh`
+}
+
+/**
+ * Fetches the invoice's current line items from Printavo (one read) and updates the Hub's copy so the queue reflects changes without waiting for the nightly refresh. Never writes to Printavo.
+ * @summary Re-read one invoice's line items from Printavo now
+ */
+export const refreshNeedsOrderingOrder = async (orderId: string, options?: RequestInit): Promise<NeedsOrderingRefreshResult> => {
+
+  return customFetch<NeedsOrderingRefreshResult>(getRefreshNeedsOrderingOrderUrl(orderId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+export const getRefreshNeedsOrderingOrderMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refreshNeedsOrderingOrder>>, TError,{orderId: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof refreshNeedsOrderingOrder>>, TError,{orderId: string}, TContext> => {
+
+const mutationKey = ['refreshNeedsOrderingOrder'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof refreshNeedsOrderingOrder>>, {orderId: string}> = (props) => {
+          const {orderId} = props ?? {};
+
+          return  refreshNeedsOrderingOrder(orderId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RefreshNeedsOrderingOrderMutationResult = NonNullable<Awaited<ReturnType<typeof refreshNeedsOrderingOrder>>>
+
+    export type RefreshNeedsOrderingOrderMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Re-read one invoice's line items from Printavo now
+ */
+export const useRefreshNeedsOrderingOrder = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refreshNeedsOrderingOrder>>, TError,{orderId: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof refreshNeedsOrderingOrder>>,
+        TError,
+        {orderId: string},
+        TContext
+      > => {
+      return useMutation(getRefreshNeedsOrderingOrderMutationOptions(options));
+    }
 
 export const getBulkSetLineItemProductStatusUrl = () => {
 

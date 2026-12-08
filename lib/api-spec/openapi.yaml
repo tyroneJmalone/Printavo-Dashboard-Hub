@@ -1825,6 +1825,24 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NeedsOrderingResult"
+  /purchasing/needs-ordering/{orderId}/refresh:
+    post:
+      operationId: refreshNeedsOrderingOrder
+      tags: [purchasing]
+      summary: Re-read one invoice's line items from Printavo now
+      description: Fetches the invoice's current line items from Printavo (one read) and updates the Hub's copy so the queue reflects changes without waiting for the nightly refresh. Never writes to Printavo.
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Refresh result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NeedsOrderingRefreshResult"
   /purchasing/line-item-product-status:
     post:
       operationId: bulkSetLineItemProductStatus
@@ -11388,6 +11406,14 @@ components:
           items:
             $ref: "#/components/schemas/NeedsOrderingLineItem"
       required: [orderId, visualId, orderType, nickname, customerCompany, contactName, statusName, invoiceAt, productionDueAt, customerDueAt, detailSyncedAt, lineItems]
+    NeedsOrderingRefreshResult:
+      type: object
+      required: [orderId, outcome, changed, needOrderingLines]
+      properties:
+        orderId: { type: string }
+        outcome: { type: string, description: "written, unchanged, truncated or missing_order" }
+        changed: { type: boolean }
+        needOrderingLines: { type: integer, description: Lines on this invoice still marked need ordering after the refresh }
     NeedsOrderingResult:
       type: object
       properties:

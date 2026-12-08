@@ -29,6 +29,7 @@ import {
   type DetailAgg,
 } from "./detail";
 import { sweepProductStatuses, type SweepAgg } from "./productStatusSweep";
+import { refreshOpenGoodsOrders, type OpenGoodsAgg } from "./openGoodsRefresh";
 import { runExtrasDrip, type ExtrasAgg } from "./extras";
 import { refreshReferenceBlobs, type ReferenceBlobsAgg } from "./referenceBlobs";
 import { crawlInquiries, type InquiriesAgg } from "./inquiries";
@@ -292,6 +293,7 @@ export async function runIncrementalPoll(
     // re-crawl runs INSIDE the poll cycle, never on a separate timer).
     let detailAgg: DetailAgg | null = null;
     let sweepAgg: SweepAgg | null = null;
+    let openGoodsAgg: OpenGoodsAgg | null = null;
     const refreshedOrderIds = new Set<string>();
     const detailsWm = await getWatermark("details");
     let detailRecrawlDue = false;
@@ -330,6 +332,17 @@ export async function runIncrementalPoll(
             refreshedOrderIds.add(id);
           }
         }
+        // Older invoices still waiting on goods sit beyond the sweep's
+        // newest-first window; re-read them so the Purchasing queue does
+        // not wait for the nightly refresh.
+        const openGoods = await refreshOpenGoodsOrders(
+          new Set([...sweep.seenOrderIds, ...refreshedOrderIds]),
+          detailAgg,
+          logger,
+          run.id,
+        );
+        openGoodsAgg = openGoods.agg;
+        for (const id of openGoods.refreshedIds) refreshedOrderIds.add(id);
       }
     }
 
@@ -544,6 +557,7 @@ export async function runIncrementalPoll(
       ...(paymentsAgg ? { payments: paymentsAgg } : {}),
       ...(detailAgg ? { details: detailAgg } : {}),
       ...(sweepAgg ? { productStatusSweep: sweepAgg } : {}),
+      ...(openGoodsAgg ? { openGoodsRefresh: openGoodsAgg } : {}),
       ...(extrasAgg ? { extras: extrasAgg } : {}),
       ...(threadsAgg ? { threads: threadsAgg } : {}),
       ...(messagesAgg ? { messages: messagesAgg } : {}),

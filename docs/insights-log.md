@@ -6,6 +6,13 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 8 — Purchasing queue now keeps older invoices fresh (both fixes, development; needs publish)
+
+Tyler chose both fixes for the stale #23416 lines:
+- **Automatic:** every 5-minute refresh now also re-reads any invoice that still has a "need ordering" line, however old, if the newest-invoice checks did not already cover it. At most 25 such invoices are checked per cycle, least-recently-checked first, so a backlog can never take over the shared Printavo request limit. In the published Hub today this is about one invoice (#23416), so the extra cost is negligible.
+- **On demand:** each invoice card in the PO queue has a "Refresh from Printavo" button with a "Checked <time>" note. It reads that one invoice from Printavo (never writes) and reloads the queue, saying whether anything changed and how many lines still need ordering.
+- Both only read from Printavo. They take effect in the published Hub after the next publish.
+
 ### Dec 8 — Why the published PO queue still showed old lines for invoice #23416
 
 - **What Tyler saw:** the Purchasing PO queue (published Hub) still showed invoice #23416's original line details hours after a line was changed in Printavo.

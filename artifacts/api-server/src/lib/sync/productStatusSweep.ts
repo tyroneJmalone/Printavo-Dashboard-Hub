@@ -39,6 +39,8 @@ export interface SweepResult {
   agg: SweepAgg;
   /** Printavo order ids whose line item statuses disagree with the DB. */
   mismatchedOrderIds: string[];
+  /** Every Printavo order id the sweep compared this run. */
+  seenOrderIds: string[];
 }
 
 export async function sweepProductStatuses(
@@ -54,6 +56,7 @@ export async function sweepProductStatuses(
     mismatchedOrders: 0,
   };
   const mismatched = new Set<string>();
+  const seen = new Set<string>();
 
   let cursor: string | null = null;
   let reachedCutoff = false;
@@ -78,6 +81,7 @@ export async function sweepProductStatuses(
         break;
       }
       agg.ordersSeen += 1;
+      seen.add(node.id);
       for (const group of node.lineItemGroups.nodes) {
         for (const li of group.lineItems.nodes) {
           pageItems.set(li.id, {
@@ -122,5 +126,5 @@ export async function sweepProductStatuses(
       "Product-status sweep found stale orders",
     );
   }
-  return { agg, mismatchedOrderIds: [...mismatched] };
+  return { agg, mismatchedOrderIds: [...mismatched], seenOrderIds: [...seen] };
 }

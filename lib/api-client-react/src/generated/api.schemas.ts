@@ -3143,6 +3143,15 @@ export interface NeedsOrderingOrder {
   lineItems: NeedsOrderingLineItem[];
 }
 
+export interface NeedsOrderingRefreshResult {
+  orderId: string;
+  /** written, unchanged, truncated or missing_order */
+  outcome: string;
+  changed: boolean;
+  /** Lines on this invoice still marked need ordering after the refresh */
+  needOrderingLines: number;
+}
+
 export interface NeedsOrderingResult {
   orders: NeedsOrderingOrder[];
   totalOrders: number;

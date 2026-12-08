@@ -36,6 +36,7 @@ import { db, catalogTagOverridesTable, catalogColorFamiliesTable, purchasingAppr
 import { normalizeMappingSource, verifiedMappingTarget } from "../lib/purchasing/approvedMappingPolicy";
 import { sql, and, eq } from "drizzle-orm";
 import { loadNeedsOrdering } from "../lib/purchasing/needsOrdering";
+import { refreshOrderDetail, newDetailAgg } from "../lib/sync/detail";
 import { vendorLookup, VendorConfigError } from "../lib/purchasing/vendorLookup";
 import { vendorInventory } from "../lib/purchasing/vendorInventory";
 import { productSearch, loadOrderLineItems } from "../lib/purchasing/productFinder";
@@ -193,6 +194,41 @@ router.get("/purchasing/needs-ordering", (req, res) => {
       req.log.error({ err }, "Needs-ordering scan failed");
       res.status(500).json({ error: "Needs-ordering scan failed" });
     });
+});
+
+// One-invoice "Refresh from Printavo": a single read, never a Printavo write.
+const needsOrderingRefreshInFlight = new Set<string>();
+router.post("/purchasing/needs-ordering/:orderId/refresh", async (req, res): Promise<void> => {
+  const orderId = req.params.orderId;
+  if (!/^\d{1,12}$/.test(orderId)) { res.status(400).json({ error: "Invalid invoice ID" }); return; }
+  if (needsOrderingRefreshInFlight.has(orderId)) { res.status(409).json({ error: "This invoice is already refreshing" }); return; }
+  needsOrderingRefreshInFlight.add(orderId);
+  try {
+    const known = (await db.execute(sql`
+      SELECT detail_content_hash AS h FROM pv_orders WHERE printavo_id = ${orderId} AND order_type = 'invoice'
+    `)) as unknown as { rows: { h: string | null }[] };
+    if (known.rows.length === 0) { res.status(404).json({ error: "Invoice not found in the Hub" }); return; }
+    // force: the user is telling us the stored copy may be stale.
+    const outcome = await refreshOrderDetail(orderId, "invoices", newDetailAgg(), req.log, { force: true });
+    const after = (await db.execute(sql`
+      SELECT detail_content_hash AS h FROM pv_orders WHERE printavo_id = ${orderId}
+    `)) as unknown as { rows: { h: string | null }[] };
+    const remaining = (await db.execute(sql`
+      SELECT count(*)::int AS n FROM pv_line_items
+      WHERE order_id = ${orderId} AND product_status = 'need_ordering'
+    `)) as unknown as { rows: { n: number }[] };
+    res.json({
+      orderId,
+      outcome,
+      changed: outcome === "written" && after.rows[0]?.h !== known.rows[0]?.h,
+      needOrderingLines: remaining.rows[0]?.n ?? 0,
+    });
+  } catch (err) {
+    req.log.error({ err, orderId }, "Needs-ordering single invoice refresh failed");
+    res.status(502).json({ error: "Could not read this invoice from Printavo. The queue still shows the last saved copy." });
+  } finally {
+    needsOrderingRefreshInFlight.delete(orderId);
+  }
 });
 
 router.post("/purchasing/line-item-product-status", async (req, res): Promise<void> => {

@@ -10,6 +10,7 @@ import { VendorShippingProgress } from "@/components/purchasing/VendorShippingPr
 import { applySelectedQueueVendor, queueSourceVendor } from "@/components/purchasing/queuePricing";
 import { pricingContext, purchaseTotal, savedSourceVendor, selectedPurchaseTotals } from "@/components/purchasing/queuePricing";
 import { CartDrawer } from "@/components/purchasing/CartDrawer";
+import { RefreshInvoiceButton } from "@/components/purchasing/RefreshInvoiceButton";
 import { Truck, Loader2, PackageSearch, Layers, Boxes, CalendarClock, ShoppingCart, Plus, Check, AlertTriangle, Search, Filter } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { BulkCleanupDialog, type SelectedLineItemInfo, type TargetStatus } from "@/components/purchasing/BulkCleanupDialog";
@@ -484,6 +485,7 @@ export default function VendorOrders() {
                       <span className="inline-flex items-center px-2 py-1 rounded text-[11px] font-bold bg-slate-800 text-slate-300 border border-slate-700">
                         {statusPill(order.statusName)}
                       </span>
+                      <RefreshInvoiceButton orderId={order.orderId} visualId={order.visualId} detailSyncedAt={order.detailSyncedAt} />
                     </div>
                   </div>
                   <table className="w-full text-sm text-left">

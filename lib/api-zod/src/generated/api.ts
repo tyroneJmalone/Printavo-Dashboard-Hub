@@ -4768,6 +4768,22 @@ export const GetNeedsOrderingResponse = zod.object({
 
 
 /**
+ * Fetches the invoice's current line items from Printavo (one read) and updates the Hub's copy so the queue reflects changes without waiting for the nightly refresh. Never writes to Printavo.
+ * @summary Re-read one invoice's line items from Printavo now
+ */
+export const RefreshNeedsOrderingOrderParams = zod.object({
+  "orderId": zod.coerce.string()
+})
+
+export const RefreshNeedsOrderingOrderResponse = zod.object({
+  "orderId": zod.string(),
+  "outcome": zod.string().describe('written, unchanged, truncated or missing_order'),
+  "changed": zod.boolean(),
+  "needOrderingLines": zod.number().describe('Lines on this invoice still marked need ordering after the refresh')
+})
+
+
+/**
  * Updates only explicitly selected line items that still need ordering, after a fresh Printavo read.
  * @summary Set product status on selected purchasing queue line items
  */
