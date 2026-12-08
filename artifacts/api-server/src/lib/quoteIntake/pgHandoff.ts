@@ -67,14 +67,16 @@ export function createPgHandoffLedger(): HandoffLedger {
     },
     // Serialized by a transaction-scoped advisory lock so the trial cap and
     // the per-intake uniqueness hold under concurrent calls.
-    async claimDirect(input, max) {
+    async claimDirect(input, max, opts) {
+      const mode = opts?.mode ?? "direct";
       return db.transaction(async (trx) => {
-        await trx.execute(sql`select pg_advisory_xact_lock(hashtext('quote_intake_direct_claim'))`);
-        const [mine] = await trx.select().from(t).where(and(eq(t.intakeId, input.intakeId), eq(t.mode, "direct"))).limit(1);
+        await trx.execute(sql`select pg_advisory_xact_lock(hashtext(${`quote_intake_${mode}_claim`}))`);
+        const [mine] = await trx.select().from(t).where(and(eq(t.intakeId, input.intakeId), eq(t.mode, mode))).limit(1);
         if (mine) return { claimed: false as const, existing: toRow(mine), capReached: false };
-        const [{ n }] = await trx.select({ n: sql<number>`count(*)::int` }).from(t).where(eq(t.mode, "direct"));
+        const [{ n }] = await trx.select({ n: sql<number>`count(*)::int` }).from(t)
+          .where(opts?.since ? and(eq(t.mode, mode), sql`${t.createdAt} >= ${opts.since.toISOString()}`) : eq(t.mode, mode));
         if ((n ?? 0) >= max) return { claimed: false as const, existing: null, capReached: true };
-        const [inserted] = await trx.insert(t).values({ ...input, mode: "direct", status: "claimed" }).onConflictDoNothing().returning();
+        const [inserted] = await trx.insert(t).values({ ...input, mode, status: "claimed" }).onConflictDoNothing().returning();
         if (!inserted) return { claimed: false as const, existing: null, capReached: false };
         return { claimed: true as const, row: toRow(inserted) };
       });

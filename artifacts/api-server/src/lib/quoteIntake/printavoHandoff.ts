@@ -130,8 +130,8 @@ export interface HandoffRow {
   updatedAt: string;
 }
 
-/** direct = the explicit-request path (one write per intake, capped trial count). */
-export type HandoffMode = "mock" | "live" | "direct";
+/** direct = the explicit-request path (one write per intake, capped trial count); queue = Voice Quote Queue comments (daily cap). */
+export type HandoffMode = "mock" | "live" | "direct" | "queue";
 
 export interface HandoffLedger {
   get(intakeId: string, mode: HandoffMode): Promise<HandoffRow | null>;
@@ -153,7 +153,8 @@ export interface HandoffLedger {
    * Direct path only: atomically claims (intake, "direct") unless a row exists,
    * or unless `max` direct rows already exist across all intakes (trial cap).
    */
-  claimDirect?(row: Pick<HandoffRow, "intakeId" | "draftId" | "draftRevision" | "requestDigest" | "requestPreview" | "actor">, max: number):
+  claimDirect?(row: Pick<HandoffRow, "intakeId" | "draftId" | "draftRevision" | "requestDigest" | "requestPreview" | "actor">, max: number,
+    opts?: { mode?: "direct" | "queue"; since?: Date }):
     Promise<{ claimed: true; row: HandoffRow } | { claimed: false; existing: HandoffRow | null; capReached: boolean }>;
 }
 

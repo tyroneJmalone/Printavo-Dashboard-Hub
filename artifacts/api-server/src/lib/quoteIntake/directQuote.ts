@@ -538,7 +538,7 @@ async function previewExisting(deps: DirectDeps, caller: DirectCaller, record: I
 }
 
 export type DirectCreateOutcome =
-  | { outcome: "created"; intakeReference: string; quoteId: string; visualId: number | null; status: { id: string; name: string } | null; statusWarning: string | null; note: string }
+  | { outcome: "created"; intakeReference: string; quoteId: string; visualId: number | null; status: { id: string; name: string } | null; statusWarning: string | null; note: string; total?: string }
   | { outcome: "duplicate"; intakeReference: string; quoteId: string | null; visualId: number | null; note: string };
 
 const RECONCILE_SKEW_MS = 2 * 60 * 1000;
@@ -572,13 +572,35 @@ export async function createUnsentQuote(deps: DirectDeps, caller: DirectCaller, 
   if (!meta) return refuse("This intake has no direct-request record.");
   if (meta.consumerId !== caller.consumerId) return refuse("Only the assistant token that previewed this request can create it.");
 
-  const { readiness, prepared } = await checkReadiness(handoffFor(deps, meta), record.id, undefined, "direct", meta.productionDueAt ?? undefined);
+  return executeWrite(deps, record, meta, actor, refuse, {
+    mode: "direct", max: DIRECT_TRIAL_MAX, approve: { digest: input.previewDigest, total: input.previewTotal },
+    authorized: { consumerId: caller.consumerId, consumerName: caller.name, scope: CREATE_SCOPE, instruction: input.instruction.slice(0, 2000) },
+  });
+}
+
+interface WriteOptions {
+  mode: "direct" | "queue";
+  max: number;
+  /** Count only writes at/after this instant against `max` (daily cap). */
+  since?: Date;
+  /** Direct path: the preview being approved must match exactly. Queue: the comment itself is the approval. */
+  approve?: { digest: string; total: string };
+  authorized: Record<string, unknown>;
+}
+
+/**
+ * Shared write step for the direct and queue paths: readiness, exact request
+ * shape, one claim per intake (plus cap), ONE quoteCreate, never retried when
+ * uncertain, then status/total read-back. Every gate is re-checked here.
+ */
+async function executeWrite(deps: DirectDeps, record: IntakeRecord, meta: DirectMeta, actor: string, refuse: (reason: string) => Promise<never>, opts: WriteOptions): Promise<DirectCreateOutcome> {
+  const { readiness, prepared } = await checkReadiness(handoffFor(deps, meta), record.id, undefined, opts.mode, meta.productionDueAt ?? undefined);
   const blocked = readiness.checks.filter((c) => DIRECT_REQUIRED.includes(c.code) && !c.ok);
   if (blocked.length || !prepared?.mutation) return refuse(`Not ready: ${blocked.map((c) => c.message).join(" ") || "no request could be built."}`);
   const requestDigest = digest(prepared.mutation);
   const total = totalOf(prepared.freshDraft);
-  if (requestDigest !== input.previewDigest) return refuse("The request differs from the preview being approved. Preview again and approve the new digest.");
-  if (total !== input.previewTotal) return refuse(`The total changed since the preview (now ${total}). Preview again.`);
+  if (opts.approve && requestDigest !== opts.approve.digest) return refuse("The request differs from the preview being approved. Preview again and approve the new digest.");
+  if (opts.approve && total !== opts.approve.total) return refuse(`The total changed since the preview (now ${total}). Preview again.`);
   try { assertQuoteCreateOnly(prepared.mutation); } catch (err) { return refuse(err instanceof Error ? err.message : "Request shape refused."); }
   let expectedPrintavoTotal: string | null = null;
   if (meta.adopted) {
@@ -594,14 +616,16 @@ export async function createUnsentQuote(deps: DirectDeps, caller: DirectCaller, 
 
   const row = { intakeId: record.id, draftId: readiness.draftId!, draftRevision: readiness.draftRevision!, requestDigest, requestPreview: prepared.mutation, actor };
   if (!deps.handoff.ledger.claimDirect) return refuse("The ledger cannot claim direct writes.");
-  const claim = await deps.handoff.ledger.claimDirect(row, DIRECT_TRIAL_MAX);
+  const claim = await deps.handoff.ledger.claimDirect(row, opts.max, { mode: opts.mode, since: opts.since });
   if (!claim.claimed) {
     if (claim.existing?.status === "created" && claim.existing.intakeId === record.id) return duplicate(record, claim.existing);
-    return refuse(claim.capReached ? `The direct-create trial limit (${DIRECT_TRIAL_MAX}) has been reached.` : "A create for this request is already claimed.");
+    return refuse(claim.capReached
+      ? opts.mode === "queue" ? `The daily queue limit (${opts.max} quotes) has been reached.` : `The direct-create trial limit (${opts.max}) has been reached.`
+      : "A create for this request is already claimed.");
   }
   await deps.handoff.ledger.addEvent(record.id, "direct_create_authorized", actor, {
-    handoffId: claim.row.id, consumerId: caller.consumerId, consumerName: caller.name, scope: CREATE_SCOPE,
-    requestDigest, total, productionDueAt: readiness.productionDueAt, instruction: input.instruction.slice(0, 2000), at: deps.now().toISOString(),
+    handoffId: claim.row.id, ...opts.authorized, mode: opts.mode,
+    requestDigest, total, productionDueAt: readiness.productionDueAt, at: deps.now().toISOString(),
   });
 
   let result: { quoteId: string; visualId: number | null };
@@ -616,14 +640,14 @@ export async function createUnsentQuote(deps: DirectDeps, caller: DirectCaller, 
     }
     await deps.handoff.ledger.markUnknown(claim.row.id, message);
     await deps.handoff.ledger.addEvent(record.id, "direct_unknown", actor, { reason: message.slice(0, 500) });
-    const rec = await reconcileDirect(deps, record.id, actor).catch((e: unknown) => ({ outcome: "unresolved" as const, message: e instanceof Error ? e.message : "Reconciliation failed." }));
+    const rec = await reconcileDirect(deps, record.id, actor, opts.mode).catch((e: unknown) => ({ outcome: "unresolved" as const, message: e instanceof Error ? e.message : "Reconciliation failed." }));
     if (rec.outcome === "reconciled") {
-      return { outcome: "created", intakeReference: record.reference, quoteId: rec.handoff.resultQuoteId!, visualId: rec.handoff.resultVisualId, status: null, statusWarning: "Created (found by read-only reconciliation after an uncertain response).", note: NOTE };
+      return { outcome: "created", intakeReference: record.reference, quoteId: rec.handoff.resultQuoteId!, visualId: rec.handoff.resultVisualId, status: null, statusWarning: "Created (found by read-only reconciliation after an uncertain response).", note: NOTE, total };
     }
     throw new IntakeError("conflict", `The write returned an uncertain result and is locked; it will not be retried. ${rec.message}`);
   }
   const done = await deps.handoff.ledger.complete(claim.row.id, result);
-  await deps.handoff.ledger.addEvent(record.id, "direct_created", actor, { handoffId: done.id, quoteId: result.quoteId, visualId: result.visualId, requestDigest, total });
+  await deps.handoff.ledger.addEvent(record.id, "direct_created", actor, { handoffId: done.id, quoteId: result.quoteId, visualId: result.visualId, requestDigest, total, mode: opts.mode });
   let status: { id: string; name: string } | null = null;
   let statusWarning: string | null = null;
   try {
@@ -645,7 +669,7 @@ export async function createUnsentQuote(deps: DirectDeps, caller: DirectCaller, 
     await deps.handoff.ledger.addEvent(record.id, "direct_totals_readback", actor, { quoteId: result.quoteId, totals, expected: expectedPrintavoTotal, warning: totalsWarning });
     if (totalsWarning) statusWarning = statusWarning ? `${statusWarning} ${totalsWarning}` : totalsWarning;
   }
-  return { outcome: "created", intakeReference: record.reference, quoteId: result.quoteId, visualId: result.visualId, status, statusWarning, note: NOTE };
+  return { outcome: "created", intakeReference: record.reference, quoteId: result.quoteId, visualId: result.visualId, status, statusWarning, note: NOTE, total };
 }
 
 const NOTE = "Unsent quote. No status change, no email, goods status unset (stays out of Purchasing).";
@@ -659,8 +683,8 @@ function duplicate(record: IntakeRecord, row: HandoffRow): DirectCreateOutcome {
  * nickname, created at/after the claim. Exactly one match resolves; anything
  * else stays locked.
  */
-export async function reconcileDirect(deps: DirectDeps, intakeId: string, actor: string): Promise<{ outcome: "reconciled"; handoff: HandoffRow; message: string } | { outcome: "unresolved"; message: string }> {
-  const row = await deps.handoff.ledger.get(intakeId, "direct");
+export async function reconcileDirect(deps: DirectDeps, intakeId: string, actor: string, mode: "direct" | "queue" = "direct"): Promise<{ outcome: "reconciled"; handoff: HandoffRow; message: string } | { outcome: "unresolved"; message: string }> {
+  const row = await deps.handoff.ledger.get(intakeId, mode);
   if (!row) throw new IntakeError("not_found", "No direct attempt for this request.");
   if (row.status === "created") return { outcome: "reconciled", handoff: row, message: "Already recorded as created." };
   if (row.status !== "unknown") throw new IntakeError("conflict", "The attempt is still in progress.");
@@ -683,3 +707,83 @@ export async function reconcileDirect(deps: DirectDeps, intakeId: string, actor:
 
 /** Current code-level evidence (null until Tyler's Printavo settings check is recorded). */
 export const directEvidence = (): SafeStateEvidence | null => LIVE_SAFE_STATE_EVIDENCE;
+
+// ---------------------------------------------------------------------------
+// Voice Quote Queue (Tyler, 2026-12-08): each of Tyler's comments on the pinned
+// queue conversation is approved details for ONE unsent quote, created
+// immediately with no further approval. The caller (quoteQueue.ts) has already
+// verified the author, the pinned conversation and label, claimed the comment
+// id, and resolved the exact customer/contact. Every readiness gate still runs.
+// ---------------------------------------------------------------------------
+
+export const QUEUE_SWITCH = "QUOTE_QUEUE_MONITOR";
+export const QUEUE_SWITCH_VALUE = "on";
+/** Safety cap on queue-created quotes per Eastern calendar day. Raise in code deliberately. */
+export const QUEUE_DAILY_MAX = 10;
+export const QUEUE_CONSUMER = "missive-queue";
+
+export function queueGateBlockers(deps: Pick<DirectDeps, "enabled" | "env" | "evidence">): string[] {
+  const out: string[] = [];
+  if (!deps.enabled()) out.push("Quote intake is development-only.");
+  if (deps.env()[QUEUE_SWITCH] !== QUEUE_SWITCH_VALUE) out.push(`The queue switch ${QUEUE_SWITCH} is off.`);
+  if (!deps.evidence()) out.push("Printavo safe starting-state evidence is not recorded in code.");
+  return out;
+}
+
+/** Start of the current America/New_York calendar day, as an instant. */
+export function easternDayStart(now: Date): Date {
+  const ymd = now.toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+  const noonUtc = new Date(`${ymd}T12:00:00Z`);
+  const off = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", timeZoneName: "longOffset" })
+    .formatToParts(noonUtc).find((x) => x.type === "timeZoneName")?.value?.match(/^GMT([+-]\d{2}:\d{2})$/)?.[1] ?? "-05:00";
+  return new Date(`${ymd}T00:00:00${off}`);
+}
+
+export async function createFromQueueComment(deps: DirectDeps, args: {
+  commentId: string;
+  conversationId: string;
+  ownerUserId: string;
+  input: DirectPreviewInput;
+  selected: AiQuoteCustomerCandidate;
+}): Promise<DirectCreateOutcome & { intakeId: string; draftId: string | null }> {
+  const gate = queueGateBlockers(deps);
+  if (gate.length) throw new IntakeError("disabled", gate.join(" "));
+  const actor = `${QUEUE_CONSUMER}:${args.ownerUserId}`;
+  const { input, selected } = args;
+  const lock = `queue_comment:${args.commentId}`;
+  const existing = await deps.store.run(lock, (tx) => tx.findBySource("queue_comment", args.commentId));
+  if (existing) {
+    const row = await deps.handoff.ledger.get(existing.id, "queue");
+    return { outcome: "duplicate", intakeReference: existing.reference, quoteId: row?.resultQuoteId ?? null, visualId: row?.resultVisualId ?? null, note: "This comment was already processed; nothing new was written.", intakeId: existing.id, draftId: existing.draftId };
+  }
+  const reference = deps.newReference();
+  const draft = await deps.buildDraft(factsFrom(input, reference), selected);
+  const productionDueAt = directProductionDueAt(input);
+  const pd = payloadDigest(input);
+  const created = await deps.store.run(lock, async (tx) => {
+    const again = await tx.findBySource("queue_comment", args.commentId);
+    if (again) return null;
+    const d = await tx.createDraft({ prompt: `Voice Quote Queue ${reference}: ${input.nickname} for ${input.customer.name}.`, draft, createdByEmail: actor });
+    const record = await tx.insert({
+      reference, sourceKind: "queue_comment", sourceRef: args.commentId, threadRef: args.conversationId, synthetic: false,
+      status: "handed_off", shortJobName: input.nickname, request: requestFrom(input), missing: [], reorder: null,
+      approval: null, clarificationPreview: null, draftId: d.id, draftRevision: d.revision, revision: 1, submittedBy: actor,
+    });
+    const meta: DirectMeta = { consumerId: QUEUE_CONSUMER, payloadDigest: pd, productionDueAt, customerId: selected.customerId, nickname: input.nickname };
+    await tx.addEvent(record.id, { kind: "direct_requested", messageRef: args.commentId, actor, detail: {
+      ...meta, source: "voice_quote_queue", conversationId: args.conversationId, commentId: args.commentId, ownerUserId: args.ownerUserId,
+      contactId: selected.contactId, draftId: d.id, instruction: input.instruction.slice(0, 2000), receivedAt: deps.now().toISOString(),
+    } });
+    return { record, meta };
+  });
+  if (!created) throw new IntakeError("conflict", "This comment was claimed by another check at the same moment. Nothing new was written.");
+  const refuse = async (reason: string): Promise<never> => {
+    await deps.handoff.ledger.addEvent(created.record.id, "direct_create_refused", actor, { reason: reason.slice(0, 1000), source: "voice_quote_queue" });
+    throw new IntakeError("conflict", reason);
+  };
+  const out = await executeWrite(deps, created.record, created.meta, actor, refuse, {
+    mode: "queue", max: QUEUE_DAILY_MAX, since: easternDayStart(deps.now()),
+    authorized: { source: "voice_quote_queue", commentId: args.commentId, conversationId: args.conversationId, note: "Tyler's queue comment is the approval (standing instruction 2026-12-08)." },
+  });
+  return { ...out, intakeId: created.record.id, draftId: created.record.draftId };
+}

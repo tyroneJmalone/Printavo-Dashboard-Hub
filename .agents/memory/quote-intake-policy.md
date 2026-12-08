@@ -47,3 +47,10 @@ AI Quoting quotes must start in Printavo status "Quote" (id 23946). quoteCreate 
 - Printavo Customer Portal is not used (Tyler, 2026-12-07); safe-state evidence recorded in code; dev trial switch set.
 - The dev Printavo connection lives in app_settings (printavo_connection_development), not env vars; env-only checks falsely report "not connected".
 **Why:** the evidence constant must record only what Tyler actually confirmed.
+
+## Voice Quote Queue (Tyler, 2026-12-08 — built, ON in development)
+Tyler's standing instruction: every NEW comment he writes on the one pinned Missive conversation "Voice Quote Queue" (TyroneQuote label) is approved details for ONE unsent quote, created immediately, no further approval; the Hub may assume comments from his Missive user are his.
+Safeguards that must stay: comment id claimed before any work (never re-processed, edits ignored); start marker (nothing older read); author = Tyler's `me` user id; subject + label re-verified every check; exact unique customer/contact names in the mirror else hold; 24h look-alike hold unless "Repeat: yes"; separate daily cap (10/Eastern day) from the direct trial cap; uncertain writes locked, never retried; interrupted rows stay for manual checking.
+Switch `QUOTE_QUEUE_MONITOR=on` must be set in at most ONE environment (separate DBs → duplicate quotes). It deliberately runs outside dev worker isolation because Tyler asked for monitoring in dev.
+**Why:** Tyler overrode the preview-first recommendation directly in chat.
+**How to apply:** moving to the published app = unset the dev switch FIRST, then lift the dev-only `isQuoteIntakeEnabled` gate deliberately, publish, set the switch in production. No Missive replies unless Tyler authorizes them.

@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { PrintavoHandoffPanel } from "@/components/quoteIntake/PrintavoHandoffPanel";
+import { VoiceQuoteQueuePanel } from "@/components/quoteIntake/VoiceQuoteQueuePanel";
 
 /**
  * Quote intake review — development only, admin only, synthetic data only.
@@ -24,7 +25,7 @@ interface MissingItem { code: string; message: string; answerableByEmail: boolea
 interface IntakeRecord {
   id: string;
   reference: string;
-  sourceKind: "voice" | "missive_comment" | "hub_pilot" | "direct_request";
+  sourceKind: "voice" | "missive_comment" | "hub_pilot" | "direct_request" | "queue_comment";
   sourceRef: string;
   threadRef: string | null;
   synthetic: boolean;
@@ -240,6 +241,7 @@ export function QuoteIntakeList() {
           </Button>
         </div>
         <DevBanner />
+        <VoiceQuoteQueuePanel />
         <MissiveCheckPanel />
 
         {steps && (

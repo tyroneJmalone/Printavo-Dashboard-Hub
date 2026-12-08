@@ -19,6 +19,8 @@ import { startColorEvidenceWorker } from "./lib/catalog/evidenceWorker";
 import { startKnowledgeDriveScheduler } from "./lib/knowledgeDriveScheduler";
 import { refreshDueShipments } from "./lib/purchasing/carrierTracking";
 import { launchBackgroundWorkers } from "./lib/backgroundWorkers";
+import { startQuoteQueueMonitor } from "./lib/quoteIntake/quoteQueue";
+import { createPgDirectDeps } from "./lib/quoteIntake/pgDirect";
 
 const rawPort = process.env["PORT"];
 
@@ -52,6 +54,14 @@ initializePrintavoConnection().then(() => app.listen(port, (err) => {
   );
   // Every background worker goes through launchBackgroundWorkers so the
   // development-only isolation flag can hold them all off (production ignores it).
+  // Voice Quote Queue monitor: its own explicit switch (QUOTE_QUEUE_MONITOR=on,
+  // development only, at most ONE environment). Tyler asked for it to run in
+  // the development Hub, so it is not held by dev worker isolation.
+  try {
+    startQuoteQueueMonitor(createPgDirectDeps(), logger);
+  } catch (err) {
+    logger.error({ err }, "Voice Quote Queue monitor failed to start");
+  }
   launchBackgroundWorkers([
     { name: "printavo-sync-scheduler", start: () => startScheduler(logger) },
     { name: "printscope-worker", start: () => { startPrintscopeWorker().catch(() => logger.warn("PrintScope processing unavailable; other modules unaffected")); } },

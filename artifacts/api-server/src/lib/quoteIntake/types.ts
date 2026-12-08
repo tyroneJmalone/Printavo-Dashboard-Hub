@@ -211,7 +211,8 @@ export interface IntakeRecord {
   reference: string;
   /** hub_pilot: the one approved Beercelona pilot, created by an admin in the Hub (never by an assistant). */
   /** direct_request: an explicit, token-authenticated request from a trusted assistant (development only). */
-  sourceKind: "voice" | "missive_comment" | "hub_pilot" | "direct_request";
+  /** queue_comment: one of Tyler's comments on the pinned Voice Quote Queue conversation. */
+  sourceKind: "voice" | "missive_comment" | "hub_pilot" | "direct_request" | "queue_comment";
   sourceRef: string;
   threadRef: string | null;
   synthetic: boolean;

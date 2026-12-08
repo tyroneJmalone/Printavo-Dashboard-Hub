@@ -88,6 +88,14 @@ export function createMissiveReader(deps: MissiveReaderDeps) {
       return arr(conv.shared_labels).map((l) => str(l.id)).filter(Boolean);
     },
 
+    /** Id, subject and shared-label ids of ONE conversation (GET only). Null when unreadable. */
+    async conversationSummary(conversationId: string, owner: OwnerAccount): Promise<{ id: string; subject: string; labelIds: string[] } | null> {
+      const payload = await deps.get<Json>(`/v1/conversations/${encodeURIComponent(conversationId)}`, owner.account.token);
+      const conv = arr(payload.conversations)[0] ?? null;
+      if (!conv || str(conv.id) !== conversationId) return null;
+      return { id: conversationId, subject: str(conv.subject ?? conv.latest_message_subject), labelIds: arr(conv.shared_labels).map((l) => str(l.id)).filter(Boolean) };
+    },
+
     /** Owner-visible comments on one conversation, newest pages first, stopping at `since`. */
     async listComments(conversationId: string, owner: OwnerAccount, since: Date): Promise<ConnectorComment[]> {
       const out: ConnectorComment[] = [];

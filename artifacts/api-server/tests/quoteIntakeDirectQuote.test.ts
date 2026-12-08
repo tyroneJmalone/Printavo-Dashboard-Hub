@@ -71,12 +71,13 @@ function memory() {
     async get(intakeId, mode) { return [...rows.values()].find((r) => r.intakeId === intakeId && r.mode === mode) ?? null; },
     async getLive() { return null; },
     async claim() { throw new Error("generic claim must not be used by the direct path"); },
-    async claimDirect(input, max) {
+    async claimDirect(input, max, opts) {
       // No await between check and insert: atomic like the advisory-locked SQL version.
-      const mine = [...rows.values()].find((r) => r.intakeId === input.intakeId && r.mode === "direct");
+      const mode = opts?.mode ?? "direct";
+      const mine = [...rows.values()].find((r) => r.intakeId === input.intakeId && r.mode === mode);
       if (mine) return { claimed: false, existing: mine, capReached: false };
-      if ([...rows.values()].filter((r) => r.mode === "direct").length >= max) return { claimed: false, existing: null, capReached: true };
-      const row: HandoffRow = { ...input, mode: "direct", id: `h${++seq}`, status: "claimed", resultQuoteId: null, resultVisualId: null, error: null, createdAt: "2026-12-07T16:00:00.000Z", updatedAt: "2026-12-07T16:00:00.000Z" };
+      if ([...rows.values()].filter((r) => r.mode === mode && (!opts?.since || Date.parse(r.createdAt) >= opts.since.getTime())).length >= max) return { claimed: false, existing: null, capReached: true };
+      const row: HandoffRow = { ...input, mode, id: `h${++seq}`, status: "claimed", resultQuoteId: null, resultVisualId: null, error: null, createdAt: "2026-12-07T16:00:00.000Z", updatedAt: "2026-12-07T16:00:00.000Z" };
       rows.set(row.id, row);
       return { claimed: true, row };
     },
@@ -181,6 +182,7 @@ function harness(o: Opts = {}) {
   };
   return { deps, m, calls };
 }
+
 
 const approve = (p: DirectPreview, extra: Record<string, unknown> = {}) => ({
   requestRef: "tyrone-req-0001", previewDigest: p.preview!.requestDigest, previewTotal: p.preview!.total,
@@ -676,4 +678,207 @@ test("request matching: brand + style, stated billable count; Missive author gua
   assert.equal(classifyComment({ ...base, authorUserId: PIN.ownerUserId, text: "Looks good, thanks!" }, ctx).kind, "ignored");
   assert.equal(classifyComment({ ...base, authorUserId: PIN.ownerUserId, text: "@tyrone please create a quote" }, ctx).kind, "ignored", "no TyroneQuote label seen → no request");
   assert.equal(classifyComment({ ...base, authorUserId: PIN.ownerUserId, text: "@tyrone please create a quote" }, { ...ctx, labeled: true }).kind, "request");
+});
+
+// ── Voice Quote Queue (Tyler, 2026-12-08) ─────────────────────────────────
+import {
+  QUEUE_DAILY_MAX, QUEUE_SWITCH, QUEUE_SWITCH_VALUE, createFromQueueComment, easternDayStart, queueGateBlockers,
+} from "../src/lib/quoteIntake/directQuote";
+import {
+  VOICE_QUOTE_QUEUE, parseProductionDue, parseQueueComment, queueFingerprint, runQueueCheck, type QueuePorts, type QueueRowUpdate,
+} from "../src/lib/quoteIntake/quoteQueue";
+import { TYRONE_QUOTE_LABEL } from "../src/lib/quoteIntake/labelTrigger";
+
+const QUEUE_ENV = { [QUEUE_SWITCH]: QUEUE_SWITCH_VALUE };
+const SELECTED: AiQuoteCustomerCandidate = { customerId: "900001", companyName: "Acme Soccer Club", contactId: "800001", contactName: "Pat Rivera", contactEmail: null, matchType: "exact" };
+const COMMENT_TEXT = [
+  "Customer: Acme Soccer Club", "Contact: Pat Rivera", "Job: Spring Kickoff", "Style: Sport-Tek ST350", "Color: Maroon",
+  "Sizes: M 20, L 30", "Decoration: Front, screen print, 2 colors", "Due: Dec 18 2026",
+].join("\n");
+
+function queueInput() {
+  const parsed = parseQueueComment(COMMENT_TEXT, new Date(NOW));
+  assert.deepEqual(parsed.problems, []);
+  return {
+    ...parsed.input!, requestRef: "queue:c-1",
+    customer: { printavoCustomerId: SELECTED.customerId, name: SELECTED.companyName },
+    contact: { printavoContactId: SELECTED.contactId!, name: SELECTED.contactName! },
+  };
+}
+
+test("queue parse: labeled comment becomes one garment and one decoration, brand split from style", () => {
+  const p = parseQueueComment(COMMENT_TEXT, new Date(NOW));
+  assert.equal(p.customerName, "Acme Soccer Club");
+  assert.equal(p.contactName, "Pat Rivera");
+  assert.equal(p.input!.nickname, "Spring Kickoff");
+  assert.equal(p.input!.customerDueDate, "2026-12-18");
+  assert.deepEqual(p.input!.garments[0], { brand: "Sport-Tek", style: "ST350", color: "Maroon", sizes: [{ size: "M", quantity: 20 }, { size: "L", quantity: 30 }] });
+  assert.equal(p.input!.decorations[0]!.colorCount, 2);
+  assert.equal(p.input!.productionDueAt, undefined);
+  assert.equal(p.repeatOk, false);
+});
+
+test("queue parse: missing fields are listed, never guessed", () => {
+  const p = parseQueueComment("Customer: Acme Soccer Club\nStyle: ST350", new Date(NOW));
+  assert.equal(p.input, null);
+  for (const m of ["Contact", "Job", "Color", "Sizes", "Due"]) assert.ok(p.problems.some((x) => x.includes(m)), m);
+});
+
+test("queue parse: two style lines, reorders and unreadable production times are held", () => {
+  assert.ok(parseQueueComment(`${COMMENT_TEXT}\nStyle: G500`, new Date(NOW)).problems.some((x) => /one garment/.test(x)));
+  assert.ok(parseQueueComment(`${COMMENT_TEXT}\nReorder: #12345`, new Date(NOW)).problems.some((x) => /Reorders/.test(x)));
+  assert.ok(parseQueueComment(`${COMMENT_TEXT}\nProduction: sometime soon`, new Date(NOW)).problems.some((x) => /production due/.test(x)));
+});
+
+test("queue parse: explicit production time and Repeat: yes", () => {
+  const p = parseQueueComment(`${COMMENT_TEXT}\nProduction: Dec 16 2026 3pm\nRepeat: yes`, new Date(NOW));
+  assert.equal(p.input!.productionDueAt, "2026-12-16T15:00:00-05:00");
+  assert.equal(p.repeatOk, true);
+  assert.equal(parseProductionDue("2026-07-01 17:30", new Date(NOW)), "2026-07-01T17:30:00-04:00");
+});
+
+test("queue fingerprint ignores size order and letter case, changes with quantities", () => {
+  const i = queueInput();
+  const a = queueFingerprint("900001", i);
+  const b = queueFingerprint("900001", { ...i, garments: [{ ...i.garments[0]!, color: "MAROON", sizes: [...i.garments[0]!.sizes].reverse() }] });
+  const c = queueFingerprint("900001", { ...i, garments: [{ ...i.garments[0]!, sizes: [{ size: "M", quantity: 21 }, { size: "L", quantity: 30 }] }] });
+  assert.equal(a, b);
+  assert.notEqual(a, c);
+});
+
+test("queue gate: development only, explicit switch, evidence recorded", () => {
+  const h = harness({ env: {} });
+  assert.ok(queueGateBlockers(h.deps).some((x) => x.includes(QUEUE_SWITCH)));
+  assert.deepEqual(queueGateBlockers(harness({ env: QUEUE_ENV }).deps), []);
+  assert.ok(queueGateBlockers(harness({ env: QUEUE_ENV, enabled: false }).deps).length > 0);
+  // The direct-create switch alone does not turn the queue on.
+  assert.ok(queueGateBlockers(harness({ env: OPEN_ENV }).deps).length > 0);
+});
+
+test("queue create: one comment → one unsent quote, no token or preview echo needed", async () => {
+  const h = harness({ env: QUEUE_ENV });
+  const out = await createFromQueueComment(h.deps, { commentId: "c-1", conversationId: VOICE_QUOTE_QUEUE.conversationId, ownerUserId: "u-tyler", input: queueInput(), selected: SELECTED });
+  assert.equal(out.outcome, "created");
+  assert.equal(h.calls.write.length, 1);
+  assert.match(h.calls.write[0]!, /^\s*mutation\s*\{\s*quoteCreate/);
+  const rec = [...h.m.records.values()][0]!;
+  assert.equal(rec.sourceKind, "queue_comment");
+  assert.equal(rec.sourceRef, "c-1");
+  assert.equal(rec.synthetic, false);
+  assert.equal([...h.m.rows.values()][0]!.mode, "queue");
+  // The same comment again writes nothing.
+  const again = await createFromQueueComment(h.deps, { commentId: "c-1", conversationId: VOICE_QUOTE_QUEUE.conversationId, ownerUserId: "u-tyler", input: queueInput(), selected: SELECTED });
+  assert.equal(again.outcome, "duplicate");
+  assert.equal(h.calls.write.length, 1);
+});
+
+test("queue create: switch off writes nothing", async () => {
+  const h = harness({ env: OPEN_ENV });
+  await rejects(createFromQueueComment(h.deps, { commentId: "c-1", conversationId: VOICE_QUOTE_QUEUE.conversationId, ownerUserId: "u-tyler", input: queueInput(), selected: SELECTED }), /QUOTE_QUEUE_MONITOR/);
+  assert.equal(h.calls.write.length, 0);
+});
+
+test("queue create: an uncertain result is locked and never retried", async () => {
+  const h = harness({ env: QUEUE_ENV, writer: "uncertain" });
+  await rejects(createFromQueueComment(h.deps, { commentId: "c-1", conversationId: VOICE_QUOTE_QUEUE.conversationId, ownerUserId: "u-tyler", input: queueInput(), selected: SELECTED }), /uncertain result/);
+  assert.equal(h.calls.write.length, 1);
+  assert.equal([...h.m.rows.values()][0]!.status, "unknown");
+});
+
+test("queue create: daily cap stops further writes; the direct trial cap is separate", async () => {
+  const h = harness({ env: QUEUE_ENV });
+  for (let i = 0; i < QUEUE_DAILY_MAX; i++) {
+    const out = await createFromQueueComment(h.deps, { commentId: `c-${i}`, conversationId: VOICE_QUOTE_QUEUE.conversationId, ownerUserId: "u-tyler", input: queueInput(), selected: SELECTED });
+    assert.equal(out.outcome, "created");
+  }
+  await rejects(createFromQueueComment(h.deps, { commentId: "c-over", conversationId: VOICE_QUOTE_QUEUE.conversationId, ownerUserId: "u-tyler", input: queueInput(), selected: SELECTED }), /daily queue limit/);
+  assert.equal(h.calls.write.length, QUEUE_DAILY_MAX);
+});
+
+test("easternDayStart is local midnight in New York", () => {
+  assert.equal(easternDayStart(new Date("2026-12-08T03:00:00Z")).toISOString(), "2026-12-07T05:00:00.000Z");
+  assert.equal(easternDayStart(new Date("2026-07-08T15:00:00Z")).toISOString(), "2026-07-08T04:00:00.000Z");
+});
+
+// ── Monitor loop with fake ports ───────────────────────────────────────────
+
+function queuePorts(o: { comments?: Array<{ id: string; author?: string; text?: string; at?: string }>; subject?: string; labels?: string[]; gate?: string[]; createThrows?: Error; marker?: string } = {}) {
+  const claimed = new Map<string, QueueRowUpdate | "processing">();
+  const creates: string[] = [];
+  const ports: QueuePorts = {
+    now: () => new Date(NOW),
+    gate: () => o.gate ?? [],
+    async owner() { return { userId: "u-tyler", email: "tyler@mintprintworks.com", account: { label: "tyler", token: "x" } }; },
+    async conversation() { return { id: VOICE_QUOTE_QUEUE.conversationId, subject: o.subject ?? "Voice Quote Queue ", labelIds: o.labels ?? [TYRONE_QUOTE_LABEL.id] }; },
+    async comments() {
+      return (o.comments ?? []).map((c) => ({ id: c.id, conversationId: VOICE_QUOTE_QUEUE.conversationId, authorUserId: c.author ?? "u-tyler", authorName: null, createdAt: new Date(c.at ?? "2026-12-07T14:59:00Z"), text: c.text ?? COMMENT_TEXT }));
+    },
+    async startMarker() { return new Date(o.marker ?? "2026-12-07T12:00:00Z"); },
+    async recordCheck() {},
+    async claim(c) { if (claimed.has(c.id)) return false; claimed.set(c.id, "processing"); return true; },
+    async finish(id, u) { claimed.set(id, u); },
+    async recentLookalike(fp, _since, except) {
+      for (const [id, u] of claimed) if (id !== except && u !== "processing" && u.status === "created" && u.fingerprint === fp) return { commentId: id, visualId: u.visualId ?? null, intakeReference: u.intakeReference ?? null };
+      return null;
+    },
+    async resolveCustomer(name) { return name === "Acme Soccer Club" ? { selected: SELECTED } : { problem: `No Printavo customer is named exactly "${name}".` }; },
+    async create(args) {
+      if (o.createThrows) throw o.createThrows;
+      creates.push(args.commentId);
+      return { outcome: "created", intakeReference: `QI-${creates.length}`, quoteId: `q${creates.length}`, visualId: 40000 + creates.length, status: { id: "23946", name: "Quote" }, statusWarning: null, note: "", total: "471.50", intakeId: `i${creates.length}`, draftId: `d${creates.length}` };
+    },
+    async intakeFor() { return null; },
+  };
+  return { ports, claimed, creates };
+}
+
+test("monitor: creates once per comment; a second check reads it again but does nothing", async () => {
+  const q = queuePorts({ comments: [{ id: "c-1" }] });
+  const first = await runQueueCheck(q.ports);
+  assert.equal(first.processed[0]!.status, "created");
+  const second = await runQueueCheck(q.ports);
+  assert.equal(second.processed.length, 0);
+  assert.deepEqual(q.creates, ["c-1"]);
+});
+
+test("monitor: comments before the start marker and from other people are never used", async () => {
+  const q = queuePorts({ comments: [{ id: "old", at: "2026-12-07T11:00:00Z" }, { id: "dot", author: "u-dot" }] });
+  const r = await runQueueCheck(q.ports);
+  assert.deepEqual(q.creates, []);
+  assert.equal(q.claimed.has("old"), false);
+  assert.equal((q.claimed.get("dot") as QueueRowUpdate).status, "ignored");
+  assert.equal(r.processed.length, 1);
+});
+
+test("monitor: look-alike within 24 hours is held as possible duplicate unless Repeat: yes", async () => {
+  const q = queuePorts({ comments: [{ id: "c-1", at: "2026-12-07T14:00:00Z" }, { id: "c-2", at: "2026-12-07T14:30:00Z" }, { id: "c-3", text: `${COMMENT_TEXT}\nRepeat: yes` }] });
+  await runQueueCheck(q.ports);
+  assert.equal((q.claimed.get("c-2") as QueueRowUpdate).status, "duplicate");
+  assert.match((q.claimed.get("c-2") as QueueRowUpdate).reason!, /Possible duplicate/);
+  assert.deepEqual(q.creates, ["c-1", "c-3"]);
+});
+
+test("monitor: unknown customer and incomplete comments are held without a write", async () => {
+  const q = queuePorts({ comments: [{ id: "c-1", text: COMMENT_TEXT.replace("Acme Soccer Club", "Acme Socer") }, { id: "c-2", text: "Customer: Acme Soccer Club" }] });
+  await runQueueCheck(q.ports);
+  assert.equal((q.claimed.get("c-1") as QueueRowUpdate).status, "held");
+  assert.equal((q.claimed.get("c-2") as QueueRowUpdate).status, "held");
+  assert.deepEqual(q.creates, []);
+});
+
+test("monitor: wrong subject, missing label or switch off processes nothing", async () => {
+  for (const o of [{ subject: "Something else" }, { labels: [] }, { gate: ["off"] }]) {
+    const q = queuePorts({ comments: [{ id: "c-1" }], ...o });
+    const r = await runQueueCheck(q.ports);
+    assert.equal(r.ran, false);
+    assert.equal(q.claimed.size, 0);
+  }
+});
+
+test("monitor: an uncertain write marks the comment failed and it is never retried", async () => {
+  const q = queuePorts({ comments: [{ id: "c-1" }], createThrows: new IntakeError("conflict", "The write returned an uncertain result and is locked; it will not be retried.") });
+  await runQueueCheck(q.ports);
+  assert.equal((q.claimed.get("c-1") as QueueRowUpdate).status, "failed");
+  await runQueueCheck(q.ports);
+  assert.equal((q.claimed.get("c-1") as QueueRowUpdate).status, "failed");
 });

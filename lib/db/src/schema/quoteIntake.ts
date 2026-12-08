@@ -124,3 +124,45 @@ export const quoteIntakePrintavoHandoffsTable = pgTable(
 );
 
 export type QuoteIntakePrintavoHandoffRow = typeof quoteIntakePrintavoHandoffsTable.$inferSelect;
+
+/**
+ * Voice Quote Queue (Tyler, 2026-12-08). One row per Missive comment the Hub
+ * has claimed from the pinned queue conversation. The primary key is the
+ * comment id, so a comment is processed at most once: the row is inserted
+ * ("processing") BEFORE any work, and a comment is never re-read after that,
+ * even if it is edited. A row left in "processing" after a crash is shown
+ * for manual checking and never retried.
+ */
+export const quoteQueueCommentsTable = pgTable(
+  "quote_queue_comments",
+  {
+    commentId: text("comment_id").primaryKey(),
+    conversationId: text("conversation_id").notNull(),
+    commentCreatedAt: timestamp("comment_created_at", { withTimezone: true }).notNull(),
+    /** processing | created | held | ignored | duplicate | failed */
+    status: text("status").notNull(),
+    reason: text("reason"),
+    /** Look-alike key (customer, style, color, sizes, decoration, due). */
+    fingerprint: text("fingerprint"),
+    intakeId: uuid("intake_id"),
+    intakeReference: text("intake_reference"),
+    draftId: uuid("draft_id"),
+    quoteId: text("quote_id"),
+    visualId: integer("visual_id"),
+    total: text("total"),
+    detail: jsonb("detail"),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("quote_queue_comments_created_idx").on(t.commentCreatedAt)],
+);
+
+/** Single-row monitor state: start marker (no comment before it is ever read) and last check. */
+export const quoteQueueStateTable = pgTable("quote_queue_state", {
+  id: integer("id").primaryKey(),
+  conversationId: text("conversation_id").notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+  lastCheckAt: timestamp("last_check_at", { withTimezone: true }),
+  lastResult: text("last_result"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});

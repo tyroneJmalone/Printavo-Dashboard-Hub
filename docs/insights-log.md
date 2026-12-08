@@ -6,6 +6,21 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 8 — Voice Quote Queue is live in the development Hub
+
+**Decision (yours):** each new comment you write on the Missive conversation "Voice Quote Queue" is approved details for one unsent Printavo quote, created right away with no further approval. The Hub assumes comments from your Missive account are yours.
+
+**How it works:** the development Hub checks that one conversation every 2 minutes (or right away with **Check queue now** on the Quote Intake page). Each check confirms the conversation's title and the TyroneQuote label, then reads only your comments written after monitoring started (Dec 8, 5:21 PM Eastern).
+
+**Comment format** (one garment per comment):
+Customer: (exact Printavo company name) / Contact: (exact contact name) / Job: / Style: (e.g. Gildan 5000) / Color: / Sizes: M 13, L 27 / Decoration: Front, screen print, 2 colors / Due: Dec 18 2026. Optional: Brand:, Production: Dec 16 2026 3pm (default is 2 days before the due date at 5 PM Eastern), Repeat: yes.
+
+**Duplicate protection:** each comment is used once. Editing a comment does nothing. A comment from before monitoring started is never read. A request that matches a quote created in the last 24 hours (same customer, garment, color, sizes, decoration and due date) is held as a "possible duplicate" unless it says "Repeat: yes". At most 10 queue quotes are created per day.
+
+**What gets held (nothing created):** missing details, a customer or contact name that isn't an exact single match in Printavo, reorders, and two garments in one comment. Results and reasons show on the Quote Intake page. Nothing is posted back to Missive.
+
+**Moving to the published app later:** only one Hub may watch the queue, because the development and published Hubs keep separate records and would each create the same quote. The move is: turn the development switch off, publish with the queue enabled for the published Hub, then turn its switch on.
+
 ### Dec 8 — Proposed: one "Voice Quote Queue" conversation (not built yet)
 
 **Your question:** could quote requests come in as individual comments on a single Missive conversation called "Voice Quote Queue", labeled TyroneQuote, with the Hub watching it for new requests and preventing duplicates?

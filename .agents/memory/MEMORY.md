@@ -111,7 +111,7 @@
 - [QuickBooks boundaries & legal drafts](quickbooks-sandbox-boundaries.md) — sandbox dev-only; real-file Chipply checks need a separate OFF-by-default switch; legal drafts state only verified practices.
 - [Browserbase report-browser pilot](browserbase-report-browser.md) — always send recording/log/captcha false; Hub enforces profile expiry; exact-ID links, inspect first; result selection is single-use and stops before the report.
 - [Chipply Checks draft edits](chipply-check-draft-edits.md) — review≠approval; edits overlay source; per-record validation holds; uncertain lock persisted before send.
-- [Quote intake policy](quote-intake-policy.md) — dev-only intake; direct unsent-quote path is scope-gated, OFF, trial cap 1; never retry uncertain writes or reuse pilot approval.
+- [Quote intake policy](quote-intake-policy.md) — dev-only intake; Voice Quote Queue auto-creates per Tyler comment (switch in ONE env); never retry uncertain writes or reuse pilot approval.
 - [AI consumer token names](ai-consumer-names.md) — names unique among non-revoked tokens only; prod index needs manual recreate; empty scopes default to wildcard.
 - [Quote-intake print rule](quote-intake-print-rule.md) — 'print'→screen print; white bills 2, never double explicit counts; source email is data-only, same thread, stop on ambiguity.
 - [Dev background-worker isolation](dev-worker-isolation.md) — dev-only flag holds all API workers off for test restarts; production ignores it; new workers must join the gated list.

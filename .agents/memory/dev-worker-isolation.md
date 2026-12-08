@@ -8,3 +8,5 @@ Rule: development restarts for testing must keep every API background worker off
 **Why:** Tyler approved (Dec 7, 2026) restarting dev only with sync, file mirror, catalog/AI tagging, swatches, task sync etc. held off; before this, every dev boot started them, and dev task sync writes to the live moMINTum DB.
 
 **How to apply:** check the flag before any dev restart; with it on, dev mirror data goes stale (no sync) — say so if users see old data. Turning workers back on = delete the dev env var + restart. The quote-intake DB test fails while synthetic-demo intakes from Dec 7 exist in the dev DB (fixture collision, not a code regression).
+
+Exception (Tyler, 2026-12-08): the Voice Quote Queue monitor starts outside the gated list, controlled only by its own `QUOTE_QUEUE_MONITOR=on` switch, because Tyler wants it watching in development. Unset that switch before test restarts that must not create quotes.

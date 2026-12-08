@@ -16,7 +16,7 @@ try {
         contents: `const blocked=()=>{throw new Error("LIVE SIDE EFFECT BLOCKED IN TEST")};
         const table=new Proxy({}, {get:()=>blocked});
         export const db=new Proxy({}, {get:()=>blocked}); export const pool={query:blocked,connect:blocked};
-        export const aiQuoteDraftsTable=table, quoteIntakeRequestsTable=table, quoteIntakeEventsTable=table;
+        export const aiQuoteDraftsTable=table, quoteIntakeRequestsTable=table, quoteIntakeEventsTable=table, quoteQueueCommentsTable=table, quoteQueueStateTable=table, pvCustomersTable=table, pvContactsTable=table;
         export const requireAdmin=blocked; export const missiveGet=blocked, missiveAccounts=blocked, canReadThread=blocked; export const logger={info(){},warn(){},error(){}}; export const createPgDirectDeps=blocked;`,
       }));
     }}],

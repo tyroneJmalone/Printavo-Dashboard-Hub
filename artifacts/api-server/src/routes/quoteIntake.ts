@@ -7,6 +7,8 @@ import { checkMissiveConversation, MissiveHandoffUnavailable, parseConversationI
 import { checkReadiness, createMockQuoteWriter, reconcileLivePilot, reviewPilot, runHandoff, runLiveHandoff } from "../lib/quoteIntake/printavoHandoff";
 import { createPgHandoffDeps, createPrintavoLiveWriter, createPrintavoPilotReader } from "../lib/quoteIntake/pgHandoff";
 import { createBeercelonaPilot } from "../lib/quoteIntake/pilot";
+import { createPgQueuePorts, queueOverview, runQueueCheck } from "../lib/quoteIntake/quoteQueue";
+import { createPgDirectDeps } from "../lib/quoteIntake/pgDirect";
 
 /**
  * Quote intake review (development only, admin only, synthetic only).
@@ -141,6 +143,27 @@ router.post("/quote-drafts/intake/missive/check", async (req, res) => {
     sendError(res, err, "Failed to check the Missive conversation", req.log.error.bind(req.log));
   } finally {
     missiveChecksInFlight.delete(conversationId);
+  }
+});
+
+/** Voice Quote Queue: processed/held comments and the last check. Reads only the Hub database. */
+router.get("/quote-drafts/intake/queue", async (req, res) => {
+  try {
+    const deps = createPgDirectDeps();
+    res.json({ ...(await queueOverview()), blockers: createPgQueuePorts(deps).gate() });
+  } catch (err) {
+    sendError(res, err, "Failed to load the Voice Quote Queue", req.log.error.bind(req.log));
+  }
+});
+
+/** "Check queue now": the same single check the 2-minute monitor runs (new Tyler comments create quotes). */
+router.post("/quote-drafts/intake/queue/check", async (req, res) => {
+  try {
+    const result = await runQueueCheck(createPgQueuePorts(createPgDirectDeps()));
+    req.log.info({ ran: result.ran, commentsRead: result.commentsRead, processed: result.processed }, "Voice Quote Queue manual check");
+    res.json(result);
+  } catch (err) {
+    sendError(res, err, "The Voice Quote Queue check failed", req.log.error.bind(req.log));
   }
 });
 
