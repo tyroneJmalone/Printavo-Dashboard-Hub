@@ -802,7 +802,7 @@ test("easternDayStart is local midnight in New York", () => {
 
 // ── Monitor loop with fake ports ───────────────────────────────────────────
 
-function queuePorts(o: { posts?: Array<{ id: string; text?: string; at?: string }>; comments?: Array<{ id: string; author?: string; text?: string; at?: string }>; subject?: string; labels?: string[]; gate?: string[]; createThrows?: Error; marker?: string } = {}) {
+function queuePorts(o: { aiRead?: QueueAiReader | null; posts?: Array<{ id: string; text?: string; at?: string }>; comments?: Array<{ id: string; author?: string; text?: string; at?: string }>; subject?: string; labels?: string[]; gate?: string[]; createThrows?: Error; marker?: string } = {}) {
   const claimed = new Map<string, QueueRowUpdate | "processing">();
   const creates: string[] = [];
   const ports: QueuePorts = {
@@ -831,6 +831,7 @@ function queuePorts(o: { posts?: Array<{ id: string; text?: string; at?: string 
       return { outcome: "created", intakeReference: `QI-${creates.length}`, quoteId: `q${creates.length}`, visualId: 40000 + creates.length, status: { id: "23946", name: "Quote" }, statusWarning: null, note: "", total: "471.50", intakeId: `i${creates.length}`, draftId: `d${creates.length}` };
     },
     async intakeFor() { return null; },
+    aiRead: o.aiRead ?? null,
   };
   return { ports, claimed, creates };
 }
@@ -911,4 +912,62 @@ test("monitor: app-added posts (no author) are treated like Tyler's comments, on
   assert.equal(r.processed[0]!.status, "created");
   await runQueueCheck(q.ports);
   assert.deepEqual(q.creates, ["p-1"]);
+});
+
+// ── AI fallback with strict checks (Tyler, 2026-12-08) ─────────────────────
+import { verifyAiReading, type AiReading, type QueueAiReader } from "../src/lib/quoteIntake/queueAiReader";
+
+const ODD_WORDING = "New one for Acme Soccer Club, Pat Rivera is the contact. Call it Spring Kickoff. They want Sport-Tek ST350 tees in Maroon: twenty mediums (20) and thirty larges (30), 50 pieces. Two color print on the front, screen print. Needs to be in hand by Dec 18 2026.";
+const GOOD_READING: AiReading = {
+  customer: "Acme Soccer Club", contact: "Pat Rivera", job: "Spring Kickoff", brand: null, style: "Sport-Tek ST350", color: "Maroon",
+  sizes: [{ sizeText: "mediums", quantity: 20 }, { sizeText: "larges", quantity: 30 }], statedTotal: 50,
+  decoration: { location: "front", method: "screen print", colorCountText: "Two color", inks: [] },
+  customerDueText: "Dec 18 2026", productionDueText: null, garmentCount: 1, isReorder: false, repeatRequested: false, ambiguities: [],
+};
+
+test("AI reading: accepted only when every value is quoted from the request; rewritten into the standard format", () => {
+  const ok = verifyAiReading(ODD_WORDING, GOOD_READING, new Date(NOW), parseProductionDue);
+  assert.ok("canonical" in ok, JSON.stringify(ok));
+  assert.match(ok.canonical, /^Customer: Acme Soccer Club\nContact: Pat Rivera\nJob: Spring Kickoff/);
+  const bad = (patch: Partial<AiReading>) => verifyAiReading(ODD_WORDING, { ...GOOD_READING, ...patch }, new Date(NOW), parseProductionDue);
+  assert.match((bad({ color: "Cardinal" }) as { problem: string }).problem, /not in the request's own words/);
+  assert.match((bad({ sizes: [{ sizeText: "mediums", quantity: 25 }, { sizeText: "larges", quantity: 25 }] }) as { problem: string }).problem, /quantity 25/);
+  assert.match((bad({ statedTotal: 60 }) as { problem: string }).problem, /total 60 is not in the request/);
+  assert.match((bad({ ambiguities: ["maroon or navy"] }) as { problem: string }).problem, /unclear/);
+  assert.match((bad({ garmentCount: 2 }) as { problem: string }).problem, /one garment/);
+  assert.match((bad({ isReorder: true }) as { problem: string }).problem, /Reorders/);
+  assert.match((bad({ customerDueText: "next Friday" }) as { problem: string }).problem, /not in the request/);
+});
+
+test("monitor: unfamiliar wording is read by AI, re-checked by the fixed rules, and marked read by AI", async () => {
+  const q = queuePorts({ comments: [{ id: "c-ai", text: ODD_WORDING }], aiRead: async () => GOOD_READING });
+  const r = await runQueueCheck(q.ports);
+  assert.equal(r.processed[0]!.status, "created", r.processed[0]!.reason ?? "");
+  const row = q.claimed.get("c-ai") as QueueRowUpdate;
+  assert.equal((row.detail as { readBy: string }).readBy, "ai");
+  assert.match((row.detail as { canonical: string }).canonical, /Sizes: M 20, L 30/);
+  assert.match((row.detail as { canonical: string }).canonical, /Decoration: front, screen print, 2 colors/);
+});
+
+test("monitor: AI reading that fails a check is held; AI off holds; policy holds never reach the AI", async () => {
+  let aiCalls = 0;
+  const q = queuePorts({ comments: [{ id: "c-bad", text: ODD_WORDING }], aiRead: async () => { aiCalls++; return { ...GOOD_READING, color: "Navy" }; } });
+  await runQueueCheck(q.ports);
+  assert.equal((q.claimed.get("c-bad") as QueueRowUpdate).status, "held");
+  assert.match((q.claimed.get("c-bad") as QueueRowUpdate).reason!, /AI reading was not accepted/);
+  const off = queuePorts({ comments: [{ id: "c-off", text: ODD_WORDING }] });
+  await runQueueCheck(off.ports);
+  assert.equal((off.claimed.get("c-off") as QueueRowUpdate).status, "held");
+  const policy = queuePorts({ comments: [{ id: "c-sum", text: VOICE_POST.replace("37 total", "40 total") }], aiRead: async () => { aiCalls++; return GOOD_READING; } });
+  await runQueueCheck(policy.ports);
+  assert.equal((policy.claimed.get("c-sum") as QueueRowUpdate).status, "held");
+  assert.equal(aiCalls, 1);
+  assert.deepEqual([...q.creates, ...off.creates, ...policy.creates], []);
+});
+
+test("monitor: an AI error holds the request without a write", async () => {
+  const q = queuePorts({ comments: [{ id: "c-err", text: ODD_WORDING }], aiRead: async () => { throw new Error("timeout"); } });
+  await runQueueCheck(q.ports);
+  assert.equal((q.claimed.get("c-err") as QueueRowUpdate).status, "held");
+  assert.deepEqual(q.creates, []);
 });

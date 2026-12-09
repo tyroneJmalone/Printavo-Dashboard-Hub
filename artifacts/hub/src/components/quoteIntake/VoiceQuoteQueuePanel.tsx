@@ -21,6 +21,7 @@ interface QueueRow {
   intakeReference: string | null;
   visualId: number | null;
   total: string | null;
+  detail: { readBy?: "rules" | "ai"; accepted?: boolean; canonical?: string } | null;
 }
 interface QueueOverview {
   conversationId: string;
@@ -64,7 +65,7 @@ export function VoiceQuoteQueuePanel() {
           <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Voice Quote Queue</div>
           <p className="text-xs text-slate-400 mt-1">
             Each new comment Tyler writes on the Missive conversation “Voice Quote Queue” creates one unsent Printavo quote right away.
-            Checked every 2 minutes. Each comment is used once; edits are not re-read. Anything unclear is held, not guessed.
+            Checked every 2 minutes. Each comment is used once; edits are not re-read. Unfamiliar wording is read by AI and every value is checked against the original words; anything unclear is held, not guessed.
           </p>
         </div>
         <Button onClick={() => check.mutate()} disabled={check.isPending || !on} className="bg-[#059669] hover:bg-[#047857] text-white shrink-0">
@@ -98,7 +99,10 @@ export function VoiceQuoteQueuePanel() {
                 {data.rows.map((r) => (
                   <tr key={r.commentId} className="border-t border-slate-800 align-top">
                     <td className="py-1.5 pr-3 text-slate-400 whitespace-nowrap">{new Date(r.commentCreatedAt).toLocaleString()}</td>
-                    <td className={`py-1.5 pr-3 ${STATUS[r.status].cls}`}>{STATUS[r.status].label}</td>
+                    <td className={`py-1.5 pr-3 ${STATUS[r.status].cls}`}>
+                      {STATUS[r.status].label}
+                      {r.detail?.readBy === "ai" && <span className="ml-1.5 rounded border border-sky-500/30 bg-sky-500/10 px-1 text-[10px] text-sky-300">Read by AI</span>}
+                    </td>
                     <td className="py-1.5 text-slate-300">
                       <span className="flex flex-col gap-0.5">
                         {(r.intakeId || r.visualId) && (
@@ -109,6 +113,12 @@ export function VoiceQuoteQueuePanel() {
                           </span>
                         )}
                         {r.reason && <span className="text-slate-400">{r.reason}</span>}
+                        {r.detail?.canonical && (
+                          <details>
+                            <summary className="cursor-pointer text-slate-500">How the Hub read it</summary>
+                            <pre className="mt-1 whitespace-pre-wrap text-slate-400">{r.detail.canonical}</pre>
+                          </details>
+                        )}
                       </span>
                     </td>
                   </tr>

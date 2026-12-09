@@ -6,6 +6,23 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 8 — Voice Quote Queue adapts to varied wording (AI fallback with strict checks)
+
+**Your point:** we'll aim for a consistent format, but the wording and terms will vary, so the Hub needs to learn and adapt.
+
+**Your choice (out of three options):** an AI fallback with strict checks. The other options were "hold and teach" (unfamiliar wording is held until I add it to the rules) and "AI fallback plus a one-click OK."
+
+**How it works:**
+1. The fixed rules read the request first. They are predictable and handle every format we've seen.
+2. If they can't read it, AI reads it. The AI must copy each detail exactly from your words: customer, contact, job, style, color, each size and quantity, decoration, and dates.
+3. The Hub checks each copied detail against your original text. Quantities and totals must appear in it, the sizes must add up, and the dates are read by the Hub itself, not the AI.
+4. The result is rewritten into the standard format and run through the normal checks again: exact customer and contact match, duplicate hold, and the daily limit.
+5. If any check fails, the request is held with the reason. Reorders, sizes that don't add up and more than one garment are always held; AI is never used to get around those holds.
+
+Quotes read this way show **"Read by AI"** in the queue panel, with a "How the Hub read it" view. When a new wording keeps coming up, it gets added to the fixed rules, so the AI step is needed less over time.
+
+**Live check (nothing created):** two differently worded Beercelona requests were read correctly. One was a single sentence ("12 smalls, 25 larges … In-hands January 17, 2027"). The other used "Item / Breakdown: M x 10 / Print / Needed by".
+
 ### Dec 8 — Voice Quote Queue now reads assistant posts; first quote created (#24135)
 
 Your first request (Pickleball, 8:06 PM) didn't create a quote at first. Your voice assistant adds requests to Missive as "posts" (app-added items), and the Hub only watched typed comments. The assistant's wording was also different from the format the Hub expected.

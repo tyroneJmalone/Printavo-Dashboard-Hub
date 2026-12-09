@@ -8,6 +8,7 @@ import { ownWords, parseCommentFields, parseDueDate, type ConnectorComment } fro
 import { createMissiveReader, type MissiveReader, type OwnerAccount } from "./missiveReader";
 import { QUOTE_INTAKE_OWNER_EMAIL } from "./missiveHandoff";
 import { IntakeError } from "./types";
+import { aiReadQueueRequest, verifyAiReading, type QueueAiReader } from "./queueAiReader";
 
 /**
  * Voice Quote Queue (Tyler, 2026-12-08).
@@ -263,6 +264,8 @@ export interface QueuePorts {
   recentLookalike(fingerprint: string, since: Date, exceptCommentId: string): Promise<{ commentId: string; visualId: number | null; intakeReference: string | null } | null>;
   resolveCustomer(customerName: string, contactName: string): Promise<{ selected: AiQuoteCustomerCandidate } | { problem: string }>;
   create(args: Parameters<typeof createFromQueueComment>[1]): ReturnType<typeof createFromQueueComment>;
+  /** AI fallback for wording the fixed rules cannot read (null = off). */
+  aiRead: QueueAiReader | null;
   /** After a refusal, the intake created for this comment (if any), for the record. */
   intakeFor(commentId: string): Promise<{ id: string; reference: string; draftId: string | null } | null>;
 }
@@ -324,12 +327,31 @@ async function processOne(ports: QueuePorts, owner: OwnerAccount, comment: Conne
   if (comment.kind !== "post" && (!comment.authorUserId || comment.authorUserId !== owner.userId)) {
     return { status: "ignored", reason: "Not written by Tyler's Missive user; only Tyler's comments create quotes." };
   }
-  const parsed = parseQueueComment(comment.text, now);
-  if (!parsed.input) return { status: "held", reason: parsed.problems.join(" ") || "Empty comment." };
+  let parsed = parseQueueComment(comment.text, now);
+  let readBy: "rules" | "ai" = "rules";
+  let aiCanonical: string | null = null;
+  if (!parsed.input) {
+    // Policy holds are final; the AI fallback only helps with unfamiliar wording.
+    const policyHold = parsed.problems.some((p) => /Reorders|add up to|one garment|More than one style/i.test(p));
+    if (policyHold || !ports.aiRead) return { status: "held", reason: parsed.problems.join(" ") || "Empty comment." };
+    const ai = await readWithAi(ports.aiRead, comment.text, now);
+    if ("problem" in ai) {
+      return { status: "held", reason: `The fixed rules could not read it (${parsed.problems.join(" ")}) and the AI reading was not accepted: ${ai.problem}`.slice(0, 1000), detail: { readBy: "ai", accepted: false } };
+    }
+    const second = parseQueueComment(ai.canonical, now);
+    if (!second.input) return { status: "held", reason: `AI reading did not pass the standard checks: ${second.problems.join(" ")}`.slice(0, 1000), detail: { readBy: "ai", accepted: false, canonical: ai.canonical } };
+    // Keep the original words on the intake record; the canonical rewrite goes in the queue row.
+    const secondInput = second.input;
+    parsed = { ...second, input: { ...secondInput, instruction: ownWords(comment.text).slice(0, 2000) }, repeatOk: ai.repeatOk };
+    readBy = "ai";
+    aiCanonical = ai.canonical;
+  }
+  const parsedInput = parsed.input;
+  if (!parsedInput) return { status: "held", reason: parsed.problems.join(" ") || "Empty comment." };
   const resolved = await ports.resolveCustomer(parsed.customerName!, parsed.contactName!);
   if ("problem" in resolved) return { status: "held", reason: resolved.problem };
   const selected = resolved.selected;
-  const fingerprint = queueFingerprint(selected.customerId, parsed.input);
+  const fingerprint = queueFingerprint(selected.customerId, parsedInput);
   if (!parsed.repeatOk) {
     const twin = await ports.recentLookalike(fingerprint, new Date(now.getTime() - LOOKALIKE_WINDOW_MS), comment.id);
     if (twin) {
@@ -337,7 +359,7 @@ async function processOne(ports: QueuePorts, owner: OwnerAccount, comment: Conne
     }
   }
   const input: DirectPreviewInput = {
-    ...parsed.input,
+    ...parsedInput,
     requestRef: `queue:${comment.id}`.slice(0, 120),
     customer: { printavoCustomerId: selected.customerId, name: selected.companyName },
     contact: { printavoContactId: selected.contactId!, name: selected.contactName! },
@@ -347,7 +369,7 @@ async function processOne(ports: QueuePorts, owner: OwnerAccount, comment: Conne
     if (out.outcome === "duplicate") return { status: "duplicate", fingerprint, reason: out.note, intakeId: out.intakeId, intakeReference: out.intakeReference, draftId: out.draftId, quoteId: out.quoteId, visualId: out.visualId };
     return {
       status: "created", fingerprint, reason: out.statusWarning, intakeId: out.intakeId, intakeReference: out.intakeReference, draftId: out.draftId,
-      quoteId: out.quoteId, visualId: out.visualId, total: out.total ?? null, detail: { status: out.status, note: out.note },
+      quoteId: out.quoteId, visualId: out.visualId, total: out.total ?? null, detail: { status: out.status, note: out.note, readBy, ...(aiCanonical ? { canonical: aiCanonical } : {}) },
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
@@ -358,6 +380,16 @@ async function processOne(ports: QueuePorts, owner: OwnerAccount, comment: Conne
       fingerprint, reason: message.slice(0, 1000),
       intakeId: intake?.id ?? null, intakeReference: intake?.reference ?? null, draftId: intake?.draftId ?? null,
     };
+  }
+}
+
+async function readWithAi(aiRead: QueueAiReader, text: string, now: Date): Promise<{ canonical: string; repeatOk: boolean } | { problem: string }> {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(now);
+  try {
+    const reading = await aiRead(ownWords(text), today);
+    return verifyAiReading(ownWords(text), reading, now, parseProductionDue);
+  } catch (err) {
+    return { problem: `the AI reading failed (${err instanceof Error ? err.message.slice(0, 200) : "unknown error"}).` };
   }
 }
 
@@ -423,6 +455,7 @@ export function createPgQueuePorts(directDeps: DirectDeps): QueuePorts {
       }
     },
     create: (args) => createFromQueueComment(directDeps, args),
+    aiRead: aiReadQueueRequest,
     async intakeFor(commentId) {
       const { rows } = await pool.query<{ id: string; reference: string; draft_id: string | null }>(
         "SELECT id, reference, draft_id FROM quote_intake_requests WHERE source_kind = 'queue_comment' AND source_ref = $1 LIMIT 1", [commentId]);
