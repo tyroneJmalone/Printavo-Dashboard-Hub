@@ -498,6 +498,7 @@ test("Soccer Palooza voice payload: complete on first hand-in, one draft, replay
 // Printavo handoff (mock writer only).
 import "./quoteIntakePrintavoHandoff.test";
 import "./quoteIntakeLabelTrigger.test";
+import "./quoteIntakeCustomerEmail.test";
 
 // ── Mint print rule + source-email data (mock only) ─────────────────────────
 import { applyPrintRule } from "../src/lib/quoteIntake/printRule";

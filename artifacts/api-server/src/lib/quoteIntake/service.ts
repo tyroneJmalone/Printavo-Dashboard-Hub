@@ -8,8 +8,11 @@ import {
   mergeRequest,
   permissionLikePhrases,
 } from "./evaluate";
+import type { CustomerEmailLookup } from "./customerEmailLookup";
 import {
   IntakeError,
+  type CustomerLookupSummary,
+  type RefCustomer,
   type AnswerIntakeInput,
   type IntakeFields,
   type IntakeRecord,
@@ -33,6 +36,21 @@ export interface IntakeServiceDeps {
   now?: () => Date;
   newId?: () => string;
   newReference?: () => string;
+  /**
+   * Exact lookup by the original customer email (read-only). Runs before the
+   * intake asks which customer it is. Absent = old behavior (name only).
+   */
+  customerEmail?: (email: string, now: Date) => Promise<CustomerEmailLookup>;
+}
+
+const normName = (v: string | null | undefined) => (v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+
+function summarize(l: CustomerEmailLookup, resolvedCustomerId: string | null, at: Date): CustomerLookupSummary {
+  return {
+    status: l.status, email: l.email, reason: l.status === "unverified" ? l.reason : null, message: l.message, mirrorAsOf: l.mirrorAsOf,
+    choices: l.status === "choices" ? l.choices : l.status === "matched" ? [l.choice] : [],
+    resolvedCustomerId, checkedAt: at.toISOString(),
+  };
 }
 
 export type IntakeOutcome = {
@@ -57,16 +75,19 @@ export function createIntakeService(deps: IntakeServiceDeps) {
     record: IntakeRecord,
     actor: string,
     messageRef: string | null,
+    senderProblem?: SourceVerification["senderProblem"],
   ): Promise<{ record: IntakeRecord; draftAction: IntakeOutcome["draftAction"] }> {
+    const looked = await lookupByEmail(tx, record, actor, messageRef, senderProblem);
+    record = looked.record;
     const request = record.request;
-    const customers = await deps.reference.findCustomers(request.customer.name, request.customer.customerId);
+    const customers = looked.customers ?? await deps.reference.findCustomers(request.customer.name, request.customer.customerId);
     const exact = customers.filter((c) => c.exact);
     const priorJobs =
       request.reorder.isReorder && request.reorder.priorJobRef && exact.length === 1
         ? await deps.reference.findPriorJobs(exact[0]!.customerId, request.reorder.priorJobRef)
         : null;
     const evaluation = evaluate(request, customers, priorJobs);
-    const missing: MissingItem[] = [...evaluation.missing];
+    const missing: MissingItem[] = evaluation.missing.map((m) => (m.code === "customer" && looked.question ? looked.question : m));
 
     // A Hub approval stays valid only for the exact customer, prior job and changes it was given for.
     let approval = record.approval;
@@ -138,6 +159,56 @@ export function createIntakeService(deps: IntakeServiceDeps) {
     return { record: next, draftAction };
   }
 
+  /**
+   * Before asking "which customer?": the exact original customer email
+   * (primary or secondary contact). One current match fills the customer; more
+   * than one, a verified zero, or an unverified lookup becomes a specific
+   * question. The requester's own customer name is never overridden.
+   */
+  async function lookupByEmail(
+    tx: IntakeTx, record: IntakeRecord, actor: string, messageRef: string | null, senderProblem?: SourceVerification["senderProblem"],
+  ): Promise<{ record: IntakeRecord; customers: RefCustomer[] | null; question: MissingItem | null }> {
+    const req = record.request;
+    const email = req.contact.email;
+    if (!deps.customerEmail || req.customer.customerId || (!email && !senderProblem)) return { record, customers: null, question: null };
+    const at = now();
+    const lookup: CustomerEmailLookup = email
+      ? await deps.customerEmail(email, at)
+      : { status: "unverified", email: null, reason: senderProblem!.reason, mirrorAsOf: null, message: senderProblem!.detail };
+    const pick = (c: { customerId: string; customerName: string; contactName: string; contactId: string }) => {
+      const next: IntakeRecord = structuredClone(record);
+      next.request.customer = { name: c.customerName, customerId: c.customerId };
+      if (!next.request.contact.name) next.request.contact.name = c.contactName;
+      next.request.customerLookup = summarize(lookup, c.customerId, at);
+      const customers: RefCustomer[] = [{ customerId: c.customerId, name: c.customerName, exact: true, contacts: [{ name: c.contactName, email: email ?? "" }] }];
+      return { record: next, customers, question: null };
+    };
+    let result: { record: IntakeRecord; customers: RefCustomer[] | null; question: MissingItem | null };
+    if (req.customer.name) {
+      // The requester named a customer: only an exact same-name email match may add its id.
+      const options = lookup.status === "matched" ? [lookup.choice] : lookup.status === "choices" ? lookup.choices : [];
+      const same = options.filter((c) => normName(c.customerName) === normName(req.customer.name));
+      if (same.length !== 1) return { record, customers: null, question: null };
+      result = pick(same[0]!);
+    } else if (lookup.status === "matched") {
+      result = pick(lookup.choice);
+    } else {
+      const next: IntakeRecord = { ...record, request: { ...req, customerLookup: summarize(lookup, null, at) } };
+      const message = lookup.status === "choices"
+        ? `${lookup.message} Reply with the exact customer name.`
+        : lookup.status === "none"
+          ? `${lookup.message} Reply with a different email address for this customer, or say whether a new Printavo customer profile should be created for ${lookup.email}. Nothing is created until you decide.`
+          : `${lookup.message} Which customer (company or organization) is this for?`;
+      result = { record: next, customers: null, question: { code: lookup.status === "choices" ? "customer_ambiguous" : "customer", message, answerableByEmail: true } };
+    }
+    const prev = record.request.customerLookup;
+    const summary = result.record.request.customerLookup!;
+    if (!prev || prev.status !== summary.status || prev.email !== summary.email || prev.resolvedCustomerId !== summary.resolvedCustomerId) {
+      await tx.addEvent(record.id, { kind: "customer_email_lookup", messageRef: null, actor, detail: { cause: messageRef, ...summary } });
+    }
+    return result;
+  }
+
   async function noticeIfPermissionLike(tx: IntakeTx, intakeId: string, text: string | undefined, actor: string, ref: string) {
     const phrases = permissionLikePhrases(text);
     if (phrases.length === 0) return;
@@ -200,7 +271,7 @@ export function createIntakeService(deps: IntakeServiceDeps) {
           detail: { sourceKind: input.source.kind, ...(verification ? { verification } : {}) },
         });
         await noticeIfPermissionLike(tx, inserted.id, input.referenceText, actor, messageRef);
-        const settled = await settle(tx, inserted, actor, messageRef);
+        const settled = await settle(tx, inserted, actor, messageRef, verification?.senderProblem);
         const saved = await tx.update(settled.record);
         return { outcome: "created", intake: saved, draftAction: settled.draftAction };
       });

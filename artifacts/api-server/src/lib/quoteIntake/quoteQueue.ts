@@ -9,6 +9,7 @@ import { createMissiveReader, type MissiveReader, type OwnerAccount } from "./mi
 import { QUOTE_INTAKE_OWNER_EMAIL } from "./missiveHandoff";
 import { IntakeError } from "./types";
 import { aiReadQueueRequest, verifyAiReading, type QueueAiReader } from "./queueAiReader";
+import { createPgCustomerEmailPort, lookupCustomerByEmail, normalizeEmail, type CustomerEmailLookup } from "./customerEmailLookup";
 
 /**
  * Voice Quote Queue (Tyler, 2026-12-08).
@@ -51,6 +52,7 @@ const norm = (v: string | null | undefined) => (v ?? "").trim().replace(/\s+/g, 
 export const QUEUE_COMMENT_FORMAT = [
   "Customer: <exact Printavo company name>",
   "Contact: <exact contact name on that customer>",
+  "Email: <customer's email>   (instead of Customer/Contact: looked up exactly in Printavo)",
   "Job: <quote nickname>",
   "Brand: <brand>   (optional when the style line starts with the brand)",
   "Style: <style number>",
@@ -66,6 +68,8 @@ export interface QueueParse {
   input: Omit<DirectPreviewInput, "customer" | "contact" | "requestRef"> | null;
   customerName: string | null;
   contactName: string | null;
+  /** Customer email given in the comment; looked up exactly when names are missing. */
+  contactEmail: string | null;
   repeatOk: boolean;
   problems: string[];
 }
@@ -184,8 +188,9 @@ export function parseQueueComment(text: string, now: Date): QueueParse {
   const d = fields.decorations?.[0];
   const customerName = fields.customer?.name ?? null;
   const contactName = fields.contact?.name ?? null;
-  if (!customerName) problems.push("Missing: Customer.");
-  if (!contactName) problems.push("Missing: Contact.");
+  const contactEmail = fields.contact?.email ? normalizeEmail(fields.contact.email) : null;
+  if (!customerName && !contactEmail) problems.push("Missing: Customer.");
+  if (!contactName && !contactEmail) problems.push("Missing: Contact.");
   if (!fields.shortJobName) problems.push("Missing: Job (quote nickname).");
   if (!g?.style) problems.push("Missing: Style.");
   if (!g?.color) problems.push("Missing: Color.");
@@ -200,7 +205,7 @@ export function parseQueueComment(text: string, now: Date): QueueParse {
     const iso = parseProductionDue(productionLine, now);
     if (iso) productionDueAt = iso; else problems.push(`Could not read the production due time "${productionLine.slice(0, 60)}" (use e.g. "Dec 13 2026 5pm").`);
   }
-  if (problems.length) return { input: null, customerName, contactName, repeatOk, problems };
+  if (problems.length) return { input: null, customerName, contactName, contactEmail, repeatOk, problems };
   const split = brandLine ? { brand: brandLine, style: g!.style! } : splitBrand(g!.style!);
   return {
     input: {
@@ -211,7 +216,7 @@ export function parseQueueComment(text: string, now: Date): QueueParse {
       decorations: [{ location: d!.location!, method: d!.method!, ...(d!.colorCount ? { colorCount: d!.colorCount } : {}), ...(d!.inks?.length ? { inks: d!.inks } : {}), ...(d!.details ? { details: d!.details } : {}) }],
       instruction: own.slice(0, 2000),
     },
-    customerName, contactName, repeatOk, problems: [],
+    customerName, contactName, contactEmail, repeatOk, problems: [],
   };
 }
 
@@ -263,6 +268,10 @@ export interface QueuePorts {
   /** A quote created from the queue with this fingerprint at/after `since`, if any. */
   recentLookalike(fingerprint: string, since: Date, exceptCommentId: string): Promise<{ commentId: string; visualId: number | null; intakeReference: string | null } | null>;
   resolveCustomer(customerName: string, contactName: string): Promise<{ selected: AiQuoteCustomerCandidate } | { problem: string }>;
+  /** Exact, read-only lookup of a customer email (primary and secondary contacts). Null = not available. */
+  lookupEmail: ((email: string, now: Date) => Promise<CustomerEmailLookup>) | null;
+  /** Verifies exact customer and contact ids in the Printavo mirror. */
+  resolveIds(customerId: string, contactId: string, customerName: string, contactName: string): Promise<{ selected: AiQuoteCustomerCandidate } | { problem: string }>;
   create(args: Parameters<typeof createFromQueueComment>[1]): ReturnType<typeof createFromQueueComment>;
   /** AI fallback for wording the fixed rules cannot read (null = off). */
   aiRead: QueueAiReader | null;
@@ -348,8 +357,33 @@ async function processOne(ports: QueuePorts, owner: OwnerAccount, comment: Conne
   }
   const parsedInput = parsed.input;
   if (!parsedInput) return { status: "held", reason: parsed.problems.join(" ") || "Empty comment." };
-  const resolved = await ports.resolveCustomer(parsed.customerName!, parsed.contactName!);
-  if ("problem" in resolved) return { status: "held", reason: resolved.problem };
+  let resolved: { selected: AiQuoteCustomerCandidate } | { problem: string };
+  let emailLookup: CustomerEmailLookup | null = null;
+  if (parsed.customerName && parsed.contactName) {
+    resolved = await ports.resolveCustomer(parsed.customerName, parsed.contactName);
+  } else {
+    // No names: the exact customer email decides, or the comment is held with the reason.
+    if (!parsed.contactEmail || !ports.lookupEmail) return { status: "held", reason: "Missing: Customer and Contact (or a customer email to look up)." };
+    emailLookup = await ports.lookupEmail(parsed.contactEmail, now);
+    const lookupDetail = { readBy, ...(aiCanonical ? { canonical: aiCanonical } : {}), customerLookup: emailLookup };
+    if (emailLookup.status !== "matched") {
+      const next = emailLookup.status === "choices"
+        ? " Post it again with Customer: and Contact: lines for the right one."
+        : emailLookup.status === "none"
+          ? " Post it again with a different email address, or with Customer: and Contact: lines. If this is a new customer, a Printavo profile must be created first; the Hub did not create one."
+          : " Post it again with Customer: and Contact: lines.";
+      return { status: "held", reason: `${emailLookup.message}${next} Nothing was created.`.slice(0, 1000), detail: lookupDetail };
+    }
+    const c = emailLookup.choice;
+    if (parsed.customerName && norm(parsed.customerName) !== norm(c.customerName)) {
+      return { status: "held", reason: `The comment names "${parsed.customerName}" but ${emailLookup.email} belongs to ${c.customerName}. Nothing was created.`, detail: lookupDetail };
+    }
+    if (parsed.contactName && norm(parsed.contactName) !== norm(c.contactName)) {
+      return { status: "held", reason: `The comment names contact "${parsed.contactName}" but ${emailLookup.email} belongs to ${c.contactName}. Nothing was created.`, detail: lookupDetail };
+    }
+    resolved = await ports.resolveIds(c.customerId, c.contactId, c.customerName, c.contactName);
+  }
+  if ("problem" in resolved) return { status: "held", reason: resolved.problem, ...(emailLookup ? { detail: { readBy, customerLookup: emailLookup } } : {}) };
   const selected = resolved.selected;
   const fingerprint = queueFingerprint(selected.customerId, parsedInput);
   if (!parsed.repeatOk) {
@@ -369,7 +403,7 @@ async function processOne(ports: QueuePorts, owner: OwnerAccount, comment: Conne
     if (out.outcome === "duplicate") return { status: "duplicate", fingerprint, reason: out.note, intakeId: out.intakeId, intakeReference: out.intakeReference, draftId: out.draftId, quoteId: out.quoteId, visualId: out.visualId };
     return {
       status: "created", fingerprint, reason: out.statusWarning, intakeId: out.intakeId, intakeReference: out.intakeReference, draftId: out.draftId,
-      quoteId: out.quoteId, visualId: out.visualId, total: out.total ?? null, detail: { status: out.status, note: out.note, readBy, ...(aiCanonical ? { canonical: aiCanonical } : {}) },
+      quoteId: out.quoteId, visualId: out.visualId, total: out.total ?? null, detail: { status: out.status, note: out.note, readBy, ...(aiCanonical ? { canonical: aiCanonical } : {}), ...(emailLookup ? { customerLookup: emailLookup } : {}) },
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
@@ -402,6 +436,7 @@ const liveReader = () => (reader ??= createMissiveReader({ get: missiveGet, acco
 
 export function createPgQueuePorts(directDeps: DirectDeps): QueuePorts {
   const t = quoteQueueCommentsTable;
+  const emailPort = createPgCustomerEmailPort();
   return {
     now: () => new Date(),
     gate: () => queueGateBlockers(directDeps),
@@ -435,6 +470,17 @@ export function createPgQueuePorts(directDeps: DirectDeps): QueuePorts {
         .where(and(eq(t.fingerprint, fingerprint), eq(t.status, "created"), gte(t.claimedAt, since), sql`${t.commentId} <> ${exceptCommentId}`))
         .orderBy(desc(t.claimedAt)).limit(1);
       return r ?? null;
+    },
+    lookupEmail: (email, now) => lookupCustomerByEmail(emailPort, email, now),
+    async resolveIds(customerId, contactId, customerName, contactName) {
+      const candidate: AiQuoteCustomerCandidate = { customerId, companyName: customerName, contactId, contactName, contactEmail: null, matchType: "exact" };
+      try {
+        const verified = await directDeps.verifyCustomer(candidate);
+        if (!verified || verified.customerId !== customerId || verified.contactId !== contactId) return { problem: "The customer and contact could not be verified in the Printavo mirror." };
+        return { selected: verified };
+      } catch (err) {
+        return { problem: err instanceof Error ? err.message : "The customer could not be verified." };
+      }
     },
     async resolveCustomer(customerName, contactName) {
       const customers = await db.select({ id: pvCustomersTable.printavoId, name: pvCustomersTable.companyName }).from(pvCustomersTable)

@@ -3,11 +3,13 @@ import type { IntakeService, IntakeOutcome } from "./service";
 import {
   IntakeError,
   type AnswerIntakeInput,
+  type CustomerLookupSummary,
   type IntakeFields,
   type SourceVerification,
   type SubmitIntakeInput,
 } from "./types";
 import { commentPointsToEmail, useSourceEmail, type EmailSource } from "./emailFacts";
+import { originalSender } from "./customerEmailLookup";
 
 /**
  * Missive → quote intake (development only).
@@ -315,6 +317,8 @@ export interface CommentResult {
   message: string | null;
   /** Whether details came from the customer's email (data only), and why or why not. */
   emailData: { used: boolean; reason: string; messageIds: string[]; fields: string[] } | null;
+  /** Exact lookup of the original customer email, when the intake ran one. */
+  customerLookup: CustomerLookupSummary | null;
 }
 
 export interface ConversationCheck {
@@ -362,6 +366,7 @@ export async function processConversation(args: {
       unreadable: [],
       message: null,
       emailData: null,
+      customerLookup: null,
     };
     if (decision.kind === "ignored") {
       results.push({ ...base, reason: IGNORE_REASON_TEXT[decision.reason] });
@@ -391,6 +396,19 @@ export async function processConversation(args: {
       } else {
         base.emailData = { used: false, reason: use.reason, messageIds: [], fields: [] };
       }
+      // Before the intake asks "which customer?": the ORIGINAL customer sender
+      // (never the teammate who forwarded it), for the exact email lookup.
+      if (decision.kind === "request" && !parsed.fields.customer?.name && !parsed.fields.contact?.email) {
+        const messages = await args.emailSource.loadMessages(args.conversationId, comment.createdAt);
+        const teammates = (await args.emailSource.teammateAddresses?.().catch(() => [] as string[])) ?? [];
+        const sender = originalSender(messages, [...teammates, args.owner.email.toLowerCase()]);
+        if ("email" in sender) {
+          parsed.fields.contact = { ...parsed.fields.contact, email: sender.email };
+          verification.originalSender = sender;
+        } else {
+          verification.senderProblem = { reason: sender.problem === "multiple_senders" ? "multiple_senders" : "missing_sender", detail: sender.detail };
+        }
+      }
     }
     try {
       let outcome: IntakeOutcome;
@@ -418,6 +436,7 @@ export async function processConversation(args: {
         intakeId: outcome.intake.id,
         draftAction: outcome.draftAction,
         unreadable: parsed.unreadable,
+        customerLookup: outcome.intake.request.customerLookup ?? null,
         message: outcome.outcome === "duplicate" && decision.kind === "request"
           ? `This conversation already has ${outcome.intake.reference}. Add details as a comment that includes ${outcome.intake.reference}.`
           : null,

@@ -70,6 +70,8 @@ export interface EmailSource {
   extract: EmailFactsExtractor;
   /** Domains that belong to the shop (never treated as the customer). */
   internalDomains: string[];
+  /** Shop teammate addresses (any domain); never treated as the customer, e.g. whoever forwarded the email. */
+  teammateAddresses?(): Promise<string[]>;
 }
 
 export type EmailUse =

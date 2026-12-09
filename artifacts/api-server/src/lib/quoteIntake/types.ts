@@ -149,6 +149,20 @@ export interface IntakeRequest {
   reorder: { isReorder: boolean; priorJobRef: string | null; sameAsBefore: boolean | null; changes: string[] };
   /** Reference-only text snippets with their source ref. */
   referenceNotes: Array<{ ref: string; text: string }>;
+  /** Latest exact customer lookup by the original customer email (read-only; see customerEmailLookup.ts). */
+  customerLookup?: CustomerLookupSummary;
+}
+
+export interface CustomerLookupSummary {
+  status: "matched" | "choices" | "none" | "unverified";
+  email: string | null;
+  reason: string | null;
+  message: string;
+  mirrorAsOf: string | null;
+  choices: Array<{ customerId: string; customerName: string; contactId: string; contactName: string; role: "primary" | "secondary" }>;
+  /** Set when the lookup itself chose the customer (matched, or a choice named exactly in an answer). */
+  resolvedCustomerId: string | null;
+  checkedAt: string;
 }
 
 export interface MissingItem {
@@ -239,7 +253,8 @@ export interface IntakeEvent {
     | "pilot_created" | "pilot_reviewed" | "printavo_live_created" | "printavo_live_rejected" | "printavo_live_unknown"
     | "pilot_status_readback" | "pilot_reconciled" | "pilot_reconcile_unresolved"
     | "direct_requested" | "direct_duplicate" | "direct_preview" | "direct_create_refused" | "direct_create_authorized" | "direct_created"
-    | "direct_rejected" | "direct_unknown" | "direct_status_readback" | "direct_totals_readback" | "direct_reconciled" | "direct_reconcile_unresolved";
+    | "direct_rejected" | "direct_unknown" | "direct_status_readback" | "direct_totals_readback" | "direct_reconciled" | "direct_reconcile_unresolved"
+    | "customer_email_lookup";
   messageRef: string | null;
   actor: string;
   detail: Record<string, unknown> | null;
@@ -268,6 +283,10 @@ export interface SourceVerification {
    * remains the only authorization.
    */
   emailData?: EmailDataProvenance;
+  /** Why the original customer sender could not be identified (email-led requests only). */
+  senderProblem?: { reason: "missing_sender" | "multiple_senders"; detail: string };
+  /** How the original customer sender was found (email-led requests only). */
+  originalSender?: { email: string; via: "direct" | "forwarded" };
 }
 
 export interface EmailDataProvenance {

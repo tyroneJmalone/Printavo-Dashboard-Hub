@@ -6,6 +6,22 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 9 — Quote intake now recognizes customers by their email address
+
+**What changed (development Hub only):** When a quote request starts from a customer email, the Hub now checks the customer's own email address against every Printavo contact (main and additional contacts) before asking "which customer is this?". If a teammate forwarded the email, the Hub reads the original sender inside the forwarded message and never uses the teammate's address. Voice requests (and the Voice Quote Queue, with an "Email:" line) use the same check.
+
+**The rules:**
+- Exact address only. Capital letters and stray spaces are ignored, but nothing "close" counts (no partial addresses, no same-company guesses).
+- One customer and contact found: the Hub uses it and skips the question.
+- More than one found: the Hub lists them and asks which one.
+- None found: the Hub asks for a different address, or whether a new Printavo profile should be created. It never creates one itself.
+- "None found" is only said when the Hub's copy of the Printavo customer list is fresh (refreshed within about a day). If the list is old, the only match is a contact that has since disappeared from Printavo, the sender can't be identified, or the lookup fails, the Hub says it could not confirm and asks the normal question.
+- A customer name you give yourself always wins; the email can only confirm it.
+
+**Why "fresh" matters:** a false "no match" would invite creating a duplicate customer profile. Printavo doesn't mark contacts as active or inactive, so "inactive" here means "no longer in Printavo's latest list".
+
+**Caveat in development:** the development Hub's background sync is switched off for testing, so its customer list is two days old. Every "none found" there shows as "could not confirm" until a refresh runs.
+
 ### Dec 8 — Voice Quote Queue adapts to varied wording (AI fallback with strict checks)
 
 **Your point:** we'll aim for a consistent format, but the wording and terms will vary, so the Hub needs to learn and adapt.

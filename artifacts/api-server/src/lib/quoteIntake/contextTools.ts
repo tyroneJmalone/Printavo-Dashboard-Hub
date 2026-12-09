@@ -40,6 +40,7 @@ export function intakeToolResult(result: IntakeOutcome) {
         }
       : null,
     clarificationPreview: intake.clarificationPreview,
+    customerLookup: intake.request.customerLookup ?? null,
     draftId: intake.draftId,
     draftAction: result.draftAction,
     intakeUrl: `${base}/ai-quotes/intake/${intake.id}`,

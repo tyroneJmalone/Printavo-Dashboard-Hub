@@ -802,7 +802,7 @@ test("easternDayStart is local midnight in New York", () => {
 
 // ── Monitor loop with fake ports ───────────────────────────────────────────
 
-function queuePorts(o: { aiRead?: QueueAiReader | null; posts?: Array<{ id: string; text?: string; at?: string }>; comments?: Array<{ id: string; author?: string; text?: string; at?: string }>; subject?: string; labels?: string[]; gate?: string[]; createThrows?: Error; marker?: string } = {}) {
+function queuePorts(o: { aiRead?: QueueAiReader | null; posts?: Array<{ id: string; text?: string; at?: string }>; comments?: Array<{ id: string; author?: string; text?: string; at?: string }>; subject?: string; labels?: string[]; gate?: string[]; createThrows?: Error; marker?: string; lookup?: (email: string) => CustomerEmailLookup } = {}) {
   const claimed = new Map<string, QueueRowUpdate | "processing">();
   const creates: string[] = [];
   const ports: QueuePorts = {
@@ -832,6 +832,10 @@ function queuePorts(o: { aiRead?: QueueAiReader | null; posts?: Array<{ id: stri
     },
     async intakeFor() { return null; },
     aiRead: o.aiRead ?? null,
+    lookupEmail: o.lookup ? async (email) => o.lookup!(email) : null,
+    async resolveIds(customerId, contactId, customerName, contactName) {
+      return customerId === "700001" && contactId === "600002" ? { selected: { customerId, companyName: customerName, contactId, contactName, contactEmail: "sam.second@harborlight.invalid", matchType: "exact" } } : { problem: "not in mirror" };
+    },
   };
   return { ports, claimed, creates };
 }
@@ -969,5 +973,48 @@ test("monitor: an AI error holds the request without a write", async () => {
   const q = queuePorts({ comments: [{ id: "c-err", text: ODD_WORDING }], aiRead: async () => { throw new Error("timeout"); } });
   await runQueueCheck(q.ports);
   assert.equal((q.claimed.get("c-err") as QueueRowUpdate).status, "held");
+  assert.deepEqual(q.creates, []);
+});
+
+// ── Voice Quote Queue: exact customer email instead of Customer/Contact ─────
+import type { CustomerEmailLookup } from "../src/lib/quoteIntake/customerEmailLookup";
+const EMAIL_TEXT = COMMENT_TEXT.replace("Customer: Acme Soccer Club\nContact: Pat Rivera", "Email: Sam.Second@HarborLight.invalid");
+const CHOICE = { customerId: "700001", customerName: "Harbor Light Running Co", contactId: "600002", contactName: "Sam Second", role: "secondary" as const };
+const lookups: Record<string, CustomerEmailLookup> = {
+  matched: { status: "matched", email: "sam.second@harborlight.invalid", choice: CHOICE, mirrorAsOf: "2026-12-09T14:00:00.000Z", mirrorFresh: true, message: "matched" },
+  choices: { status: "choices", email: "sam.second@harborlight.invalid", choices: [CHOICE, { ...CHOICE, customerId: "700009", customerName: "Other Co" }], mirrorAsOf: "x", mirrorFresh: true, message: "belongs to more than one Printavo customer" },
+  none: { status: "none", email: "sam.second@harborlight.invalid", mirrorAsOf: "x", mirrorFresh: true, message: "No Printavo customer has a primary or secondary contact with the email sam.second@harborlight.invalid" },
+  stale: { status: "unverified", email: "sam.second@harborlight.invalid", reason: "stale", mirrorAsOf: "x", message: "not a confirmed no-match" },
+};
+
+test("queue: an Email line with one exact Printavo match creates the quote for that customer and contact", async () => {
+  assert.deepEqual(parseQueueComment(EMAIL_TEXT, new Date(NOW)).problems, []);
+  const seen: string[] = [];
+  const q = queuePorts({ comments: [{ id: "c-e1", text: EMAIL_TEXT }], lookup: (e) => { seen.push(e); return lookups.matched!; } });
+  await runQueueCheck(q.ports);
+  assert.deepEqual(seen, ["sam.second@harborlight.invalid"], "trimmed + lowercased before lookup");
+  assert.deepEqual(q.creates, ["c-e1"]);
+});
+
+test("queue: ambiguous, verified-none and stale email lookups are held with the reason and create nothing", async () => {
+  for (const [k, re] of [["choices", /more than one.*Customer: and Contact:/], ["none", /different email address.*profile must be created first; the Hub did not create one/], ["stale", /not a confirmed no-match/]] as const) {
+    const q = queuePorts({ comments: [{ id: `c-${k}`, text: EMAIL_TEXT }], lookup: () => lookups[k]! });
+    await runQueueCheck(q.ports);
+    const row = q.claimed.get(`c-${k}`) as QueueRowUpdate;
+    assert.equal(row.status, "held", k);
+    assert.match(row.reason!, re);
+    assert.match(row.reason!, /Nothing was created/);
+    assert.deepEqual(q.creates, []);
+  }
+});
+
+test("queue: an email that belongs to a different customer than the one named is held", async () => {
+  const text = EMAIL_TEXT.replace("Email:", "Customer: Acme Soccer Club\nEmail:");
+  const q = queuePorts({ comments: [{ id: "c-x", text }], lookup: () => lookups.matched! });
+  await runQueueCheck(q.ports);
+  // Customer named but no Contact line → lookup decides, and the named customer disagrees.
+  const row = q.claimed.get("c-x") as QueueRowUpdate;
+  assert.equal(row.status, "held");
+  assert.match(row.reason!, /belongs to Harbor Light Running Co/);
   assert.deepEqual(q.creates, []);
 });

@@ -11,6 +11,7 @@ import {
 } from "./missiveComments";
 import { createMissiveReader, type MissiveReader } from "./missiveReader";
 import { extractEmailFacts, type EmailSource } from "./emailFacts";
+import { createPgCustomerEmailPort } from "./customerEmailLookup";
 import type { IntakeService } from "./service";
 import { TYRONE_QUOTE_LABEL } from "./labelTrigger";
 import { CLARIFICATION_RECIPIENT, IntakeError, type MissiveCommentEvidence, type SourceVerification } from "./types";
@@ -95,6 +96,7 @@ export async function checkMissiveConversation(
 function threadEmailSource(threadId: string): EmailSource {
   return {
     internalDomains: ["mintprintworks.com"],
+    teammateAddresses: () => createPgCustomerEmailPort().teammateAddresses(),
     async alreadyApplied(commentId) {
       const { rows } = await pool.query("SELECT 1 FROM quote_intake_events WHERE message_ref = $1 LIMIT 1", [commentId]);
       return rows.length > 0;
