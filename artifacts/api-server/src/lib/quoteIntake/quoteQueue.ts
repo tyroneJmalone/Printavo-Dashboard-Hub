@@ -101,9 +101,73 @@ function splitBrand(style: string): { brand: string | null; style: string } {
   return m ? { brand: m[1]!.trim(), style: m[2]! } : { brand: null, style: style.trim() };
 }
 
-export function parseQueueComment(text: string, now: Date): QueueParse {
-  const own = ownWords(text);
+const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+const SIZE_WORDS: Array<[RegExp, string]> = [
+  [/^(?:x-?small|extra[- ]small|xs)$/i, "XS"], [/^(?:small|s|sm)$/i, "S"], [/^(?:medium|m|med)$/i, "M"], [/^(?:large|l|lg)$/i, "L"],
+  [/^(?:x-?large|extra[- ]large|xl)$/i, "XL"], [/^(?:2x-?large|xx-?large|2xl|xxl)$/i, "2XL"], [/^(?:3x-?large|xxx-?large|3xl|xxxl)$/i, "3XL"],
+  [/^(?:4x-?large|4xl)$/i, "4XL"], [/^(?:5x-?large|5xl)$/i, "5XL"],
+];
+const DECORATION_METHODS = ["screen print", "embroidery", "dtf", "heat transfer", "vinyl", "dtg"];
+
+function sizeCode(word: string): string | null {
+  for (const [re, code] of SIZE_WORDS) if (re.test(word.trim())) return code;
+  return null;
+}
+
+/**
+ * Rewrites the voice-assistant wording Tyler's queue posts use into the
+ * labeled format below. Only exact, recognizable shapes are rewritten; any
+ * other wording is left alone and the normal "Missing: …" checks apply.
+ *   "**Voice quote request: Pickleball**"            → Job: Pickleball
+ *   "Garment: Comfort Colors 1717, Ivory"            → Style: Comfort Colors 1717 / Color: Ivory
+ *   "Quantity: 37 total (12 Small, 25 Large)"        → Sizes: S 12, L 25 (must add up to 37)
+ *   "Decoration: Six-color front screen print"       → Decoration: Front, screen print, 6 colors
+ *   "Customer due: January 17, 2027"                 → Due: January 17, 2027
+ */
+export function normalizeQueueWording(text: string): { text: string; problems: string[] } {
   const problems: string[] = [];
+  const lines = text.split(/\r?\n/).map((l) => l.replace(/\*\*/g, ""));
+  const has = (re: RegExp) => lines.some((l) => re.test(l.replace(/^[\s*•-]+/, "")));
+  const out: string[] = [];
+  for (const raw of lines) {
+    const l = raw.replace(/^[\s*•-]+/, "").trim();
+    let m: RegExpExecArray | null;
+    if ((m = /^voice quote request\s*:\s*(.+)$/i.exec(l)) && !has(/^(?:job|nickname)\s*:/i)) { out.push(`Job: ${m[1]!.trim()}`); continue; }
+    if ((m = /^garment\s*:\s*(.+?),\s*([^,]+)$/i.exec(l)) && !has(/^(?:style|item|product)\s*:/i)) { out.push(`Style: ${m[1]!.trim()}`, `Color: ${m[2]!.trim()}`); continue; }
+    if ((m = /^(?:quantity|qty)\s*:\s*(\d+)\s*(?:total|pcs|pieces)?\s*\((.+)\)\s*$/i.exec(l)) && !has(/^sizes?\s*:/i)) {
+      const total = Number(m[1]);
+      const parts = m[2]!.split(/,|\band\b/i).map((x) => x.trim()).filter(Boolean);
+      const sizes: string[] = []; let sum = 0; let bad = false;
+      for (const p of parts) {
+        const pm = /^(\d+)\s+(.+)$/.exec(p) ?? /^(.+?)\s+(\d+)$/.exec(p);
+        if (!pm) { bad = true; break; }
+        const [qty, word] = /^\d+$/.test(pm[1]!) ? [Number(pm[1]), pm[2]!] : [Number(pm[2]), pm[1]!];
+        const code = sizeCode(word);
+        if (!code || !qty) { bad = true; break; }
+        sizes.push(`${code} ${qty}`); sum += qty;
+      }
+      if (bad) { problems.push(`Could not read the sizes in "${l.slice(0, 80)}".`); continue; }
+      if (sum !== total) { problems.push(`The sizes add up to ${sum}, not the stated ${total}.`); continue; }
+      out.push(`Sizes: ${sizes.join(", ")}`); continue;
+    }
+    if ((m = /^decoration\s*:\s*(\w+)[- ]colou?rs?\s+(.+)$/i.exec(l))) {
+      const count = /^\d+$/.test(m[1]!) ? Number(m[1]) : NUMBER_WORDS[m[1]!.toLowerCase()];
+      const rest = m[2]!.trim();
+      const method = DECORATION_METHODS.find((x) => rest.toLowerCase().endsWith(x));
+      const location = method ? rest.slice(0, rest.length - method.length).trim() : "";
+      if (count && method && location) { out.push(`Decoration: ${location[0]!.toUpperCase()}${location.slice(1)}, ${method}, ${count} colors`); continue; }
+    }
+    if ((m = /^customer\s+due(?:\s+date)?\s*:\s*(.+)$/i.exec(l)) && !has(/^due(?:\s+date)?\s*:/i)) { out.push(`Due: ${m[1]!.trim()}`); continue; }
+    if (/^requested outcome\s*:/i.test(l)) continue;
+    out.push(raw);
+  }
+  return { text: out.join("\n"), problems };
+}
+
+export function parseQueueComment(text: string, now: Date): QueueParse {
+  const normalized0 = normalizeQueueWording(ownWords(text));
+  const own = normalized0.text;
+  const problems: string[] = [...normalized0.problems];
   const lines = own.split(/\r?\n/).map((l) => l.replace(/^[\s*•-]+/, "").trim());
   const value = (re: RegExp) => lines.map((l) => re.exec(l)?.[1]?.trim()).filter((x): x is string => Boolean(x));
   const brandLine = value(/^brand\s*:\s*(.+)$/i)[0] ?? null;
@@ -187,6 +251,8 @@ export interface QueuePorts {
   owner(): Promise<OwnerAccount | null>;
   conversation(owner: OwnerAccount): Promise<{ id: string; subject: string; labelIds: string[] } | null>;
   comments(owner: OwnerAccount, since: Date): Promise<ConnectorComment[]>;
+  /** App-added posts (no author identity; accepted per Tyler, 2026-12-08). */
+  posts(owner: OwnerAccount, since: Date): Promise<ConnectorComment[]>;
   /** Start marker; created on the first check (no earlier comment is ever read). */
   startMarker(now: Date): Promise<Date>;
   recordCheck(now: Date, result: string): Promise<void>;
@@ -226,7 +292,7 @@ export async function runQueueCheck(ports: QueuePorts): Promise<QueueCheckResult
     if (!conv.labelIds.includes(TYRONE_QUOTE_LABEL.id)) return done(ports, now, none("The Voice Quote Queue no longer carries the TyroneQuote label. Nothing was processed."));
     const marker = await ports.startMarker(now);
     const since = new Date(Math.max(marker.getTime(), now.getTime() - MAX_COMMENT_AGE_DAYS * 86_400_000));
-    const comments = (await ports.comments(owner, since))
+    const comments = [...(await ports.comments(owner, since)), ...(await ports.posts(owner, since))]
       .filter((c) => c.conversationId === VOICE_QUOTE_QUEUE.conversationId && c.createdAt.getTime() >= marker.getTime())
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
     const processed: QueueCheckResult["processed"] = [];
@@ -254,7 +320,8 @@ async function done(ports: QueuePorts, now: Date, r: QueueCheckResult): Promise<
 }
 
 async function processOne(ports: QueuePorts, owner: OwnerAccount, comment: ConnectorComment, now: Date): Promise<QueueRowUpdate> {
-  if (!comment.authorUserId || comment.authorUserId !== owner.userId) {
+  // Posts have no author; Tyler chose (2026-12-08) to treat posts on this queue like his comments.
+  if (comment.kind !== "post" && (!comment.authorUserId || comment.authorUserId !== owner.userId)) {
     return { status: "ignored", reason: "Not written by Tyler's Missive user; only Tyler's comments create quotes." };
   }
   const parsed = parseQueueComment(comment.text, now);
@@ -309,6 +376,7 @@ export function createPgQueuePorts(directDeps: DirectDeps): QueuePorts {
     owner: () => liveReader().resolveOwner(QUOTE_INTAKE_OWNER_EMAIL),
     conversation: (owner) => liveReader().conversationSummary(VOICE_QUOTE_QUEUE.conversationId, owner),
     comments: (owner, since) => liveReader().listComments(VOICE_QUOTE_QUEUE.conversationId, owner, since),
+    posts: (owner, since) => liveReader().listPosts(VOICE_QUOTE_QUEUE.conversationId, owner, since),
     async startMarker(now) {
       await db.insert(quoteQueueStateTable).values({ id: 1, conversationId: VOICE_QUOTE_QUEUE.conversationId, startedAt: now }).onConflictDoNothing();
       const [s] = await db.select().from(quoteQueueStateTable).where(eq(quoteQueueStateTable.id, 1)).limit(1);

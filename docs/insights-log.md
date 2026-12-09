@@ -6,6 +6,16 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 8 — Voice Quote Queue now reads assistant posts; first quote created (#24135)
+
+Your first request (Pickleball, 8:06 PM) didn't create a quote at first. Your voice assistant adds requests to Missive as "posts" (app-added items), and the Hub only watched typed comments. The assistant's wording was also different from the format the Hub expected.
+
+**Your decision:** posts on the Voice Quote Queue count the same as your comments. The trade-off: Missive doesn't record who added a post, so anything holding a Mint Missive API key could add one. All other safeguards still apply.
+
+The Hub now also understands the assistant's wording: "Garment: Comfort Colors 1717, Ivory", "Quantity: 37 total (12 Small, 25 Large)" (the sizes must add up to the total), "Six-color front screen print", "Customer due:", and the job name from the "Voice quote request: …" heading.
+
+**Result:** the Pickleball request became Printavo quote #24135 for Beercelona. It is unsent, in Quote status, with a total of $797.53.
+
 ### Dec 8 — Voice Quote Queue is live in the development Hub
 
 **Decision (yours):** each new comment you write on the Missive conversation "Voice Quote Queue" is approved details for one unsent Printavo quote, created right away with no further approval. The Hub assumes comments from your Missive account are yours.

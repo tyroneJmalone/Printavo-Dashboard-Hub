@@ -129,6 +129,36 @@ export function createMissiveReader(deps: MissiveReaderDeps) {
       }
       return out;
     },
+
+    /**
+     * App-added posts on one conversation (Missive "posts" API). Posts carry
+     * no author identity; the Voice Quote Queue accepts them by Tyler's
+     * explicit decision (2026-12-08). Newest pages first, stopping at `since`.
+     */
+    async listPosts(conversationId: string, owner: OwnerAccount, since: Date): Promise<ConnectorComment[]> {
+      const out: ConnectorComment[] = [];
+      let until: number | undefined;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const qs = `limit=${PAGE_LIMIT}${until !== undefined ? `&until=${until}` : ""}`;
+        const payload = await deps.get<Json>(`/v1/conversations/${encodeURIComponent(conversationId)}/posts?${qs}`, owner.account.token);
+        const items = arr(payload.posts);
+        let oldestRaw: number | undefined;
+        let reachedSince = false;
+        for (const item of items) {
+          const id = str(item.id);
+          const created = epoch(item.created_at);
+          const raw = typeof item.created_at === "number" ? item.created_at : Number(item.created_at);
+          if (Number.isFinite(raw)) oldestRaw = oldestRaw === undefined ? raw : Math.min(oldestRaw, raw);
+          if (!id || !created) continue;
+          if (created < since) { reachedSince = true; continue; }
+          const body = str(item.markdown) || str(item.text) || str((item.notification as Json | undefined)?.body);
+          out.push({ id, conversationId, authorUserId: null, authorName: str(item.username) || null, createdAt: created, text: textOf(body), kind: "post" });
+        }
+        if (reachedSince || items.length < PAGE_LIMIT || oldestRaw === undefined || oldestRaw === until) break;
+        until = oldestRaw;
+      }
+      return out;
+    },
   };
 }
 

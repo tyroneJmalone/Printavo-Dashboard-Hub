@@ -39,6 +39,8 @@ export interface ConnectorComment {
   authorName?: string | null;
   createdAt: Date;
   text: string;
+  /** "post" = app-added Missive post (no author identity). Default: comment. */
+  kind?: "comment" | "post";
 }
 
 export interface VerifiedOwner {

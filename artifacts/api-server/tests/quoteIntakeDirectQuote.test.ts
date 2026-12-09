@@ -802,7 +802,7 @@ test("easternDayStart is local midnight in New York", () => {
 
 // ── Monitor loop with fake ports ───────────────────────────────────────────
 
-function queuePorts(o: { comments?: Array<{ id: string; author?: string; text?: string; at?: string }>; subject?: string; labels?: string[]; gate?: string[]; createThrows?: Error; marker?: string } = {}) {
+function queuePorts(o: { posts?: Array<{ id: string; text?: string; at?: string }>; comments?: Array<{ id: string; author?: string; text?: string; at?: string }>; subject?: string; labels?: string[]; gate?: string[]; createThrows?: Error; marker?: string } = {}) {
   const claimed = new Map<string, QueueRowUpdate | "processing">();
   const creates: string[] = [];
   const ports: QueuePorts = {
@@ -812,6 +812,9 @@ function queuePorts(o: { comments?: Array<{ id: string; author?: string; text?: 
     async conversation() { return { id: VOICE_QUOTE_QUEUE.conversationId, subject: o.subject ?? "Voice Quote Queue ", labelIds: o.labels ?? [TYRONE_QUOTE_LABEL.id] }; },
     async comments() {
       return (o.comments ?? []).map((c) => ({ id: c.id, conversationId: VOICE_QUOTE_QUEUE.conversationId, authorUserId: c.author ?? "u-tyler", authorName: null, createdAt: new Date(c.at ?? "2026-12-07T14:59:00Z"), text: c.text ?? COMMENT_TEXT }));
+    },
+    async posts() {
+      return (o.posts ?? []).map((c) => ({ id: c.id, conversationId: VOICE_QUOTE_QUEUE.conversationId, authorUserId: null, authorName: null, createdAt: new Date(c.at ?? "2026-12-07T14:59:00Z"), text: c.text ?? COMMENT_TEXT, kind: "post" as const }));
     },
     async startMarker() { return new Date(o.marker ?? "2026-12-07T12:00:00Z"); },
     async recordCheck() {},
@@ -881,4 +884,31 @@ test("monitor: an uncertain write marks the comment failed and it is never retri
   assert.equal((q.claimed.get("c-1") as QueueRowUpdate).status, "failed");
   await runQueueCheck(q.ports);
   assert.equal((q.claimed.get("c-1") as QueueRowUpdate).status, "failed");
+});
+
+const VOICE_POST = "**Voice quote request: Pickleball**\n\n- Customer: Acme Soccer Club\n- Contact: Pat Rivera\n- Garment: Comfort Colors 1717, Ivory\n- Quantity: 37 total (12 Small, 25 Large)\n- Decoration: Six-color front screen print\n- Customer due: January 17, 2027\n- Production due: January 15, 2027, 5:00 p.m. Eastern\n- Requested outcome: one unsent Printavo quote. Do not notify the customer.";
+
+test("queue parse: voice-assistant wording (Garment / Quantity (sizes) / Six-color … / Customer due / heading job)", () => {
+  const p = parseQueueComment(VOICE_POST, new Date(NOW));
+  assert.deepEqual(p.problems, []);
+  assert.equal(p.input!.nickname, "Pickleball");
+  assert.deepEqual(p.input!.garments[0], { brand: "Comfort Colors", style: "1717", color: "Ivory", sizes: [{ size: "S", quantity: 12 }, { size: "L", quantity: 25 }] });
+  assert.equal(p.input!.decorations[0]!.location, "Front");
+  assert.equal(p.input!.decorations[0]!.colorCount, 6);
+  assert.equal(p.input!.customerDueDate, "2027-01-17");
+  assert.equal(p.input!.productionDueAt, "2027-01-15T17:00:00-05:00");
+});
+
+test("queue parse: voice wording whose sizes do not add up is held", () => {
+  const p = parseQueueComment(VOICE_POST.replace("37 total", "40 total"), new Date(NOW));
+  assert.equal(p.input, null);
+  assert.ok(p.problems.some((x) => /add up to 37, not the stated 40/.test(x)));
+});
+
+test("monitor: app-added posts (no author) are treated like Tyler's comments, once each", async () => {
+  const q = queuePorts({ posts: [{ id: "p-1", text: VOICE_POST }] });
+  const r = await runQueueCheck(q.ports);
+  assert.equal(r.processed[0]!.status, "created");
+  await runQueueCheck(q.ports);
+  assert.deepEqual(q.creates, ["p-1"]);
 });
