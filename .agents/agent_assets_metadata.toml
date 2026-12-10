@@ -515,3 +515,17 @@ mtime_ms = 1793498518656
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:a090a2b7-f09c-43de-96c8-04df19d90af9/786b0fa7-4757-483e-81f7-01368453a2f4/9ac5d991-db0f-469b-a617-104d531e124d"
 storage_version_token = "1793498576878979"
 content_type = "text/html"
+
+[[outputs]]
+id = "eLEcD4w6fBzgvyqMqhRVU"
+uri = "file://exports/missive-quote-intake-overview.pdf"
+type = "pdf"
+title = "Missive Quote Intake — How It Works Today"
+description = "One-page overview of the current development Quote Intake: what's watched, step-by-step process, email customer matching, safeguards and open items."
+logical_id = "17c68df8-d511-42e4-b88d-0f1e38376a81"
+content_hash = "sha256:69908eb3c879642df6b327f9051ce9181cf84c62243b20cc3f75967fba5f00ac"
+size = 92031
+mtime_ms = 1796883260513
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:a090a2b7-f09c-43de-96c8-04df19d90af9/17c68df8-d511-42e4-b88d-0f1e38376a81/c60c0a5a-4935-4961-9162-4a1c8b145f58"
+storage_version_token = "1796883268524063"
+content_type = "application/pdf"

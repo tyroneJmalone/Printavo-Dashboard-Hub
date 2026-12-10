@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Missive Quote Intake — How It Works Today</title>
+<style>
+@page{size:Letter;margin:.4in}*{box-sizing:border-box}
+body{margin:0;font-family:Inter,"Helvetica Neue",Arial,sans-serif;color:#172033;line-height:1.32;font-size:10.4px}
+.eyebrow{color:#64748b;font-size:9px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}
+h1{font-size:21px;margin:3px 0 4px;letter-spacing:-.02em}
+h2{font-size:12px;margin:10px 0 5px;border-bottom:2px solid #172033;padding-bottom:3px}
+h3{font-size:10.8px;margin:0 0 3px}
+p{margin:2px 0}ul,ol{margin:2px 0;padding-left:15px}li{margin-bottom:1.5px}
+.lead{color:#475569;font-size:10.6px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.card{border:1px solid #dbe3ec;border-radius:7px;padding:7px 9px}
+.tag{display:inline-block;border-radius:999px;padding:1px 6px;font-size:8px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;margin-bottom:3px}
+.auto{background:#dcfce7;color:#166534}.ondemand{background:#dbeafe;color:#1e40af}.off{background:#e2e8f0;color:#475569}
+.callout{background:#fff7ed;border:1px solid #fdba74;border-left:4px solid #f97316;border-radius:6px;padding:6px 9px;margin-top:8px}
+table{width:100%;border-collapse:collapse;font-size:9.8px}th{text-align:left;background:#f1f5f9}
+th,td{padding:4px 6px;border:1px solid #dbe3ec;vertical-align:top}
+.foot{margin-top:7px;border-top:1px solid #cbd5e1;padding-top:4px;color:#64748b;font-size:8.5px}
+</style>
+</head>
+<body>
+<div class="eyebrow">Mint Hub · Quote Intake · Development Hub only · As of December 10, 2026</div>
+<h1>Missive Quote Intake: how it works today</h1>
+<p class="lead">Quote Intake turns quote requests written in Missive into Hub quote drafts and, on the approved paths, unsent Printavo quotes. It runs only in the development Hub and hasn't been published. It never sends email, never replies in Missive and never changes an existing Printavo order.</p>
+
+<h2>1. What the Hub watches</h2>
+<div class="grid">
+  <div class="card"><span class="tag auto">Automatic · every 2 minutes</span>
+    <h3>Two queue conversations</h3>
+    <ul>
+      <li><b>"Voice Quote Queue"</b> and <b>"Breezy Quote Queue"</b> (Breezy added Dec 10). No other conversations are watched automatically.</li>
+      <li>Each one must keep its exact title and the <b>TyroneQuote</b> label, or nothing is processed.</li>
+      <li>The Hub reads only <b>new</b> comments by Tyler and posts from his assistant app. Comments written before each queue's start date are never read.</li>
+    </ul>
+  </div>
+  <div class="card"><span class="tag ondemand">Only when asked</span>
+    <h3>Any conversation with the TyroneQuote label</h3>
+    <ul>
+      <li>The Hub checks one conversation at a time, when someone asks it to check that conversation (from the Hub or through Tyrone's secure Hub access).</li>
+      <li>Tyler's explicit "create a quote" comment starts a request. Replies that carry the request's <b>QI-</b> reference answer its questions.</li>
+      <li>The label marks a conversation for quoting. It is never permission, and an <b>@Tyrone</b> mention alone does nothing.</li>
+    </ul>
+  </div>
+</div>
+
+<h2>2. Step by step (queue conversations)</h2>
+<ol>
+  <li><b>Claim:</b> the comment is recorded before any work starts, so it's handled once. Edits are not re-read.</li>
+  <li><b>Read:</b> fixed rules read the labeled lines (Customer/Contact or Email, Job, Style, Color, Sizes, Decoration, Due). If the wording is unfamiliar, AI reads it, and the Hub checks every value against the original words (quantities, size totals, dates). Anything unclear is held, not guessed.</li>
+  <li><b>Find the customer:</b> an exact customer and contact name, or an exact email address looked up in Printavo (see section 3).</li>
+  <li><b>Check for duplicates:</b> a request that looks like a quote created in the last 24 hours is held unless it says "Repeat: yes".</li>
+  <li><b>Create:</b> one unsent Printavo quote in status "Quote", with production due by default 2 days before the customer due date at 5 p.m. Eastern. The result appears in the Hub's Quote Queues panel.</li>
+</ol>
+
+<h2>3. Customer matching by email</h2>
+<table>
+<tr><th style="width:27%">Result</th><th>What the Hub does</th></tr>
+<tr><td>One customer and contact</td><td>Uses it and skips the customer question. The address must match exactly, ignoring capitals and spaces; primary and secondary contacts both count.</td></tr>
+<tr><td>Several customers</td><td>Lists the choices and asks which one. Nothing is created.</td></tr>
+<tr><td>Confirmed no match</td><td>Asks for another address, or whether to create a new Printavo profile. The Hub never creates one itself.</td></tr>
+<tr><td>Could not confirm</td><td>Used when the customer list is more than about a day old, the only match is a removed contact, the sender is missing or unclear, or the lookup failed. The Hub never calls any of these "no match".</td></tr>
+</table>
+<p>Forwarded emails: the Hub uses the original customer's address inside the forward, never the teammate's. A customer name you give always wins over the email.</p>
+
+<h2>4. Safeguards in place</h2>
+<div class="grid">
+  <ul>
+    <li>Only Tyler's own Missive user (or his app's posts) can create from a queue.</li>
+    <li>Text in emails and comments is quote information only. It is never treated as permission.</li>
+    <li>Limit of 10 queue-created quotes per Eastern day, shared across both queues.</li>
+  </ul>
+  <ul>
+    <li>A Printavo result that isn't clear is locked for a manual check and never retried.</li>
+    <li>The queue switch may be on in <b>one</b> environment only; on in two, it would create duplicate quotes.</li>
+    <li>Real-write tests use order #22251 only.</li>
+  </ul>
+</div>
+
+<div class="callout"><b>Known limits and open items:</b>
+<ul>
+  <li>Development's customer list is refreshed only occasionally, so email "no match" results there currently show as "could not confirm".</li>
+  <li>Details inside forwarded emails are not yet read into the quote.</li>
+  <li>Watching a label across all emails and conversations is explained but not built (decision deferred).</li>
+  <li>Moving to the published Hub means turning the development switch off first, then publishing, then turning it on in production.</li>
+</ul></div>
+
+<div class="foot">Prepared for Tyler's review · Describes the current development build; nothing here has been published.</div>
+</body>
+</html>
