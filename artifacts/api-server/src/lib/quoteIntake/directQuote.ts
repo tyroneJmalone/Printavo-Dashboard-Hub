@@ -77,7 +77,9 @@ export const directPreviewSchema = z.object({
     /** Physical ink colors as named (e.g. ["White"]); the Mint print rule derives billable colors from these. */
     inks: z.array(txt(40)).max(20).optional(),
     details: txt(500).optional(),
-  })).min(1).max(20),
+  })).max(20), // zero = no imprint yet; the quote owner adds it before sending (Tyler, 2026-12-10)
+  /** Hub notes for the quote owner (defaults used, decoration words that were not enough for an imprint). */
+  notes: z.array(txt(300)).max(10).optional(),
   /** The requester's own words, kept for the audit record only. Never parsed as permission. */
   instruction: txt(2000),
 });
@@ -292,7 +294,7 @@ function factsFrom(input: DirectPreviewInput, reference: string): QuoteFacts {
     nickname: input.nickname,
     dueDate: input.customerDueDate,
     customerNote: "",
-    productionNote: [`Hub direct request ${reference}. Unsent quote.`, ...ruled.notes.map((n) => `Print rule: ${n}`)].join("\n"),
+    productionNote: [`Hub direct request ${reference}. Unsent quote.`, ...(input.notes ?? []), ...ruled.notes.map((n) => `Print rule: ${n}`)].join("\n"),
     garments: input.garments.map((g) => ({ brand: g.brand ?? null, style: g.style, description: g.description ?? null, color: g.color, sizes: g.sizes })),
     decorations: ruled.request.decorations.map((d) => ({ location: d.location!, method: d.method!, colorCount: d.colorCount, details: withInkDetail(d.details, d.inks ?? []) })),
     uncertainties: [],

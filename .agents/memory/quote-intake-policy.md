@@ -72,3 +72,9 @@ Missive's list endpoint accepts a shared_label filter (verified: returns exactly
 - Every processed queue request (not "ignored") emails the submitter (owner email; posts count as Tyler) titled "Breezy Quote- <customer>" for BOTH queues, with Missive link, request text, result, and the Printavo /invoices/<visualId> link on success. One send per comment (Resend idempotency key = comment id); a failed send is recorded on the queue row, never retried, never changes the outcome.
 **Why:** Tyler asked to stop holding requests over a missing contact and to be told every outcome.
 **How to apply:** don't re-add contact-required holds; keep notification side-effect-only.
+
+## Queue minimum request (Tyler, 2026-12-10)
+- Only customer match + style + color + sizes are required. Missing job → nickname "TBD"; missing due → 14 business days out (weekends skipped, holidays NOT); missing or incomplete decoration → no imprint, words kept as a production-note line. Quote owners finish TBD items before sending.
+- A due date that is written but unreadable still holds (never silently replaced by the default).
+**Why:** Tyler: decoration, nickname and artwork are often TBD; owners inspect every quote.
+**How to apply:** a quote without an imprint is priced on garment only; never invent decoration/matrix to fill it.

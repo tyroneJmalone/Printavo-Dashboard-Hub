@@ -76,6 +76,7 @@ export const QUEUE_COMMENT_FORMAT = [
   "Customer: <exact Printavo company name>",
   "Contact: <exact contact name>",
   "Email: <customer's email>   (any ONE of Customer, Contact or Email is enough; without a contact the customer's primary contact is used)",
+  "Required: Style, Color, Sizes. Optional: Job (default TBD), Due (default 14 business days out), Decoration (no imprint if missing or incomplete).",
   "Job: <quote nickname>",
   "Brand: <brand>   (optional when the style line starts with the brand)",
   "Style: <style number>",
@@ -192,6 +193,22 @@ export function normalizeQueueWording(text: string): { text: string; problems: s
   return { text: out.join("\n"), problems };
 }
 
+export const QUEUE_DEFAULT_NICKNAME = "TBD";
+export const QUEUE_DEFAULT_DUE_BUSINESS_DAYS = 14;
+
+/** Calendar date (YYYY-MM-DD, America/New_York) the given number of weekdays after today. Holidays are not skipped. */
+export function businessDaysOut(now: Date, days: number): string {
+  const ymd = now.toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+  const d = new Date(`${ymd}T12:00:00Z`);
+  let left = days;
+  while (left > 0) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    const wd = d.getUTCDay();
+    if (wd !== 0 && wd !== 6) left--;
+  }
+  return d.toISOString().slice(0, 10);
+}
+
 export function parseQueueComment(text: string, now: Date): QueueParse {
   const normalized0 = normalizeQueueWording(ownWords(text));
   const own = normalized0.text;
@@ -214,15 +231,25 @@ export function parseQueueComment(text: string, now: Date): QueueParse {
   const contactEmail = fields.contact?.email ? normalizeEmail(fields.contact.email) : null;
   // Any ONE of Customer, Contact or Email is enough (Tyler, 2026-12-10).
   if (!customerName && !contactName && !contactEmail) problems.push("Missing: Customer, Contact or Email (any one is enough).");
-  if (!fields.shortJobName) problems.push("Missing: Job (quote nickname).");
+  // Minimum for a quote (Tyler, 2026-12-10): a customer match + style + color + sizes.
+  // Job, due date and decoration may be TBD; the quote owner finishes them before sending.
   if (!g?.style) problems.push("Missing: Style.");
   if (!g?.color) problems.push("Missing: Color.");
   if (!g?.sizes?.length) problems.push("Missing: Sizes (for example \"Sizes: M 13, L 27\").");
   if (g?.sizes?.length && g.totalQuantity && g.sizes.reduce((t, s) => t + s.quantity, 0) !== g.totalQuantity) problems.push("The size breakdown does not add up to the stated quantity.");
-  if (!d?.location) problems.push("Missing: decoration location.");
-  if (!d?.method) problems.push("Missing: decoration method.");
-  if (d && !d.colorCount && !d.inks?.length) problems.push("Missing: number of colors or ink colors.");
-  if (!fields.dueDate) problems.push("Missing: Due (customer due date).");
+  const notes: string[] = [];
+  const nickname = fields.shortJobName || QUEUE_DEFAULT_NICKNAME;
+  if (!fields.shortJobName) notes.push(`No job name given; nickname set to "${QUEUE_DEFAULT_NICKNAME}".`);
+  const customerDueDate = fields.dueDate || businessDaysOut(now, QUEUE_DEFAULT_DUE_BUSINESS_DAYS);
+  if (!fields.dueDate) notes.push(`No due date given; customer due date set ${QUEUE_DEFAULT_DUE_BUSINESS_DAYS} business days out (${customerDueDate}).`);
+  const imprintNotes = value(/^imprint\s+note\s*:\s*(.+)$/i);
+  const fullDecoration = Boolean(d?.location && d?.method && (d.colorCount || d.inks?.length));
+  if (d && !fullDecoration) {
+    const given = [d.location, d.method, d.colorCount ? `${d.colorCount} colors` : null, d.inks?.length ? `${d.inks.join(" and ")} ink` : null, d.details].filter(Boolean).join(", ");
+    if (given) imprintNotes.push(given);
+  }
+  for (const n of imprintNotes) notes.push(`Decoration not complete, so no imprint was added. As written: ${n.slice(0, 200)}`);
+  if (!d && !imprintNotes.length) notes.push("No decoration given; no imprint was added.");
   let productionDueAt: string | undefined;
   if (productionLine) {
     const iso = parseProductionDue(productionLine, now);
@@ -232,11 +259,12 @@ export function parseQueueComment(text: string, now: Date): QueueParse {
   const split = brandLine ? { brand: brandLine, style: g!.style! } : splitBrand(g!.style!);
   return {
     input: {
-      nickname: fields.shortJobName!,
-      customerDueDate: fields.dueDate!,
+      nickname,
+      customerDueDate,
       ...(productionDueAt ? { productionDueAt } : {}),
       garments: [{ ...(split.brand ? { brand: split.brand } : {}), style: split.style, ...(g!.description ? { description: g!.description } : {}), color: g!.color!, sizes: g!.sizes! }],
-      decorations: [{ location: d!.location!, method: d!.method!, ...(d!.colorCount ? { colorCount: d!.colorCount } : {}), ...(d!.inks?.length ? { inks: d!.inks } : {}), ...(d!.details ? { details: d!.details } : {}) }],
+      decorations: fullDecoration ? [{ location: d!.location!, method: d!.method!, ...(d!.colorCount ? { colorCount: d!.colorCount } : {}), ...(d!.inks?.length ? { inks: d!.inks } : {}), ...(d!.details ? { details: d!.details } : {}) }] : [],
+      ...(notes.length ? { notes: notes.map((n) => n.slice(0, 300)) } : {}),
       instruction: own.slice(0, 2000),
     },
     customerName, contactName, contactEmail, repeatOk, problems: [],
@@ -431,7 +459,7 @@ async function processOne(ports: QueuePorts, owner: OwnerAccount, comment: Conne
     const out = await ports.create({ commentId: comment.id, conversationId: comment.conversationId, ownerUserId: owner.userId, input, selected });
     if (out.outcome === "duplicate") return { status: "duplicate", fingerprint, customerLabel: selected.companyName, reason: out.note, intakeId: out.intakeId, intakeReference: out.intakeReference, draftId: out.draftId, quoteId: out.quoteId, visualId: out.visualId };
     return {
-      status: "created", fingerprint, customerLabel: selected.companyName, reason: [out.statusWarning, ...whoNotes].filter(Boolean).join(" ") || null, intakeId: out.intakeId, intakeReference: out.intakeReference, draftId: out.draftId,
+      status: "created", fingerprint, customerLabel: selected.companyName, reason: [out.statusWarning, ...whoNotes, ...(parsedInput.notes ?? [])].filter(Boolean).join(" ") || null, intakeId: out.intakeId, intakeReference: out.intakeReference, draftId: out.draftId,
       quoteId: out.quoteId, visualId: out.visualId, total: out.total ?? null, detail: { status: out.status, note: out.note, readBy, ...(aiCanonical ? { canonical: aiCanonical } : {}), ...(emailLookup ? { customerLookup: emailLookup } : {}), ...(whoNotes.length ? { customerNotes: whoNotes } : {}) },
     };
   } catch (err) {

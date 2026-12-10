@@ -84,9 +84,11 @@ export function verifyAiReading(
   for (const [label, v] of [["customer", r.customer], ["contact", r.contact], ["email", email]] as const) {
     if (v && v.trim()) { const p = quoted(label, v); if (p) return fail(p); }
   }
-  for (const [label, v] of [["job name", r.job], ["style", r.style], ["color", r.color]] as const) {
+  for (const [label, v] of [["style", r.style], ["color", r.color]] as const) {
     const p = quoted(label, v); if (p) return fail(p);
   }
+  // Job, due date and decoration may be TBD (Tyler, 2026-12-10); anything given must still be quoted.
+  if (r.job?.trim()) { const p = quoted("job name", r.job); if (p) return fail(p); }
   if (r.brand) { const p = quoted("brand", r.brand); if (p) return fail(p); }
   if (!r.sizes.length) return fail("AI reading: no sizes found.");
   const sizes: string[] = [];
@@ -103,23 +105,33 @@ export function verifyAiReading(
     if (sum !== r.statedTotal) return fail(`The sizes add up to ${sum}, not the stated ${r.statedTotal}.`);
   }
   const d = r.decoration;
-  if (!d) return fail("AI reading: no decoration found.");
-  for (const [label, v] of [["decoration location", d.location], ["decoration method", d.method]] as const) {
-    const p = quoted(label, v); if (p) return fail(p);
+  let decoration: string | null = null;
+  let imprintNote: string | null = null;
+  if (d && (d.location?.trim() || d.method?.trim() || d.colorCountText?.trim() || d.inks.length)) {
+    const parts: string[] = [];
+    for (const [label, v] of [["decoration location", d.location], ["decoration method", d.method]] as const) {
+      if (v?.trim()) { const p = quoted(label, v); if (p) return fail(p); parts.push(v.trim()); }
+    }
+    let colors = "";
+    if (d.colorCountText?.trim()) {
+      const p = quoted("color count", d.colorCountText); if (p) return fail(p);
+      const n = colorCountOf(d.colorCountText);
+      if (!n) return fail(`AI reading: could not read a number of colors from "${d.colorCountText.slice(0, 40)}".`);
+      colors = `${n} colors`;
+    } else if (d.inks.length) {
+      for (const ink of d.inks) { const p = quoted("ink color", ink); if (p) return fail(p); }
+      colors = `${d.inks.join(" and ")} ink`;
+    }
+    if (colors) parts.push(colors);
+    if (d.location?.trim() && d.method?.trim() && colors) decoration = parts.join(", ");
+    else imprintNote = parts.join(", ");
   }
-  let colors = "";
-  if (d.colorCountText) {
-    const p = quoted("color count", d.colorCountText); if (p) return fail(p);
-    const n = colorCountOf(d.colorCountText);
-    if (!n) return fail(`AI reading: could not read a number of colors from "${d.colorCountText.slice(0, 40)}".`);
-    colors = `${n} colors`;
-  } else if (d.inks.length) {
-    for (const ink of d.inks) { const p = quoted("ink color", ink); if (p) return fail(p); }
-    colors = `${d.inks.join(" and ")} ink`;
-  } else return fail("AI reading: no number of colors or ink colors found.");
-  { const p = quoted("customer due date", r.customerDueText); if (p) return fail(p); }
-  const due = parseDueDate(r.customerDueText!.replace(/,\s*$/, "").trim(), now);
-  if (!due) return fail(`AI reading: the due date "${r.customerDueText!.slice(0, 40)}" could not be read as a date.`);
+  let due: string | null = null;
+  if (r.customerDueText?.trim()) {
+    const p = quoted("customer due date", r.customerDueText); if (p) return fail(p);
+    due = parseDueDate(r.customerDueText.replace(/,\s*$/, "").trim(), now);
+    if (!due) return fail(`AI reading: the due date "${r.customerDueText.slice(0, 40)}" could not be read as a date.`);
+  }
   let production = "";
   if (r.productionDueText) {
     const p = quoted("production due time", r.productionDueText); if (p) return fail(p);
@@ -131,11 +143,12 @@ export function verifyAiReading(
     ...(r.customer?.trim() ? [`Customer: ${r.customer.trim()}`] : []),
     ...(r.contact?.trim() ? [`Contact: ${r.contact.trim()}`] : []),
     ...(email ? [`Email: ${email}`] : []),
-    `Job: ${r.job!.trim()}`,
+    ...(r.job?.trim() ? [`Job: ${r.job.trim()}`] : []),
     ...(r.brand ? [`Brand: ${r.brand.trim()}`] : []),
     `Style: ${r.style!.trim()}`, `Color: ${r.color!.trim()}`, `Sizes: ${sizes.join(", ")}`,
-    `Decoration: ${d.location!.trim()}, ${d.method!.trim()}, ${colors}`,
-    `Due: ${due}`,
+    ...(decoration ? [`Decoration: ${decoration}`] : []),
+    ...(imprintNote ? [`Imprint note: ${imprintNote}`] : []),
+    ...(due ? [`Due: ${due}`] : []),
     ...(production ? [`Production: ${production}`] : []),
     ...(repeatOk ? ["Repeat: yes"] : []),
   ];

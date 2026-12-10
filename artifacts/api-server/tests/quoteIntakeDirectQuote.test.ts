@@ -723,8 +723,8 @@ test("queue parse: labeled comment becomes one garment and one decoration, brand
 test("queue parse: missing fields are listed, never guessed", () => {
   const p = parseQueueComment("Customer: Acme Soccer Club\nStyle: ST350", new Date(NOW));
   assert.equal(p.input, null);
-  for (const m of ["Job", "Color", "Sizes", "Due"]) assert.ok(p.problems.some((x) => x.includes(m)), m);
-  assert.ok(!p.problems.some((x) => /Customer|Contact/.test(x)), "a Customer line alone is enough");
+  for (const m of ["Color", "Sizes"]) assert.ok(p.problems.some((x) => x.includes(m)), m);
+  assert.ok(!p.problems.some((x) => /Customer|Contact|Job|Due|decoration/i.test(x)), "customer, job, due and decoration are not required");
   assert.ok(parseQueueComment("Style: ST350", new Date(NOW)).problems.some((x) => /Customer, Contact or Email/.test(x)));
 });
 
@@ -1064,6 +1064,66 @@ test("AI reading: any one of customer, contact or email is enough; none is held"
   assert.match((none as { problem: string }).problem, /no customer, contact or email/);
 });
 
+// ── Minimum request: customer + style + color + sizes (Tyler, 2026-12-10) ──
+import { businessDaysOut } from "../src/lib/quoteIntake/quoteQueue";
+const MINIMAL = "Customer: Acme Soccer Club\nStyle: Sport-Tek ST350\nColor: Maroon\nSizes: M 20, L 30";
+
+test("minimum request: job TBD, due 14 business days out, no imprint, each default noted", () => {
+  const p = parseQueueComment(MINIMAL, new Date(NOW));
+  assert.deepEqual(p.problems, []);
+  assert.equal(p.input!.nickname, "TBD");
+  assert.equal(p.input!.customerDueDate, businessDaysOut(new Date(NOW), 14));
+  assert.deepEqual(p.input!.decorations, []);
+  assert.equal(p.input!.notes!.length, 3);
+  assert.match(p.input!.notes!.join(" "), /nickname set to "TBD".*14 business days.*No decoration given/);
+});
+
+test("business days skip weekends (Thu Dec 10 2026 + 14 = Wed Dec 30)", () => {
+  assert.equal(businessDaysOut(new Date("2026-12-10T15:00:00Z"), 14), "2026-12-30");
+  assert.equal(businessDaysOut(new Date("2026-12-12T15:00:00Z"), 1), "2026-12-14", "Saturday → Monday");
+  assert.equal(businessDaysOut(new Date("2026-12-11T04:30:00Z"), 1), "2026-12-11", "late Dec 10 in New York counts from Dec 10");
+});
+
+test("minimum request: an incomplete decoration adds no imprint and keeps the words as a note", () => {
+  const p = parseQueueComment(`${MINIMAL}\nDecoration: Front, screen print`, new Date(NOW));
+  assert.deepEqual(p.problems, []);
+  assert.deepEqual(p.input!.decorations, []);
+  assert.match(p.input!.notes!.join(" "), /no imprint was added. As written: .*screen print/i);
+  const full = parseQueueComment(`${MINIMAL}\nDecoration: Front, screen print, 2 colors\nJob: Spring\nDue: Dec 18 2026`, new Date(NOW));
+  assert.equal(full.input!.decorations.length, 1);
+  assert.equal(full.input!.notes, undefined);
+  assert.ok(parseQueueComment("Customer: Acme Soccer Club\nStyle: ST350\nSizes: M 2", new Date(NOW)).problems.some((x) => /Color/.test(x)), "color is still required");
+});
+
+test("minimum request: the queue creates the quote and the result lists the defaults", async () => {
+  const q = queuePorts({ comments: [{ id: "c-min", text: MINIMAL }] });
+  await runQueueCheck(q.ports);
+  const row = q.claimed.get("c-min") as QueueRowUpdate;
+  assert.equal(row.status, "created", row.reason ?? "");
+  assert.match(row.reason!, /TBD.*business days.*No decoration/);
+});
+
+test("minimum request: the create path accepts zero decorations and puts the notes on the production note", async () => {
+  const h = harness({ env: QUEUE_ENV });
+  const parsed = parseQueueComment(MINIMAL, new Date(NOW));
+  const input = { ...parsed.input!, requestRef: "queue:c-min", customer: { printavoCustomerId: SELECTED.customerId, name: SELECTED.companyName }, contact: { printavoContactId: SELECTED.contactId!, name: SELECTED.contactName! } };
+  const out = await createFromQueueComment(h.deps, { commentId: "c-min", conversationId: VOICE_QUOTE_QUEUE.conversationId, ownerUserId: "u-tyler", input, selected: SELECTED });
+  assert.equal(out.outcome, "created");
+  assert.equal(h.calls.write.length, 1);
+});
+
+test("AI reading: style, color and sizes are enough; partial decoration becomes an imprint note", () => {
+  const r = verifyAiReading(ODD_WORDING, { ...GOOD_READING, job: null, customerDueText: null, decoration: { location: "front", method: null, colorCountText: null, inks: [] } }, new Date(NOW), parseProductionDue);
+  assert.ok("canonical" in r, JSON.stringify(r));
+  assert.doesNotMatch(r.canonical, /Job:|Due:|Decoration:/);
+  assert.match(r.canonical, /Imprint note: front/);
+  const p = parseQueueComment(r.canonical, new Date(NOW));
+  assert.deepEqual(p.problems, []);
+  assert.equal(p.input!.nickname, "TBD");
+  assert.match(p.input!.notes!.join(" "), /As written: front/);
+  assert.match((verifyAiReading(ODD_WORDING, { ...GOOD_READING, color: null }, new Date(NOW), parseProductionDue) as { problem: string }).problem, /no color/);
+});
+
 // ── Result email (Tyler, 2026-12-10) ───────────────────────────────────────
 
 test("result email: one per processed request to the submitter; ignored comments get none; send failures change nothing", async () => {
@@ -1090,7 +1150,7 @@ test("result email: title, Missive link, summary, result and the Printavo link o
   const held = buildQueueNoticeEmail(q.notices[1]!, "Hub <noreply@x.invalid>");
   assert.equal(held.subject, "Breezy Quote- Acme Soccer Club");
   assert.match(held.text, /Not created: held/);
-  assert.match(held.text, /Reason: .*Missing: Job/);
+  assert.match(held.text, /Reason: .*Missing: Color/);
   assert.doesNotMatch(held.text, /printavo\.com/);
 });
 
