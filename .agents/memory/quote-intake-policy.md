@@ -66,3 +66,9 @@ Before asking "which customer?", the intake looks up the ORIGINAL customer From 
 
 ## Label-wide monitoring (Tyler asked 2026-12-10 — explained only, NOT built)
 Missive's list endpoint accepts a shared_label filter (verified: returns exactly the labeled conversations Tyler's token can see), so a scanner is feasible. Open decisions before building: what in a labeled email thread counts as the request (label is routing, never permission), which account's visibility, first-seen marker (Missive gives no label-added time), one environment only.
+
+## Queue customer identity + result email (Tyler, 2026-12-10)
+- Any ONE of Customer, Contact or Email creates the quote. The ONLY email-specific hold Tyler wants: email alone that is on several Printavo customers. Precedence: exact named customer beats the email's customer (with a note); no contact → customer's primary contact; contact-only must resolve to exactly one customer. Nothing findable in Printavo still holds (a quote needs a real customer) — Tyler was told this.
+- Every processed queue request (not "ignored") emails the submitter (owner email; posts count as Tyler) titled "Breezy Quote- <customer>" for BOTH queues, with Missive link, request text, result, and the Printavo /invoices/<visualId> link on success. One send per comment (Resend idempotency key = comment id); a failed send is recorded on the queue row, never retried, never changes the outcome.
+**Why:** Tyler asked to stop holding requests over a missing contact and to be told every outcome.
+**How to apply:** don't re-add contact-required holds; keep notification side-effect-only.

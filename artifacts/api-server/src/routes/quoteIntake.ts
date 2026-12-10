@@ -8,6 +8,7 @@ import { checkReadiness, createMockQuoteWriter, reconcileLivePilot, reviewPilot,
 import { createPgHandoffDeps, createPrintavoLiveWriter, createPrintavoPilotReader } from "../lib/quoteIntake/pgHandoff";
 import { createBeercelonaPilot } from "../lib/quoteIntake/pilot";
 import { createPgQueuePorts, queueOverview, runAllQueueChecks } from "../lib/quoteIntake/quoteQueue";
+import { createResendQueueNotifier } from "../lib/quoteIntake/queueNotice";
 import { createPgDirectDeps } from "../lib/quoteIntake/pgDirect";
 
 /**
@@ -159,7 +160,7 @@ router.get("/quote-drafts/intake/queue", async (req, res) => {
 /** "Check queues now": the same check of every watched conversation the 2-minute monitor runs. */
 router.post("/quote-drafts/intake/queue/check", async (req, res) => {
   try {
-    const results = await runAllQueueChecks(createPgDirectDeps());
+    const results = await runAllQueueChecks(createPgDirectDeps(), createResendQueueNotifier(req.log));
     req.log.info({ results: results.map((r) => ({ queue: r.subject, ran: r.ran, commentsRead: r.commentsRead, processed: r.processed })) }, "Quote queue manual check");
     res.json({
       ran: results.some((r) => r.ran),

@@ -688,6 +688,8 @@ import {
   VOICE_QUOTE_QUEUE, BREEZY_QUOTE_QUEUE, QUOTE_QUEUES, parseProductionDue, parseQueueComment, queueFingerprint, runQueueCheck, type QueuePorts, type QueueRowUpdate,
 } from "../src/lib/quoteIntake/quoteQueue";
 import { TYRONE_QUOTE_LABEL } from "../src/lib/quoteIntake/labelTrigger";
+import type { QueueNotice } from "../src/lib/quoteIntake/quoteQueue";
+import { buildQueueNoticeEmail } from "../src/lib/quoteIntake/queueNotice";
 
 const QUEUE_ENV = { [QUEUE_SWITCH]: QUEUE_SWITCH_VALUE };
 const SELECTED: AiQuoteCustomerCandidate = { customerId: "900001", companyName: "Acme Soccer Club", contactId: "800001", contactName: "Pat Rivera", contactEmail: null, matchType: "exact" };
@@ -721,7 +723,9 @@ test("queue parse: labeled comment becomes one garment and one decoration, brand
 test("queue parse: missing fields are listed, never guessed", () => {
   const p = parseQueueComment("Customer: Acme Soccer Club\nStyle: ST350", new Date(NOW));
   assert.equal(p.input, null);
-  for (const m of ["Contact", "Job", "Color", "Sizes", "Due"]) assert.ok(p.problems.some((x) => x.includes(m)), m);
+  for (const m of ["Job", "Color", "Sizes", "Due"]) assert.ok(p.problems.some((x) => x.includes(m)), m);
+  assert.ok(!p.problems.some((x) => /Customer|Contact/.test(x)), "a Customer line alone is enough");
+  assert.ok(parseQueueComment("Style: ST350", new Date(NOW)).problems.some((x) => /Customer, Contact or Email/.test(x)));
 });
 
 test("queue parse: two style lines, reorders and unreadable production times are held", () => {
@@ -802,11 +806,12 @@ test("easternDayStart is local midnight in New York", () => {
 
 // ── Monitor loop with fake ports ───────────────────────────────────────────
 
-function queuePorts(o: { aiRead?: QueueAiReader | null; posts?: Array<{ id: string; text?: string; at?: string }>; comments?: Array<{ id: string; author?: string; text?: string; at?: string }>; subject?: string; labels?: string[]; gate?: string[]; createThrows?: Error; marker?: string; lookup?: (email: string) => CustomerEmailLookup; convId?: string; commentConvId?: string } = {}) {
+function queuePorts(o: { aiRead?: QueueAiReader | null; posts?: Array<{ id: string; text?: string; at?: string }>; comments?: Array<{ id: string; author?: string; text?: string; at?: string }>; subject?: string; labels?: string[]; gate?: string[]; createThrows?: Error; marker?: string; lookup?: (email: string) => CustomerEmailLookup; convId?: string; commentConvId?: string; notifyThrows?: boolean } = {}) {
   const convId = o.convId ?? VOICE_QUOTE_QUEUE.conversationId;
   const commentConvId = o.commentConvId ?? convId;
   const claimed = new Map<string, QueueRowUpdate | "processing">();
   const creates: string[] = [];
+  const notices: QueueNotice[] = [];
   const ports: QueuePorts = {
     now: () => new Date(NOW),
     gate: () => o.gate ?? [],
@@ -826,7 +831,12 @@ function queuePorts(o: { aiRead?: QueueAiReader | null; posts?: Array<{ id: stri
       for (const [id, u] of claimed) if (id !== except && u !== "processing" && u.status === "created" && u.fingerprint === fp) return { commentId: id, visualId: u.visualId ?? null, intakeReference: u.intakeReference ?? null };
       return null;
     },
-    async resolveCustomer(name) { return name === "Acme Soccer Club" ? { selected: SELECTED } : { problem: `No Printavo customer is named exactly "${name}".` }; },
+    async resolveCustomer(name, contact) {
+      if (name === "Acme Soccer Club") return contact && contact !== "Pat Rivera" ? { selected: SELECTED, note: `no contact named exactly "${contact}"; the primary contact Pat Rivera was used.` } : { selected: SELECTED };
+      if (!name && contact === "Pat Rivera") return { selected: SELECTED };
+      return { problem: name ? `No Printavo customer is named exactly "${name}".` : `No Printavo customer has a contact named exactly "${contact}".` };
+    },
+    notify: async (n) => { notices.push(n); if (o.notifyThrows) throw new Error("resend down"); },
     async create(args) {
       if (o.createThrows) throw o.createThrows;
       creates.push(args.commentId);
@@ -839,7 +849,7 @@ function queuePorts(o: { aiRead?: QueueAiReader | null; posts?: Array<{ id: stri
       return customerId === "700001" && contactId === "600002" ? { selected: { customerId, companyName: customerName, contactId, contactName, contactEmail: "sam.second@harborlight.invalid", matchType: "exact" } } : { problem: "not in mirror" };
     },
   };
-  return { ports, claimed, creates };
+  return { ports, claimed, creates, notices };
 }
 
 test("monitor: creates once per comment; a second check reads it again but does nothing", async () => {
@@ -998,8 +1008,8 @@ test("queue: an Email line with one exact Printavo match creates the quote for t
   assert.deepEqual(q.creates, ["c-e1"]);
 });
 
-test("queue: ambiguous, verified-none and stale email lookups are held with the reason and create nothing", async () => {
-  for (const [k, re] of [["choices", /more than one.*Customer: and Contact:/], ["none", /different email address.*profile must be created first; the Hub did not create one/], ["stale", /not a confirmed no-match/]] as const) {
+test("queue: an email-only request is held when the email is on several customers, or cannot be found", async () => {
+  for (const [k, re] of [["choices", /more than one Printavo customer.*Customer: line/], ["none", /profile must be created first; the Hub did not create one/], ["stale", /not a confirmed no-match/]] as const) {
     const q = queuePorts({ comments: [{ id: `c-${k}`, text: EMAIL_TEXT }], lookup: () => lookups[k]! });
     await runQueueCheck(q.ports);
     const row = q.claimed.get(`c-${k}`) as QueueRowUpdate;
@@ -1010,15 +1020,78 @@ test("queue: ambiguous, verified-none and stale email lookups are held with the 
   }
 });
 
-test("queue: an email that belongs to a different customer than the one named is held", async () => {
+test("queue: a Customer line picks the right customer when the email is on several", async () => {
+  const text = EMAIL_TEXT.replace("Email:", "Customer: Harbor Light Running Co\nEmail:");
+  const q = queuePorts({ comments: [{ id: "c-n", text }], lookup: () => lookups.choices! });
+  await runQueueCheck(q.ports);
+  assert.deepEqual(q.creates, ["c-n"]);
+});
+
+test("queue: a named customer that differs from the email's customer is used, with a note", async () => {
   const text = EMAIL_TEXT.replace("Email:", "Customer: Acme Soccer Club\nEmail:");
   const q = queuePorts({ comments: [{ id: "c-x", text }], lookup: () => lookups.matched! });
   await runQueueCheck(q.ports);
-  // Customer named but no Contact line → lookup decides, and the named customer disagrees.
   const row = q.claimed.get("c-x") as QueueRowUpdate;
-  assert.equal(row.status, "held");
-  assert.match(row.reason!, /belongs to Harbor Light Running Co/);
-  assert.deepEqual(q.creates, []);
+  assert.equal(row.status, "created");
+  assert.equal(row.customerLabel, "Acme Soccer Club");
+  assert.match(row.reason!, /the named customer was used/);
+});
+
+test("queue: Customer only, Contact only, or an unfound email plus a Customer line each create the quote", async () => {
+  const customerOnly = COMMENT_TEXT.replace("\nContact: Pat Rivera", "");
+  const contactOnly = COMMENT_TEXT.replace("Customer: Acme Soccer Club\n", "");
+  const emailMiss = COMMENT_TEXT.replace("Contact: Pat Rivera", "Email: nobody@nowhere.invalid");
+  const wrongContact = COMMENT_TEXT.replace("Pat Rivera", "Lee Someone");
+  const q = queuePorts({ comments: [
+    { id: "c-cust", text: customerOnly, at: "2026-12-07T14:00:00Z" },
+    { id: "c-cont", text: `${contactOnly}\nRepeat: yes`, at: "2026-12-07T14:10:00Z" },
+    { id: "c-miss", text: `${emailMiss}\nRepeat: yes`, at: "2026-12-07T14:20:00Z" },
+    { id: "c-wc", text: `${wrongContact}\nRepeat: yes`, at: "2026-12-07T14:30:00Z" },
+  ], lookup: () => lookups.none! });
+  await runQueueCheck(q.ports);
+  assert.deepEqual(q.creates, ["c-cust", "c-cont", "c-miss", "c-wc"]);
+  assert.match((q.claimed.get("c-miss") as QueueRowUpdate).reason!, /Email not used/);
+  assert.match((q.claimed.get("c-wc") as QueueRowUpdate).reason!, /primary contact Pat Rivera was used/);
+  const unknown = queuePorts({ comments: [{ id: "c-u", text: COMMENT_TEXT.replace("Customer: Acme Soccer Club\nContact: Pat Rivera", "Contact: Nobody Known") }] });
+  await runQueueCheck(unknown.ports);
+  assert.equal((unknown.claimed.get("c-u") as QueueRowUpdate).status, "held", "nothing findable in Printavo");
+});
+
+test("AI reading: any one of customer, contact or email is enough; none is held", () => {
+  const noContact = verifyAiReading(ODD_WORDING, { ...GOOD_READING, contact: null }, new Date(NOW), parseProductionDue);
+  assert.ok("canonical" in noContact && !/Contact:/.test(noContact.canonical) && /^Customer: Acme Soccer Club\nJob:/.test(noContact.canonical));
+  const none = verifyAiReading(ODD_WORDING, { ...GOOD_READING, customer: null, contact: null }, new Date(NOW), parseProductionDue);
+  assert.match((none as { problem: string }).problem, /no customer, contact or email/);
+});
+
+// ── Result email (Tyler, 2026-12-10) ───────────────────────────────────────
+
+test("result email: one per processed request to the submitter; ignored comments get none; send failures change nothing", async () => {
+  const q = queuePorts({ convId: BREEZY_QUOTE_QUEUE.conversationId, subject: "Breezy Quote Queue", comments: [{ id: "b-ok", at: "2026-12-07T14:00:00Z" }, { id: "b-held", text: "Customer: Acme Soccer Club" }, { id: "b-dot", author: "u-dot" }], notifyThrows: true });
+  await runQueueCheck(q.ports, BREEZY_QUOTE_QUEUE);
+  assert.deepEqual(q.notices.map((n) => [n.commentId, n.outcome.status, n.to]), [["b-ok", "created", "tyler@mintprintworks.com"], ["b-held", "held", "tyler@mintprintworks.com"]]);
+  assert.equal((q.claimed.get("b-ok") as QueueRowUpdate).status, "created");
+  assert.deepEqual(q.creates, ["b-ok"]);
+  const again = await runQueueCheck(q.ports, BREEZY_QUOTE_QUEUE);
+  assert.equal(again.processed.length, 0);
+  assert.equal(q.notices.length, 2, "never re-sent");
+});
+
+test("result email: title, Missive link, summary, result and the Printavo link only on success", async () => {
+  const q = queuePorts({ convId: BREEZY_QUOTE_QUEUE.conversationId, subject: "Breezy Quote Queue", comments: [{ id: "b-ok", at: "2026-12-07T14:00:00Z" }, { id: "b-held", text: "Customer: Acme Soccer Club" }] });
+  await runQueueCheck(q.ports, BREEZY_QUOTE_QUEUE);
+  const ok = buildQueueNoticeEmail(q.notices[0]!, "Hub <noreply@x.invalid>");
+  assert.equal(ok.subject, "Breezy Quote- Acme Soccer Club");
+  assert.match(ok.text, /Success: unsent quote created in Printavo/);
+  assert.match(ok.text, new RegExp(`https://mail\\.missiveapp\\.com/#inbox/conversations/${BREEZY_QUOTE_QUEUE.conversationId}`));
+  assert.match(ok.text, /Printavo: https:\/\/www\.printavo\.com\/invoices\/40001/);
+  assert.match(ok.text, /Style: Sport-Tek ST350/);
+  assert.match(ok.html, /Open quote #40001 in Printavo/);
+  const held = buildQueueNoticeEmail(q.notices[1]!, "Hub <noreply@x.invalid>");
+  assert.equal(held.subject, "Breezy Quote- Acme Soccer Club");
+  assert.match(held.text, /Not created: held/);
+  assert.match(held.text, /Reason: .*Missing: Job/);
+  assert.doesNotMatch(held.text, /printavo\.com/);
 });
 
 // ── Breezy Quote Queue (added to the watch list 2026-12-10) ────────────────

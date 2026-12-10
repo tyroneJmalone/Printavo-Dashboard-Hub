@@ -16,6 +16,7 @@ import { parseDueDate } from "./missiveComments";
 export const aiReadingSchema = z.object({
   customer: z.string().nullable(),
   contact: z.string().nullable(),
+  email: z.string().nullable().optional(),
   job: z.string().nullable(),
   brand: z.string().nullable(),
   style: z.string().nullable(),
@@ -77,7 +78,13 @@ export function verifyAiReading(
   if (r.ambiguities.length) return fail(`AI reading found the request unclear: ${r.ambiguities.slice(0, 3).join("; ")}.`);
   if (r.isReorder) return fail("Reorders are not taken from the queue (they need the prior job checked).");
   if (r.garmentCount !== 1) return fail(`AI reading found ${r.garmentCount} garments; the queue takes one garment per request.`);
-  for (const [label, v] of [["customer", r.customer], ["contact", r.contact], ["job name", r.job], ["style", r.style], ["color", r.color]] as const) {
+  // Any ONE of customer, contact or email is enough (Tyler, 2026-12-10); each one given must be quoted.
+  const email = r.email?.trim() || null;
+  if (!r.customer?.trim() && !r.contact?.trim() && !email) return fail("AI reading: no customer, contact or email found.");
+  for (const [label, v] of [["customer", r.customer], ["contact", r.contact], ["email", email]] as const) {
+    if (v && v.trim()) { const p = quoted(label, v); if (p) return fail(p); }
+  }
+  for (const [label, v] of [["job name", r.job], ["style", r.style], ["color", r.color]] as const) {
     const p = quoted(label, v); if (p) return fail(p);
   }
   if (r.brand) { const p = quoted("brand", r.brand); if (p) return fail(p); }
@@ -121,7 +128,10 @@ export function verifyAiReading(
   }
   const repeatOk = r.repeatRequested && /\brepeat\b/.test(src);
   const lines = [
-    `Customer: ${r.customer!.trim()}`, `Contact: ${r.contact!.trim()}`, `Job: ${r.job!.trim()}`,
+    ...(r.customer?.trim() ? [`Customer: ${r.customer.trim()}`] : []),
+    ...(r.contact?.trim() ? [`Contact: ${r.contact.trim()}`] : []),
+    ...(email ? [`Email: ${email}`] : []),
+    `Job: ${r.job!.trim()}`,
     ...(r.brand ? [`Brand: ${r.brand.trim()}`] : []),
     `Style: ${r.style!.trim()}`, `Color: ${r.color!.trim()}`, `Sizes: ${sizes.join(", ")}`,
     `Decoration: ${d.location!.trim()}, ${d.method!.trim()}, ${colors}`,
@@ -147,14 +157,14 @@ export const aiReadQueueRequest: QueueAiReader = async (text, today) => {
 Copy every text field EXACTLY as it appears in the request (same words, same spelling); never rephrase, translate, complete or guess. Use null when a fact is not written.
 
 Return ONLY JSON:
-{"customer": string|null, "contact": string|null, "job": string|null, "brand": string|null, "style": string|null, "color": string|null,
+{"customer": string|null, "contact": string|null, "email": string|null, "job": string|null, "brand": string|null, "style": string|null, "color": string|null,
  "sizes": [{"sizeText": "Large", "quantity": 25}], "statedTotal": number|null,
  "decoration": {"location": string|null, "method": string|null, "colorCountText": string|null, "inks": [string]} | null,
  "customerDueText": string|null, "productionDueText": string|null,
  "garmentCount": number, "isReorder": boolean, "repeatRequested": boolean, "ambiguities": [string]}
 
 Rules:
-- customer = the organization/company; contact = the person. job = the job/quote/project name.
+- customer = the organization/company; contact = the person; email = the customer's email address if written. job = the job/quote/project name.
 - style = the style number (brand may be included, e.g. "Comfort Colors 1717"); brand separately only if written separately. color = garment color.
 - sizes: sizeText is the size exactly as written ("Small", "L", "2XL"); quantity is the number written for it. statedTotal only if a total is written.
 - decoration.location exactly as written ("front", "left chest"); method exactly as written ("screen print", "embroidery", "print");
