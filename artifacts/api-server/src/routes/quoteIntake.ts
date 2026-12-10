@@ -7,7 +7,7 @@ import { checkMissiveConversation, MissiveHandoffUnavailable, parseConversationI
 import { checkReadiness, createMockQuoteWriter, reconcileLivePilot, reviewPilot, runHandoff, runLiveHandoff } from "../lib/quoteIntake/printavoHandoff";
 import { createPgHandoffDeps, createPrintavoLiveWriter, createPrintavoPilotReader } from "../lib/quoteIntake/pgHandoff";
 import { createBeercelonaPilot } from "../lib/quoteIntake/pilot";
-import { createPgQueuePorts, queueOverview, runQueueCheck } from "../lib/quoteIntake/quoteQueue";
+import { createPgQueuePorts, queueOverview, runAllQueueChecks } from "../lib/quoteIntake/quoteQueue";
 import { createPgDirectDeps } from "../lib/quoteIntake/pgDirect";
 
 /**
@@ -156,12 +156,18 @@ router.get("/quote-drafts/intake/queue", async (req, res) => {
   }
 });
 
-/** "Check queue now": the same single check the 2-minute monitor runs (new Tyler comments create quotes). */
+/** "Check queues now": the same check of every watched conversation the 2-minute monitor runs. */
 router.post("/quote-drafts/intake/queue/check", async (req, res) => {
   try {
-    const result = await runQueueCheck(createPgQueuePorts(createPgDirectDeps()));
-    req.log.info({ ran: result.ran, commentsRead: result.commentsRead, processed: result.processed }, "Voice Quote Queue manual check");
-    res.json(result);
+    const results = await runAllQueueChecks(createPgDirectDeps());
+    req.log.info({ results: results.map((r) => ({ queue: r.subject, ran: r.ran, commentsRead: r.commentsRead, processed: r.processed })) }, "Quote queue manual check");
+    res.json({
+      ran: results.some((r) => r.ran),
+      message: results.map((r) => `${r.subject}: ${r.message}`).join(" "),
+      commentsRead: results.reduce((n, r) => n + r.commentsRead, 0),
+      processed: results.flatMap((r) => r.processed),
+      queues: results,
+    });
   } catch (err) {
     sendError(res, err, "The Voice Quote Queue check failed", req.log.error.bind(req.log));
   }

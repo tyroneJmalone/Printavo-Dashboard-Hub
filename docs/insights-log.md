@@ -6,6 +6,26 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 10 — Breezy Quote Queue added; could the Hub watch a label across every email?
+
+**Done:** the conversation "Breezy Quote Queue" is now watched exactly like the Voice Quote Queue (every 2 minutes, Tyler's comments and app posts, each used once). Its watching started Dec 10, so nothing written there before then is read. The 10-quotes-a-day limit and the 24-hour duplicate check are shared between the two queues.
+
+**Your question:** what would it take to watch for one label across all emails and conversations? (Explained, not built.)
+
+**Answer: yes, it's feasible.** Missive lets the Hub ask for "every conversation with label X" in one request, and a test confirmed it returns exactly the two TyroneQuote conversations Tyler's account can see.
+
+**What it would take:**
+- A scanner that asks Missive every few minutes for conversations with the label, and remembers each one it has seen.
+- Missive doesn't record when a label was added, so the Hub would need a "first seen" marker and would ignore conversations labeled before the switch-on.
+- A rule for what counts as the request in a labeled email. Today the label only says "this is for quoting"; it is never permission. The options: Tyler's comment in the thread, the customer's email itself, or a draft held for review.
+- Reading the customer's email body. Forwarded emails currently lose their details, so that gap would need closing first.
+- It uses the customer email lookup already built, plus the same holds, daily cap and duplicate checks.
+- It sees only conversations visible to the account it uses (Tyler's), and only organization labels, not personal ones.
+- It must be switched on in one environment only, or quotes duplicate.
+- Missive's request limits are shared with the email sync, so it should use the existing pacing.
+
+**Effort:** roughly the size of the original Voice Quote Queue build, mostly in the safety rules and tests rather than the reading itself.
+
 ### Dec 9 — Quote intake now recognizes customers by their email address
 
 **What changed (development Hub only):** When a quote request starts from a customer email, the Hub now checks the customer's own email address against every Printavo contact (main and additional contacts) before asking "which customer is this?". If a teammate forwarded the email, the Hub reads the original sender inside the forwarded message and never uses the teammate's address. Voice requests (and the Voice Quote Queue, with an "Email:" line) use the same check.

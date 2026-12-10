@@ -685,7 +685,7 @@ import {
   QUEUE_DAILY_MAX, QUEUE_SWITCH, QUEUE_SWITCH_VALUE, createFromQueueComment, easternDayStart, queueGateBlockers,
 } from "../src/lib/quoteIntake/directQuote";
 import {
-  VOICE_QUOTE_QUEUE, parseProductionDue, parseQueueComment, queueFingerprint, runQueueCheck, type QueuePorts, type QueueRowUpdate,
+  VOICE_QUOTE_QUEUE, BREEZY_QUOTE_QUEUE, QUOTE_QUEUES, parseProductionDue, parseQueueComment, queueFingerprint, runQueueCheck, type QueuePorts, type QueueRowUpdate,
 } from "../src/lib/quoteIntake/quoteQueue";
 import { TYRONE_QUOTE_LABEL } from "../src/lib/quoteIntake/labelTrigger";
 
@@ -802,19 +802,21 @@ test("easternDayStart is local midnight in New York", () => {
 
 // ── Monitor loop with fake ports ───────────────────────────────────────────
 
-function queuePorts(o: { aiRead?: QueueAiReader | null; posts?: Array<{ id: string; text?: string; at?: string }>; comments?: Array<{ id: string; author?: string; text?: string; at?: string }>; subject?: string; labels?: string[]; gate?: string[]; createThrows?: Error; marker?: string; lookup?: (email: string) => CustomerEmailLookup } = {}) {
+function queuePorts(o: { aiRead?: QueueAiReader | null; posts?: Array<{ id: string; text?: string; at?: string }>; comments?: Array<{ id: string; author?: string; text?: string; at?: string }>; subject?: string; labels?: string[]; gate?: string[]; createThrows?: Error; marker?: string; lookup?: (email: string) => CustomerEmailLookup; convId?: string; commentConvId?: string } = {}) {
+  const convId = o.convId ?? VOICE_QUOTE_QUEUE.conversationId;
+  const commentConvId = o.commentConvId ?? convId;
   const claimed = new Map<string, QueueRowUpdate | "processing">();
   const creates: string[] = [];
   const ports: QueuePorts = {
     now: () => new Date(NOW),
     gate: () => o.gate ?? [],
     async owner() { return { userId: "u-tyler", email: "tyler@mintprintworks.com", account: { label: "tyler", token: "x" } }; },
-    async conversation() { return { id: VOICE_QUOTE_QUEUE.conversationId, subject: o.subject ?? "Voice Quote Queue ", labelIds: o.labels ?? [TYRONE_QUOTE_LABEL.id] }; },
+    async conversation() { return { id: convId, subject: o.subject ?? "Voice Quote Queue ", labelIds: o.labels ?? [TYRONE_QUOTE_LABEL.id] }; },
     async comments() {
-      return (o.comments ?? []).map((c) => ({ id: c.id, conversationId: VOICE_QUOTE_QUEUE.conversationId, authorUserId: c.author ?? "u-tyler", authorName: null, createdAt: new Date(c.at ?? "2026-12-07T14:59:00Z"), text: c.text ?? COMMENT_TEXT }));
+      return (o.comments ?? []).map((c) => ({ id: c.id, conversationId: commentConvId, authorUserId: c.author ?? "u-tyler", authorName: null, createdAt: new Date(c.at ?? "2026-12-07T14:59:00Z"), text: c.text ?? COMMENT_TEXT }));
     },
     async posts() {
-      return (o.posts ?? []).map((c) => ({ id: c.id, conversationId: VOICE_QUOTE_QUEUE.conversationId, authorUserId: null, authorName: null, createdAt: new Date(c.at ?? "2026-12-07T14:59:00Z"), text: c.text ?? COMMENT_TEXT, kind: "post" as const }));
+      return (o.posts ?? []).map((c) => ({ id: c.id, conversationId: commentConvId, authorUserId: null, authorName: null, createdAt: new Date(c.at ?? "2026-12-07T14:59:00Z"), text: c.text ?? COMMENT_TEXT, kind: "post" as const }));
     },
     async startMarker() { return new Date(o.marker ?? "2026-12-07T12:00:00Z"); },
     async recordCheck() {},
@@ -1016,5 +1018,40 @@ test("queue: an email that belongs to a different customer than the one named is
   const row = q.claimed.get("c-x") as QueueRowUpdate;
   assert.equal(row.status, "held");
   assert.match(row.reason!, /belongs to Harbor Light Running Co/);
+  assert.deepEqual(q.creates, []);
+});
+
+// ── Breezy Quote Queue (added to the watch list 2026-12-10) ────────────────
+
+test("watch list: exactly the Voice and Breezy queue conversations, distinct ids and state rows", () => {
+  assert.deepEqual(QUOTE_QUEUES.map((q) => q.subject), ["Voice Quote Queue", "Breezy Quote Queue"]);
+  assert.equal(new Set(QUOTE_QUEUES.map((q) => q.conversationId)).size, 2);
+  assert.equal(new Set(QUOTE_QUEUES.map((q) => q.stateId)).size, 2);
+});
+
+test("breezy queue: Tyler's comment and a post each create one quote, recorded on that conversation", async () => {
+  const q = queuePorts({ convId: BREEZY_QUOTE_QUEUE.conversationId, subject: "Breezy Quote Queue", comments: [{ id: "b-1" }], posts: [{ id: "b-2", text: `${COMMENT_TEXT}\nRepeat: yes` }] });
+  const r = await runQueueCheck(q.ports, BREEZY_QUOTE_QUEUE);
+  assert.equal(r.ran, true);
+  assert.deepEqual(q.creates, ["b-1", "b-2"]);
+});
+
+test("breezy queue: wrong title, missing label, or the other queue's conversation process nothing", async () => {
+  const wrongTitle = queuePorts({ convId: BREEZY_QUOTE_QUEUE.conversationId, subject: "Voice Quote Queue", comments: [{ id: "b-1" }] });
+  assert.match((await runQueueCheck(wrongTitle.ports, BREEZY_QUOTE_QUEUE)).message, /not "Breezy Quote Queue"/);
+  const noLabel = queuePorts({ convId: BREEZY_QUOTE_QUEUE.conversationId, subject: "Breezy Quote Queue", labels: [], comments: [{ id: "b-1" }] });
+  assert.match((await runQueueCheck(noLabel.ports, BREEZY_QUOTE_QUEUE)).message, /Breezy Quote Queue no longer carries the TyroneQuote label/);
+  const otherConv = queuePorts({ subject: "Breezy Quote Queue", comments: [{ id: "b-1" }] });
+  assert.match((await runQueueCheck(otherConv.ports, BREEZY_QUOTE_QUEUE)).message, /could not be read/);
+  const strayComment = queuePorts({ convId: BREEZY_QUOTE_QUEUE.conversationId, subject: "Breezy Quote Queue", commentConvId: VOICE_QUOTE_QUEUE.conversationId, comments: [{ id: "v-1" }] });
+  await runQueueCheck(strayComment.ports, BREEZY_QUOTE_QUEUE);
+  for (const x of [wrongTitle, noLabel, otherConv, strayComment]) assert.deepEqual(x.creates, []);
+});
+
+test("breezy queue: other people's comments are ignored and old comments are never read", async () => {
+  const q = queuePorts({ convId: BREEZY_QUOTE_QUEUE.conversationId, subject: "Breezy Quote Queue", comments: [{ id: "old", at: "2026-12-07T11:00:00Z" }, { id: "dot", author: "u-dot" }] });
+  await runQueueCheck(q.ports, BREEZY_QUOTE_QUEUE);
+  assert.equal(q.claimed.has("old"), false);
+  assert.equal((q.claimed.get("dot") as QueueRowUpdate).status, "ignored");
   assert.deepEqual(q.creates, []);
 });

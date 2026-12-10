@@ -7,13 +7,15 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 
 /**
- * Voice Quote Queue: Tyler's comments on the one pinned Missive conversation
- * each become ONE unsent Printavo quote immediately (his standing approval).
+ * Quote Queues: Tyler's comments on the pinned Missive queue conversations
+ * (Voice Quote Queue, Breezy Quote Queue) each become ONE unsent Printavo quote
+ * immediately (his standing approval).
  * This panel shows what the monitor did and offers a manual "Check now".
  */
 
 interface QueueRow {
   commentId: string;
+  conversationId: string;
   commentCreatedAt: string;
   status: "processing" | "created" | "held" | "ignored" | "duplicate" | "failed";
   reason: string | null;
@@ -23,9 +25,9 @@ interface QueueRow {
   total: string | null;
   detail: { readBy?: "rules" | "ai"; accepted?: boolean; canonical?: string } | null;
 }
+interface QueueState { startedAt: string; lastCheckAt: string | null; lastResult: string | null }
 interface QueueOverview {
-  conversationId: string;
-  state: { startedAt: string; lastCheckAt: string | null; lastResult: string | null } | null;
+  queues: Array<{ conversationId: string; subject: string; state: QueueState | null }>;
   rows: QueueRow[];
   format: string[];
   blockers: string[];
@@ -58,19 +60,21 @@ export function VoiceQuoteQueuePanel() {
   });
   const data = overview.data;
   const on = data ? data.blockers.length === 0 : false;
+  const subjectOf = (conversationId: string) => data?.queues.find((q) => q.conversationId === conversationId)?.subject ?? "Other conversation";
+  const names = data ? data.queues.map((q) => `“${q.subject}”`).join(" or ") : "the watched queue conversations";
   return (
     <div className="bg-[#0f172a] border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Voice Quote Queue</div>
+          <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Quote Queues</div>
           <p className="text-xs text-slate-400 mt-1">
-            Each new comment Tyler writes on the Missive conversation “Voice Quote Queue” creates one unsent Printavo quote right away.
+            Each new comment Tyler writes on the Missive conversation {names} creates one unsent Printavo quote right away. Only these conversations are watched.
             Checked every 2 minutes. Each comment is used once; edits are not re-read. Unfamiliar wording is read by AI and every value is checked against the original words; anything unclear is held, not guessed.
           </p>
         </div>
         <Button onClick={() => check.mutate()} disabled={check.isPending || !on} className="bg-[#059669] hover:bg-[#047857] text-white shrink-0">
           {check.isPending ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <RefreshCw className="w-4 h-4 mr-2" />}
-          Check queue now
+          Check queues now
         </Button>
       </div>
       {overview.isLoading && <p className="text-xs text-slate-500">Loading…</p>}
@@ -78,8 +82,17 @@ export function VoiceQuoteQueuePanel() {
         <>
           <p className={`text-xs ${on ? "text-emerald-400" : "text-amber-300"}`}>
             {on ? "Monitoring is on." : `Monitoring is off. ${data.blockers.join(" ")}`}
-            {data.state?.lastCheckAt && <span className="text-slate-500"> · Last check {formatDistanceToNow(new Date(data.state.lastCheckAt), { addSuffix: true })}: {data.state.lastResult}</span>}
           </p>
+          <ul className="text-xs flex flex-col gap-1">
+            {data.queues.map((q) => (
+              <li key={q.conversationId} className="text-slate-400">
+                <span className="text-slate-200 font-medium">{q.subject}</span>
+                {q.state?.lastCheckAt
+                  ? <span className="text-slate-500"> · last check {formatDistanceToNow(new Date(q.state.lastCheckAt), { addSuffix: true })}: {q.state.lastResult}</span>
+                  : <span className="text-slate-500"> · not checked yet (comments from before its first check are never read)</span>}
+              </li>
+            ))}
+          </ul>
           <details className="text-xs text-slate-400">
             <summary className="cursor-pointer text-slate-300">Comment format</summary>
             <pre className="mt-2 whitespace-pre-wrap rounded-lg bg-[#020617] border border-slate-800 p-3 text-slate-300">{data.format.join("\n")}</pre>
@@ -98,7 +111,10 @@ export function VoiceQuoteQueuePanel() {
               <tbody>
                 {data.rows.map((r) => (
                   <tr key={r.commentId} className="border-t border-slate-800 align-top">
-                    <td className="py-1.5 pr-3 text-slate-400 whitespace-nowrap">{new Date(r.commentCreatedAt).toLocaleString()}</td>
+                    <td className="py-1.5 pr-3 text-slate-400 whitespace-nowrap">
+                      {new Date(r.commentCreatedAt).toLocaleString()}
+                      <div className="text-[10px] text-slate-500">{subjectOf(r.conversationId)}</div>
+                    </td>
                     <td className={`py-1.5 pr-3 ${STATUS[r.status].cls}`}>
                       {STATUS[r.status].label}
                       {r.detail?.readBy === "ai" && <span className="ml-1.5 rounded border border-sky-500/30 bg-sky-500/10 px-1 text-[10px] text-sky-300">Read by AI</span>}

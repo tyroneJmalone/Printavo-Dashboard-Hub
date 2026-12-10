@@ -34,10 +34,32 @@ import { createPgCustomerEmailPort, lookupCustomerByEmail, normalizeEmail, type 
  *
  * Reads only this one conversation (GET). Never posts, labels or sends.
  */
-export const VOICE_QUOTE_QUEUE = {
+export interface QuoteQueueDef {
+  /** Row id in quote_queue_state (one row per watched conversation). */
+  stateId: number;
+  conversationId: string;
+  subject: string;
+}
+
+export const VOICE_QUOTE_QUEUE: QuoteQueueDef = {
+  stateId: 1,
   conversationId: "01a257b1-f66c-7ddb-a7ec-81580065e383",
   subject: "Voice Quote Queue",
-} as const;
+};
+
+/** Added by Tyler, 2026-12-10. Same rules as the Voice Quote Queue; its own start marker. */
+export const BREEZY_QUOTE_QUEUE: QuoteQueueDef = {
+  stateId: 2,
+  conversationId: "01a25e1e-8516-78a2-851f-913ddbe89146",
+  subject: "Breezy Quote Queue",
+};
+
+/**
+ * The complete watch list. Only these exact conversations are read; each must
+ * keep its exact title and the TyroneQuote label or nothing is processed. The
+ * daily cap and the 24-hour look-alike check are shared across all of them.
+ */
+export const QUOTE_QUEUES: readonly QuoteQueueDef[] = [VOICE_QUOTE_QUEUE, BREEZY_QUOTE_QUEUE];
 
 export const QUEUE_INTERVAL_MS = 2 * 60 * 1000;
 const LOOKALIKE_WINDOW_MS = 24 * 3_600_000;
@@ -286,26 +308,26 @@ export interface QueueCheckResult {
   processed: Array<{ commentId: string; status: QueueRowStatus; reason: string | null; intakeReference: string | null; visualId: number | null }>;
 }
 
-let inFlight = false;
+const inFlight = new Set<string>();
 
-export async function runQueueCheck(ports: QueuePorts): Promise<QueueCheckResult> {
+export async function runQueueCheck(ports: QueuePorts, queue: QuoteQueueDef = VOICE_QUOTE_QUEUE): Promise<QueueCheckResult> {
   const none = (message: string): QueueCheckResult => ({ ran: false, message, commentsRead: 0, processed: [] });
   const gate = ports.gate();
   if (gate.length) return none(`Queue is off. ${gate.join(" ")}`);
-  if (inFlight) return none("A queue check is already running.");
-  inFlight = true;
+  if (inFlight.has(queue.conversationId)) return none(`A ${queue.subject} check is already running.`);
+  inFlight.add(queue.conversationId);
   const now = ports.now();
   try {
     const owner = await ports.owner();
     if (!owner) return done(ports, now, none("Tyler's Missive connection could not be verified. Nothing was read."));
     const conv = await ports.conversation(owner);
-    if (!conv || conv.id !== VOICE_QUOTE_QUEUE.conversationId) return done(ports, now, none("The pinned Voice Quote Queue conversation could not be read. Nothing was processed."));
-    if (norm(conv.subject) !== norm(VOICE_QUOTE_QUEUE.subject)) return done(ports, now, none(`The pinned conversation is titled "${conv.subject.slice(0, 80)}", not "${VOICE_QUOTE_QUEUE.subject}". Nothing was processed.`));
-    if (!conv.labelIds.includes(TYRONE_QUOTE_LABEL.id)) return done(ports, now, none("The Voice Quote Queue no longer carries the TyroneQuote label. Nothing was processed."));
+    if (!conv || conv.id !== queue.conversationId) return done(ports, now, none(`The pinned ${queue.subject} conversation could not be read. Nothing was processed.`));
+    if (norm(conv.subject) !== norm(queue.subject)) return done(ports, now, none(`The pinned conversation is titled "${conv.subject.slice(0, 80)}", not "${queue.subject}". Nothing was processed.`));
+    if (!conv.labelIds.includes(TYRONE_QUOTE_LABEL.id)) return done(ports, now, none(`The ${queue.subject} no longer carries the TyroneQuote label. Nothing was processed.`));
     const marker = await ports.startMarker(now);
     const since = new Date(Math.max(marker.getTime(), now.getTime() - MAX_COMMENT_AGE_DAYS * 86_400_000));
     const comments = [...(await ports.comments(owner, since)), ...(await ports.posts(owner, since))]
-      .filter((c) => c.conversationId === VOICE_QUOTE_QUEUE.conversationId && c.createdAt.getTime() >= marker.getTime())
+      .filter((c) => c.conversationId === queue.conversationId && c.createdAt.getTime() >= marker.getTime())
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id));
     const processed: QueueCheckResult["processed"] = [];
     for (const comment of comments) {
@@ -322,7 +344,7 @@ export async function runQueueCheck(ports: QueuePorts): Promise<QueueCheckResult
     }
     return done(ports, now, { ran: true, message: `Read ${comments.length} comment(s); processed ${processed.length} new.`, commentsRead: comments.length, processed });
   } finally {
-    inFlight = false;
+    inFlight.delete(queue.conversationId);
   }
 }
 
@@ -434,24 +456,25 @@ async function readWithAi(aiRead: QueueAiReader, text: string, now: Date): Promi
 let reader: MissiveReader | null = null;
 const liveReader = () => (reader ??= createMissiveReader({ get: missiveGet, accounts: missiveAccounts }));
 
-export function createPgQueuePorts(directDeps: DirectDeps): QueuePorts {
+export function createPgQueuePorts(directDeps: DirectDeps, queue: QuoteQueueDef = VOICE_QUOTE_QUEUE): QueuePorts {
   const t = quoteQueueCommentsTable;
   const emailPort = createPgCustomerEmailPort();
   return {
     now: () => new Date(),
     gate: () => queueGateBlockers(directDeps),
     owner: () => liveReader().resolveOwner(QUOTE_INTAKE_OWNER_EMAIL),
-    conversation: (owner) => liveReader().conversationSummary(VOICE_QUOTE_QUEUE.conversationId, owner),
-    comments: (owner, since) => liveReader().listComments(VOICE_QUOTE_QUEUE.conversationId, owner, since),
-    posts: (owner, since) => liveReader().listPosts(VOICE_QUOTE_QUEUE.conversationId, owner, since),
+    conversation: (owner) => liveReader().conversationSummary(queue.conversationId, owner),
+    comments: (owner, since) => liveReader().listComments(queue.conversationId, owner, since),
+    posts: (owner, since) => liveReader().listPosts(queue.conversationId, owner, since),
     async startMarker(now) {
-      await db.insert(quoteQueueStateTable).values({ id: 1, conversationId: VOICE_QUOTE_QUEUE.conversationId, startedAt: now }).onConflictDoNothing();
-      const [s] = await db.select().from(quoteQueueStateTable).where(eq(quoteQueueStateTable.id, 1)).limit(1);
-      if (!s || s.conversationId !== VOICE_QUOTE_QUEUE.conversationId) throw new Error("Queue state belongs to a different conversation.");
+      // Each conversation gets its own start marker on its first check: nothing older is ever read.
+      await db.insert(quoteQueueStateTable).values({ id: queue.stateId, conversationId: queue.conversationId, startedAt: now }).onConflictDoNothing();
+      const [s] = await db.select().from(quoteQueueStateTable).where(eq(quoteQueueStateTable.id, queue.stateId)).limit(1);
+      if (!s || s.conversationId !== queue.conversationId) throw new Error("Queue state belongs to a different conversation.");
       return s.startedAt;
     },
     async recordCheck(now, result) {
-      await db.update(quoteQueueStateTable).set({ lastCheckAt: now, lastResult: result, updatedAt: new Date() }).where(eq(quoteQueueStateTable.id, 1));
+      await db.update(quoteQueueStateTable).set({ lastCheckAt: now, lastResult: result, updatedAt: new Date() }).where(eq(quoteQueueStateTable.id, queue.stateId));
     },
     async claim(c) {
       const rows = await db.insert(t).values({ commentId: c.id, conversationId: c.conversationId, commentCreatedAt: c.createdAt, status: "processing" })
@@ -511,9 +534,25 @@ export function createPgQueuePorts(directDeps: DirectDeps): QueuePorts {
 }
 
 export async function queueOverview(limit = 50) {
-  const [state] = await db.select().from(quoteQueueStateTable).where(eq(quoteQueueStateTable.id, 1)).limit(1);
+  const states = await db.select().from(quoteQueueStateTable);
   const rows = await db.select().from(quoteQueueCommentsTable).orderBy(desc(quoteQueueCommentsTable.commentCreatedAt)).limit(limit);
-  return { conversationId: VOICE_QUOTE_QUEUE.conversationId, state: state ?? null, rows, format: QUEUE_COMMENT_FORMAT };
+  const queues = QUOTE_QUEUES.map((q) => ({
+    conversationId: q.conversationId, subject: q.subject,
+    state: states.find((s) => s.id === q.stateId && s.conversationId === q.conversationId) ?? null,
+  }));
+  return { queues, rows, format: QUEUE_COMMENT_FORMAT };
+}
+
+/** One check of every watched conversation, one after another. */
+export async function runAllQueueChecks(directDeps: DirectDeps): Promise<Array<QueueCheckResult & { subject: string; conversationId: string }>> {
+  const out: Array<QueueCheckResult & { subject: string; conversationId: string }> = [];
+  for (const q of QUOTE_QUEUES) {
+    const r = await runQueueCheck(createPgQueuePorts(directDeps, q), q).catch((err: unknown): QueueCheckResult => ({
+      ran: false, message: `Check failed: ${err instanceof Error ? err.message.slice(0, 300) : "unknown error"}`, commentsRead: 0, processed: [],
+    }));
+    out.push({ ...r, subject: q.subject, conversationId: q.conversationId });
+  }
+  return out;
 }
 
 /**
@@ -523,15 +562,19 @@ export async function queueOverview(limit = 50) {
  * Must be on in at most ONE environment at a time.
  */
 export function startQuoteQueueMonitor(directDeps: DirectDeps, log: { info: (o: object, m: string) => void; error: (o: object, m: string) => void }): boolean {
-  const ports = createPgQueuePorts(directDeps);
-  if (ports.gate().length) return false;
+  if (createPgQueuePorts(directDeps).gate().length) return false;
   const tick = () => {
-    runQueueCheck(ports)
-      .then((r) => { if (r.processed.length) log.info({ processed: r.processed }, "Voice Quote Queue processed comments"); })
-      .catch((err) => log.error({ err }, "Voice Quote Queue check failed"));
+    runAllQueueChecks(directDeps)
+      .then((results) => {
+        for (const r of results) {
+          if (r.processed.length) log.info({ queue: r.subject, processed: r.processed }, "Quote queue processed comments");
+          else if (/^Check failed/.test(r.message)) log.error({ queue: r.subject, message: r.message }, "Quote queue check failed");
+        }
+      })
+      .catch((err) => log.error({ err }, "Quote queue check failed"));
   };
   setTimeout(tick, 15_000).unref();
   setInterval(tick, QUEUE_INTERVAL_MS).unref();
-  log.info({ conversationId: VOICE_QUOTE_QUEUE.conversationId, everyMs: QUEUE_INTERVAL_MS }, "Voice Quote Queue monitor started");
+  log.info({ queues: QUOTE_QUEUES.map((q) => q.subject), everyMs: QUEUE_INTERVAL_MS }, "Quote queue monitor started");
   return true;
 }

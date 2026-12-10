@@ -55,6 +55,7 @@ Switch `QUOTE_QUEUE_MONITOR=on` must be set in at most ONE environment (separate
 **Why:** Tyler overrode the preview-first recommendation directly in chat.
 **How to apply:** moving to the published app = unset the dev switch FIRST, then lift the dev-only `isQuoteIntakeEnabled` gate deliberately, publish, set the switch in production. No Missive replies unless Tyler authorizes them.
 - Posts too (Tyler, 2026-12-08): his voice assistant adds Missive "posts" (API posts, no author identity; name line is app-set text), not comments. Tyler chose to treat posts on the queue like his comments, accepting that any Mint Missive API key holder could post. The parser also normalizes the assistant's wording (Garment / Quantity (sizes) / "Six-color front screen print" / Customer due / heading = job).
+- Watch list (Tyler, 2026-12-10): "Breezy Quote Queue" added beside the Voice Quote Queue, same rules, own start marker (state row 2). Daily cap and 24h look-alike check are shared across queues. Adding another conversation = one more entry in the code list with a new state row id.
 - Wording varies (Tyler, 2026-12-08): he chose "AI fallback, strict checks". The fixed rules are tried first; only when they fail does AI read the request, returning verbatim quotes that the Hub verifies against the source (quantities and totals present, sizes add up, dates parsed by Hub code). The result is rewritten into the labeled format and re-parsed. Policy holds (reorder, sum mismatch, more than one garment) never go to AI, and any failure holds. Rows are marked readBy ai. When a wording recurs, promote it into the fixed rules.
 
 ## Customer lookup by original email (Tyler, 2026-12-09 — built in development)
@@ -62,3 +63,6 @@ Before asking "which customer?", the intake looks up the ORIGINAL customer From 
 "Inactive" = contact or customer not seen in the latest completed reference refresh (Printavo exposes no active flag).
 **Why:** Tyler's explicit rules; false "no match" would prompt duplicate customer profiles.
 **How to apply:** in dev, worker isolation keeps the mirror stale, so every zero-match reads as unverified until a reference refresh runs.
+
+## Label-wide monitoring (Tyler asked 2026-12-10 — explained only, NOT built)
+Missive's list endpoint accepts a shared_label filter (verified: returns exactly the labeled conversations Tyler's token can see), so a scanner is feasible. Open decisions before building: what in a labeled email thread counts as the request (label is routing, never permission), which account's visibility, first-seen marker (Missive gives no label-added time), one environment only.
