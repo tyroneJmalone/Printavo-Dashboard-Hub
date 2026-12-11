@@ -6,6 +6,16 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 11 — Store-open test result, payee source, and reopened stores (proposal, not yet approved)
+- **Test result:** the search and selection worked again. On the Online Stores list, the Hub refused to click the store name. It read the dates in neighbouring columns as one run of digits (for example "2026" followed by "10" became "202610") and treated them as other store numbers. Nothing was clicked. Fixed: the Hub now reads each column separately. A real second store number in the row, or a second row for the store, still blocks the click.
+- **Payee source (Tyler):** the store's Account Summary report (Reports menu) shows the payee under "PROFIT CHECK:" in its Notes when someone has written it there. Otherwise staff look up earlier checks to that organization in QuickBooks. The Account Summary also shows the store's Fundraising and Total figures.
+- **Reopened stores (Tyler's idea + recommendation):** Chipply sometimes sends a second or third "Store Closed" email because a store was reopened for a few days. Proposal: record the store when the first close email arrives, but hold finalization until the following week's batch.
+  - Every later close email updates the store's figures and is kept as history; the store is marked "reopened".
+  - A store becomes eligible for a check batch only once its latest close email is older than the previous batch cutoff, so a store that closed this week is handled next week.
+  - Right before finalizing, the browser re-reads Chipply: the store status on the Online Stores list (Open vs Complete), the Account Summary (payee and fundraising) and the Data Export. If the store is open again, or its numbers changed, it waits another week.
+  - If a close email arrives after a check was already prepared or issued, the Hub never changes the check. It flags the difference for a supplemental check or for review.
+  - Today's behaviour: the Hub refreshes an automatically created store from a newer email only while nobody has edited it. For edited stores, the new figures are only noted. Under the proposal, edited stores would show the newer figures as a pending update to accept.
+
 ### Dec 11 — Does the Data Export file cover every Chipply need in the Hub? (feasibility question)
 
 **Tyler's question:** does "Data Export → All Results" have everything the other Chipply reports and Hub features need? He also confirmed that Chipply's default Start and End dates (the store's first order date through today) are the correct ones to keep.

@@ -1010,3 +1010,33 @@ test("store-open: pure rules and script safety", () => {
   assert.throws(() => storeOpenScript("1; alert(1)"), /5–7 digits/);
   assert.deepEqual(surveyStoreMenu(page(LIST, { lines: [], links: [{ href: `${M}/ng/fundraising.html?eventid=777777`, text: "Fundraising" }] }), SID).links[0].carriesOtherId, true);
 });
+
+// jsdom: the real store-open script against a list row shaped like Chipply's Online Stores table
+// (live run 2026-12-11: adjacent date cells merged into fake 6-digit "IDs" like 202610 and blocked the click).
+function runStoreOpen(body: string, id = "643571") {
+  const dom = new JSDOM(`<!doctype html><body>${body}</body>`, { runScripts: "outside-only", pretendToBeVisual: true, url: "https://manage.chipply.com/ng/store-and-catalog-batch.html" });
+  const w = dom.window as any;
+  w.HTMLElement.prototype.getBoundingClientRect = function () { return { width: 120, height: 24 }; };
+  const clicks: string[] = [];
+  w.document.addEventListener("click", (e: any) => clicks.push(e.target.className || e.target.tagName), true);
+  const d = JSON.parse(JSON.stringify(w.eval(storeOpenScript(id))));
+  const diag = JSON.parse(JSON.stringify(w.eval(resultDiagnosticsScript(id, { listRow: true }))));
+  return { d, diag, clicks };
+}
+const storeRow = (id: string, name: string) => `<tr><td><input type="checkbox"></td><td>${id}</td><td><span>Complete</span></td><td>9/21/2026</td><td>10/25/2026</td><td>11/5/2026</td><td>11/12/2026</td><td><span class="name">${name}</span></td><td>Group</td><td>Elizabeth Thomson</td><td>Tommy Flaherty</td><td></td><td>32</td><td>$2,025.89</td><td>7</td><td>6</td><td><button>Preview</button><button>Production</button><button>Copy</button></td></tr>`;
+const storeList = (rows: string, label = "GCCSA Fall '26 (643571)") => `<input class="filter" value="${label}"><table><thead><tr><th>Sale Order</th><th>Name</th></tr></thead><tbody>${rows}</tbody></table>`;
+
+test("store-open script: real-shaped row (adjacent date cells) clicks only the store name, once", () => {
+  const r = runStoreOpen(storeList(storeRow("643571", "GCCSA Fall '26")));
+  assert.equal(r.d.otherIdsInRow, 0, "dates in neighbouring cells are not store numbers");
+  assert.equal(r.d.rowsWithId, 1); assert.equal(r.d.nameMatches, 1);
+  assert.equal(r.d.clicked, true); assert.deepEqual(r.clicks, ["name"]);
+  assert.equal(r.diag.otherIdsInRow, 0); assert.equal(r.diag.rowsWithId, 1);
+});
+
+test("store-open script: another store number in the row, or a second row, still blocks", () => {
+  const other = runStoreOpen(storeList(storeRow("643571", "GCCSA Fall '26").replace("<td>Group</td>", "<td>777777</td>")));
+  assert.equal(other.d.blocked, "other-id-in-row"); assert.deepEqual(other.clicks, []);
+  const two = runStoreOpen(storeList(storeRow("643571", "GCCSA Fall '26") + storeRow("643571", "GCCSA Fall '26")));
+  assert.equal(two.d.blocked, "rows-ambiguous"); assert.deepEqual(two.clicks, []);
+});

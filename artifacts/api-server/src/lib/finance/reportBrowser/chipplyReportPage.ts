@@ -502,6 +502,9 @@ function rowScript(salesId: string, select: boolean, listRow = false): string {
     return r.width > 0 && r.height > 0;
   };
   const tokens = (s) => (String(s || "").match(/\\d+/g) || []).filter((t) => t.length >= 5 && t.length <= 7);
+  /** Per text node: table cells rendered side by side ("9/21/2026" + "10/25/2026") must not merge into a fake 6-digit number. */
+  const textTokens = (root) => { const out = []; const w = document.createTreeWalker(root, 4); while (w.nextNode()) out.push(...tokens(w.currentNode.textContent)); return out; };
+  const firstText = (root) => { const w = document.createTreeWalker(root, 4); while (w.nextNode()) { const t = n(w.currentNode.textContent); if (t) return t; } return ""; };
   const hasId = (s) => tokens(s).includes(ID);
   const d = { rowsWithId: 0, hiddenRowsWithId: 0, otherIdsInRow: 0, otherRowsInList: 0, rowKind: null, container: null, linkedToSearchControl: false, insideSearchCard: false, insideForeignCard: false, actionableCount: 0, controlKinds: [] };
   const ROW = "[role=option],[role=menuitem],[role=row],tr,li,a[href],button,[role=button],[role=link]";
@@ -514,7 +517,7 @@ function rowScript(salesId: string, select: boolean, listRow = false): string {
     rows.add(e.closest(ROW) || e);
   }
   const LISTROW = ${listRow ? "true" : "false"};
-  const startsWithId = (r) => (n(r.textContent).match(/^\\d+/) || [""])[0] === ID;
+  const startsWithId = (r) => (firstText(r).match(/^\\d+/) || [""])[0] === ID;
   const vis = Array.from(rows).filter(shown).filter((r) => !LISTROW || startsWithId(r));
   d.rowsWithId = vis.length;
   d.hiddenRowsWithId = Array.from(rows).filter((r) => !shown(r) && (!LISTROW || startsWithId(r))).length;
@@ -522,12 +525,12 @@ function rowScript(salesId: string, select: boolean, listRow = false): string {
   const row = vis[0];
   const tag = row.tagName.toLowerCase(), role = n(row.getAttribute("role"));
   d.rowKind = role === "option" ? "listbox-option" : role === "menuitem" ? "menu-item" : (role === "row" || tag === "tr") ? "table-row" : tag === "li" ? "list-item" : (tag === "a" || role === "link") ? "link" : (tag === "button" || role === "button") ? "button" : !row.matches(ROW) ? "plain-text" : "other";
-  d.otherIdsInRow = tokens(row.textContent).filter((t) => t !== ID).length;
+  d.otherIdsInRow = textTokens(row).filter((t) => t !== ID).length;
   const list = row.parentElement ? row.parentElement.closest(LIST) : null;
   if (list) {
     const lr = n(list.getAttribute("role")), lt = list.tagName.toLowerCase();
     d.container = lr === "listbox" ? "listbox" : lr === "menu" ? "menu" : (lr === "grid" || lr === "table" || lt === "table") ? "grid-or-table" : "list";
-    d.otherRowsInList = Array.from(list.querySelectorAll(ROW)).filter((r) => r !== row && !row.contains(r) && !r.contains(row) && shown(r) && tokens(r.textContent).some((t) => t !== ID) && !hasId(r.textContent)).length;
+    d.otherRowsInList = Array.from(list.querySelectorAll(ROW)).filter((r) => r !== row && !row.contains(r) && !r.contains(row) && shown(r) && textTokens(r).some((t) => t !== ID) && !textTokens(r).includes(ID)).length;
   } else d.container = "none";
   const ctl = Array.from(document.querySelectorAll("[role=combobox],[aria-controls],[aria-owns]"));
   const refs = new Set();
@@ -811,6 +814,9 @@ export function storeOpenScript(salesId: string): string {
     return r.width > 0 && r.height > 0;
   };
   const tokens = (s) => (String(s || "").match(/\\d+/g) || []).filter((t) => t.length >= 5 && t.length <= 7);
+  /** Per text node: table cells rendered side by side ("9/21/2026" + "10/25/2026") must not merge into a fake 6-digit number. */
+  const textTokens = (root) => { const out = []; const w = document.createTreeWalker(root, 4); while (w.nextNode()) out.push(...tokens(w.currentNode.textContent)); return out; };
+  const firstText = (root) => { const w = document.createTreeWalker(root, 4); while (w.nextNode()) { const t = n(w.currentNode.textContent); if (t) return t; } return ""; };
   const d = { labels: 0, rowsWithId: 0, otherIdsInRow: 0, nameMatches: 0, blocked: null, clicked: false };
   const suffix = " (" + ID + ")";
   const names = new Set();
@@ -830,13 +836,13 @@ export function storeOpenScript(salesId: string): string {
     if (!tokens(own).includes(ID)) continue;
     let row = e.closest("tr,[role=row]");
     if (!row) { row = e; for (let i = 0; i < 4 && row.parentElement && !n(row.textContent).includes(name); i++) row = row.parentElement; }
-    if (shown(row) && (n(row.textContent).match(/^\\d+/) || [""])[0] === ID) rows.add(row);
+    if (shown(row) && (firstText(row).match(/^\\d+/) || [""])[0] === ID) rows.add(row);
   }
   d.rowsWithId = rows.size;
   if (rows.size === 0) return Object.assign(d, { blocked: "no-row" });
   if (rows.size > 1) return Object.assign(d, { blocked: "rows-ambiguous" });
   const row = Array.from(rows)[0];
-  d.otherIdsInRow = tokens(row.textContent).filter((t) => t !== ID).length;
+  d.otherIdsInRow = textTokens(row).filter((t) => t !== ID).length;
   if (d.otherIdsInRow) return Object.assign(d, { blocked: "other-id-in-row" });
   const hits = Array.from(row.querySelectorAll("*")).filter((e) => shown(e) && n(e.textContent) === name && !Array.from(e.children).some((c) => n(c.textContent) === name));
   d.nameMatches = hits.length;
