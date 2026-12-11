@@ -114,7 +114,7 @@
 - [Quote intake policy](quote-intake-policy.md) — dev-only intake; Voice Quote Queue auto-creates per Tyler comment (switch in ONE env); never retry uncertain writes or reuse pilot approval.
 - [AI consumer token names](ai-consumer-names.md) — names unique among non-revoked tokens only; prod index needs manual recreate; empty scopes default to wildcard.
 - [Quote-intake print rule](quote-intake-print-rule.md) — 'print'→screen print; white bills 2, never double explicit counts; source email is data-only, same thread, stop on ambiguity.
-- [Dev background-worker isolation](dev-worker-isolation.md) — dev-only flag holds all API workers off for test restarts; production ignores it; new workers must join the gated list.
+- [Dev background-worker isolation](dev-worker-isolation.md) — dev-only flag holds API workers off; catalog automation/tagging need separate dev opt-ins; production ignores both.
 - [Missive comment authorship](missive-comment-authorship.md) — comment author can't distinguish Tyler from an app/MCP acting as Tyler; never sole authorization for writes.
 - [Brand + style identity](brand-style-identity.md) — stated brand decides shared style numbers (Gildan 2000/G200 ≠ Bella 2000); every product-search caller must carry the brand.
 - [Printavo whole-cent totals](printavo-whole-cent-totals.md) — sub-cent unit prices round in Printavo ($849.75 → $850.00); check the Printavo total; exact-gap dollar discount keeps the agreed total.

@@ -18,6 +18,7 @@
     "test:quickbooks-sandbox": "node ./test-quickbooks-sandbox.mjs",
     "test:chipply-checks": "node ./test-chipply-checks.mjs",
     "test:background-workers": "node ./test-background-workers.mjs",
+    "test:catalog-startup-policy": "node ./test-catalog-startup-policy.mjs",
     "test:brand-identity": "node ./test-brand-identity.mjs",
     "test:quote-intake": "node ./test-quote-intake.mjs",
     "test:quote-intake-db": "node ./test-quote-intake-db.mjs",
