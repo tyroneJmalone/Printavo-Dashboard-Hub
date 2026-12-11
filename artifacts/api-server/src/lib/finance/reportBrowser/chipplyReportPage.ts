@@ -314,6 +314,8 @@ export const RESULT_CONTAINERS = ["listbox", "menu", "grid-or-table", "list", "n
 export const RESULT_CONTROL_KINDS = [
   "link-same-site-with-id", "link-same-site-other-id", "link-same-site-no-id", "link-off-site", "link-script-or-hash",
   "button", "role-button", "role-link", "role-option", "role-menuitem", "click-handler-attr", "focusable-tabindex",
+  /** List-page diagnostics only: the element shows a pointer cursor (a likely script click target). Never selectable. */
+  "pointer-cursor",
 ] as const;
 /** Control kinds that could never back a future selection step (wrong store, off-site, or a script/hash target). */
 const UNSUPPORTED_RESULT_CONTROLS: ReadonlySet<string> = new Set(["link-same-site-other-id", "link-off-site", "link-script-or-hash"]);
@@ -452,8 +454,8 @@ function listDestination(p: PageRead, salesId: string, fromUrl?: string): Destin
  * focuses, scrolls, types or reads field contents, and returns no text, markup,
  * element ids or addresses (link targets are reduced to a fixed category).
  */
-export function resultDiagnosticsScript(salesId: string): string {
-  return rowScript(salesId, false);
+export function resultDiagnosticsScript(salesId: string, opts: { listRow?: boolean } = {}): string {
+  return rowScript(salesId, false, opts.listRow === true);
 }
 
 /**
@@ -476,7 +478,13 @@ const SELECT_TAIL = `  const ok = d.rowsWithId === 1 && d.hiddenRowsWithId === 0
   acts[0].click();
   return Object.assign(d, { clicked: true });`;
 
-function rowScript(salesId: string, select: boolean): string {
+/**
+ * listRow (diagnostics only, on the store list a selection opened): only rows
+ * whose text STARTS with the Sales ID count, so the "Name (ID)" filter label
+ * is not a second row; pointer cursors are reported as a hint.
+ */
+function rowScript(salesId: string, select: boolean, listRow = false): string {
+  if (select && listRow) throw new Error("list-row mode is diagnostics only");
   if (!/^\d{5,7}$/.test(salesId)) throw new Error("Sales ID must be 5–7 digits");
   return `${select ? RESULT_SELECT_MARK : RESULT_DIAG_MARK}(() => {
   const SELECTABLE = ${JSON.stringify(select ? [...SELECTABLE_RESULT_CONTROLS] : [])};
@@ -505,9 +513,11 @@ function rowScript(salesId: string, select: boolean): string {
     if (!hasId(own)) continue;
     rows.add(e.closest(ROW) || e);
   }
-  const vis = Array.from(rows).filter(shown);
+  const LISTROW = ${listRow ? "true" : "false"};
+  const startsWithId = (r) => (n(r.textContent).match(/^\\d+/) || [""])[0] === ID;
+  const vis = Array.from(rows).filter(shown).filter((r) => !LISTROW || startsWithId(r));
   d.rowsWithId = vis.length;
-  d.hiddenRowsWithId = rows.size - vis.length;
+  d.hiddenRowsWithId = Array.from(rows).filter((r) => !shown(r) && (!LISTROW || startsWithId(r))).length;
   if (vis.length !== 1) return d;
   const row = vis[0];
   const tag = row.tagName.toLowerCase(), role = n(row.getAttribute("role"));
@@ -550,6 +560,7 @@ function rowScript(salesId: string, select: boolean): string {
     if (["onclick", "ng-click", "data-ng-click", "(click)", "x-on:click", "@click"].some((a) => e.hasAttribute(a))) k.push("click-handler-attr");
     const ti = e.getAttribute("tabindex");
     if (!k.length && ti !== null && Number(ti) >= 0) k.push("focusable-tabindex");
+    if (LISTROW && !k.length && getComputedStyle(e).cursor === "pointer" && (!e.parentElement || getComputedStyle(e.parentElement).cursor !== "pointer")) k.push("pointer-cursor");
     return k;
   };
   const cands = [row, ...Array.from(row.querySelectorAll("*"))];

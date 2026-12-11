@@ -6,6 +6,12 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 11 — Chipply report browser: the store pick opens the Online Stores list, not the store page
+- Tyler's live inspections for Fuel Summer (553498) showed the search and the single selection work. Chipply then opens its "Online Stores" list filtered to that one store, and that page's address has no store number.
+- The Hub now accepts that page only if it shows that one store and no other store number. It still opens nothing by guessing an address.
+- On that list, the store's row has no link or button that the Hub can recognize, so the Hub stopped there. Nothing was clicked or downloaded.
+- Next: Tyler confirms what he clicks on that list to reach the store's reports. The next inspection also records whether the row looks clickable. Any click on that row needs its own approval.
+
 ### Dec 11 — Store creation from close emails built; browser automation can now open the report
 
 **Built (development Hub; reaches the live Hub when republished):**

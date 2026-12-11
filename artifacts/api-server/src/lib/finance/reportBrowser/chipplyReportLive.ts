@@ -330,7 +330,7 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
         steps.push({ page: where, note: "No safe next link" });
         if (search?.selection?.destinationVerified && hop.stop.code === "path_not_verified") {
           // Read-only: describe the structure of this store's row on the opened page (nothing clicked).
-          const row = sanitizeResultDiagnostics((await cdp.call("Runtime.evaluate", { expression: resultDiagnosticsScript(req.salesId), returnByValue: true }, tab))?.result?.value);
+          const row = sanitizeResultDiagnostics((await cdp.call("Runtime.evaluate", { expression: resultDiagnosticsScript(req.salesId, { listRow: true }), returnByValue: true }, tab))?.result?.value);
           search = { ...search, landedRow: row };
           steps.push({ page: where, note: `This store's row checked without clicking: ${row.rowsWithId} visible row(s), kind ${row.rowKind ?? "unknown"}, ${row.actionableCount} actionable control(s)${row.controlKinds.length ? ` (${row.controlKinds.join(", ")})` : ""}` });
         }

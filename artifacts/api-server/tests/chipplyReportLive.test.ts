@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { CdpSocket } from "../src/lib/finance/reportBrowser/browserbase";
 import { createLiveChipplyReportProvider } from "../src/lib/finance/reportBrowser/chipplyReportLive";
-import { checkSelectionDestination, isResultSelectScript, resultSelectScript, selectionAllowedVerdict } from "../src/lib/finance/reportBrowser/chipplyReportPage";
+import { checkSelectionDestination, isResultSelectScript, SELECTABLE_RESULT_CONTROLS, resultSelectScript, selectionAllowedVerdict } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { describeUrl, FOCUS_SEARCH_SCRIPT, isResultDiagnosticsScript, planHop, resultDiagnosticsScript, resultSelectionVerdict, sanitizeResultDiagnostics, READ_PAGE_SCRIPT, READY_SCRIPT, sanitizeSearchDiagnostics, searchBlocker, type PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { createChipplyReportPilot, type PilotRecord } from "../src/lib/finance/reportBrowser/chipplyReportPilot";
 import { createSyntheticPilotProvider } from "../src/lib/finance/reportBrowser/chipplyReportProvider";
@@ -917,4 +917,15 @@ test("list destination: pure rules", () => {
   assert.equal(checkSelectionDestination({ ...listPage(), url: from }, SID, from).kind, "wait", "still the search page");
   assert.equal(checkSelectionDestination(listPage({ lines: [`${STORE} (${SID})`] }), SID, from).kind, "wait", "no store row yet");
   assert.equal(checkSelectionDestination(listPage({ lines: [`Other (777777)`, `${SID} Complete`, `${STORE} (${SID})`] }), SID, from).kind, "stop");
+});
+
+test("list-row diagnostics: read-only, ignores the Name (ID) label, never usable for selection", () => {
+  const s = resultDiagnosticsScript(SID, { listRow: true });
+  assert.ok(isResultDiagnosticsScript(s));
+  assert.doesNotMatch(s, /\.click\(|dispatchEvent|\.focus\(|\.submit\(/);
+  assert.match(s, /const LISTROW = true/);
+  assert.match(resultDiagnosticsScript(SID), /const LISTROW = false/);
+  new Function(`return ${s.replace(/^\/\*[^*]*\*\//, "")}`);
+  assert.ok(!SELECTABLE_RESULT_CONTROLS.has("pointer-cursor"));
+  assert.equal(selectionAllowedVerdict({ ...sanitizeResultDiagnostics(OK_ROW), controlKinds: ["pointer-cursor"] } as any).ok, false);
 });
