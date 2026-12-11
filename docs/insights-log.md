@@ -6,6 +6,24 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 11 — Does the Data Export file cover every Chipply need in the Hub? (feasibility question)
+
+**Tyler's question:** does "Data Export → All Results" have everything the other Chipply reports and Hub features need? He also confirmed that Chipply's default Start and End dates (the store's first order date through today) are the correct ones to keep.
+
+**Answer: mostly yes, with two exceptions.** Checked against the two real Data Export files already uploaded (Fuel Spring 380179 and Fuel Summer 553498):
+- **Covered by the Data Export:**
+  - Every order and line: order number, date, buyer, ship-to, delivery method, style, color, size, quantity and decoration process. This is what the store's Detailed Data import, garment and process reviews, and order splitting use. The Hub already imports this exact file.
+  - Money: product and decoration cost and price, tax, shipping, handling, promos, e-certificates, Chipply fees, card fees and order totals.
+  - **The fundraising amount.** The per-item Fundraising value × quantity gave $668.85 for Fuel Summer, which matches the close email exactly. The order totals gave $2,380.46, which matches the Stores Summary "Sales" figure.
+- **Not in the Data Export (still needed from Chipply's Fundraising page):**
+  1. **Whether the fundraising report is finalized, and on what date.** Chipply Checks waits for this before it prepares a check.
+  2. **The Profit Check payee and mailing address.** These are typed in Chipply's report notes, not in the order file.
+- **Also not in it, but already covered elsewhere:** the store's open and close dates, production due date, ship date, store type and organization contact. These come from the close email and the Stores Summary.
+- **Caveats:**
+  - Both sample files contained only completed and shipped orders. It is unknown how refunded or cancelled orders appear.
+  - A manual fundraising adjustment made on the Fundraising page would not show in the Data Export total. When both exist, the Hub should compare the two totals and flag any difference, not choose one silently.
+- **Recommendation:** after downloading the Data Export, the browser also reads the store's Fundraising page from the same Reports menu. That is one more page and adds little browser time. It provides the finalized status and the payee notes, and it lets the Hub cross-check the fundraising total.
+
 ### Dec 11 — The Sales Report Tyler wants is "Data Export → All Results"
 - Tyler sent a screen recording of the steps. Search for the store, click its name on the Online Stores list, and the store's page opens. Under Reports in the left menu, click Data Export. Then click the export icon at the top right and choose "All Results". Chipply downloads a file named Data-Export-All-Results.
 - The Hub can now click the store's name. This click has its own approval tick, and the Hub never clicks the row's Preview, Production or Copy buttons. The store page is accepted only if it shows "Sales ID: <the same number>". The Hub then lists the Reports menu entries on that page without clicking them.
