@@ -1,3 +1,4 @@
+import { checkSnapshot } from "../src/lib/finance/reportBrowser/chipplyReportCheck";
 // Fake-only tests for the LIVE saved-session Chipply report provider.
 // Browserbase and the browser are both fakes: no network, no real browser, no Chipply.
 import test from "node:test";
@@ -5,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { CdpSocket } from "../src/lib/finance/reportBrowser/browserbase";
 import { createLiveChipplyReportProvider } from "../src/lib/finance/reportBrowser/chipplyReportLive";
-import { parseReport, checkSelectionDestination, checkStorePageDestination, isStoreOpenScript, storeOpenScript, isMenuOpenScript, fundraisingMenuScript, checkFundraisingDestination, surveyStoreMenu, isResultSelectScript, SELECTABLE_RESULT_CONTROLS, resultSelectScript, selectionAllowedVerdict } from "../src/lib/finance/reportBrowser/chipplyReportPage";
+import { parseReport, toSnapshot, checkSelectionDestination, checkStorePageDestination, isStoreOpenScript, storeOpenScript, isMenuOpenScript, fundraisingMenuScript, checkFundraisingDestination, surveyStoreMenu, isResultSelectScript, SELECTABLE_RESULT_CONTROLS, resultSelectScript, selectionAllowedVerdict } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { describeUrl, FOCUS_SEARCH_SCRIPT, isResultDiagnosticsScript, planHop, resultDiagnosticsScript, resultSelectionVerdict, sanitizeResultDiagnostics, READ_PAGE_SCRIPT, READY_SCRIPT, sanitizeSearchDiagnostics, searchBlocker, type PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { createChipplyReportPilot, type PilotRecord } from "../src/lib/finance/reportBrowser/chipplyReportPilot";
 import { createSyntheticPilotProvider } from "../src/lib/finance/reportBrowser/chipplyReportProvider";
@@ -1139,18 +1140,29 @@ test("menu script: another store's label, two Fundraising items, or a form contr
 });
 
 // Real layout from the live run (2026-12-11): labels and amounts on separate lines; Sales ID as "Sale Order" / digits.
+const LIVE_FUND = `${M}/ng/fundraising.html?eventid=553498&v=${V}`;
 test("parseReport: reads Chipply's separate-line layout and cross-checks the fee arithmetic", () => {
-  const lines = ["Fundraising Report", "Reports", "Account Summary", "Fundraising", "Data Export", "Include CC Processing Fees on Fundraising", "Fundraising Report for", "Fuel Summer",
+  const lines = ["Online Stores", "Fuel Summer", "Complete", "Fundraising Report", "Reports", "Account Summary", "Fundraising", "Data Export", "Include CC Processing Fees on Fundraising", "Fundraising Report for", "Fuel Summer",
     "Sale Order", "553498", "Organization", "Fuel Personal Training", "Fundraising", "Fundraising", "$668.85", "Organization Fees", "$0.00",
     "CC Processing Fees on Fundraising", "$16.92", "Fundraising less Fees", "$651.93", "Product ReportVendor Name Style Product Name Total Purchased Total Sale Total Cost Total Fundraising",
     "SanMar DT153 District ® Women's Perfect Tri ® Muscle Tank 13 $325.00 $195.00 $130.00"];
-  const p = page(FUND, { title: "", headings: [], lines, links: [] });
+  const p = page(LIVE_FUND, { title: "", headings: [], lines, links: [] });
   const r = parseReport(p, null, { storeName: "Fuel Summer", accountMarker: null });
   assert.deepEqual(r.salesIds, ["553498"]);
   assert.equal(r.fundraisingTotal, "668.85");
   assert.deepEqual(r.figures, { orgFees: "0.00", ccFees: "16.92", lessFees: "651.93", consistent: true });
-  const bad = parseReport(page(FUND, { title: "", headings: [], lines: lines.map(l => l === "$651.93" ? "$650.00" : l), links: [] }), null, { storeName: "Fuel Summer", accountMarker: null });
+  assert.equal(r.status, "finalized", "\"Complete\" under this store's name counts as final");
+  assert.equal(r.finalizedAt, null, "no date shown, none invented");
+  const snap = toSnapshot([LIVE_FUND], p, r);
+  assert.equal(snap.kind, "fundraising_report");
+  const chk = checkSnapshot(snap, { salesId: "553498", storeName: "Fuel Summer" });
+  assert.equal(chk.ok, true, JSON.stringify(chk));
+  const open = parseReport(page(LIVE_FUND, { title: "", headings: [], lines: lines.map(l => l === "Complete" ? "Open" : l), links: [] }), null, { storeName: "Fuel Summer", accountMarker: null });
+  assert.equal(open.status, null);
+  const elsewhere = parseReport(page(LIVE_FUND, { title: "", headings: [], lines: ["Other Store", "Complete", ...lines.filter(l => l !== "Complete")], links: [] }), null, { storeName: "Fuel Summer", accountMarker: null });
+  assert.equal(elsewhere.status, null, "Complete next to another store's name does not count");
+  const bad = parseReport(page(LIVE_FUND, { title: "", headings: [], lines: lines.map(l => l === "$651.93" ? "$650.00" : l), links: [] }), null, { storeName: "Fuel Summer", accountMarker: null });
   assert.equal(bad.fundraisingTotal, null, "figures that do not add up are not trusted");
-  const two = parseReport(page(FUND, { title: "", headings: [], lines: [...lines, "Sale Order", "777777"], links: [] }), null, { storeName: "Fuel Summer", accountMarker: null });
+  const two = parseReport(page(LIVE_FUND, { title: "", headings: [], lines: [...lines, "Sale Order", "777777"], links: [] }), null, { storeName: "Fuel Summer", accountMarker: null });
   assert.equal(two.salesIds.length, 2, "a second store number is kept so the check stops as ambiguous");
 });

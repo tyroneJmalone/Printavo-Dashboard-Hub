@@ -614,6 +614,11 @@ export function parseReport(report: PageRead, summary: PageRead | null, expect: 
     if (/\bfinali[sz]ed\b/i.test(l)) { status = "finalized"; finalizedAt = l.match(/\b(\d{1,2}\/\d{1,2}\/\d{2,4}|\d{4}-\d{2}-\d{2})\b/)?.[1] ?? null; }
   }
 
+  // Tyler (2026-12-11): Chipply's "Complete" store status means final and ready to pay.
+  // Counted only when it sits directly under this store's own name in the page header.
+  // The page shows no date for it, so finalizedAt stays null (never invented).
+  if (status === null && lines.slice(0, 30).some((l, i) => norm(l) === want && norm(lines[i + 1] ?? "") === "complete")) status = "finalized";
+
   const totals = new Set<string>();
   for (const l of lines) {
     if (!/fundrais/i.test(l)) continue;
@@ -658,7 +663,8 @@ export function parseReport(report: PageRead, summary: PageRead | null, expect: 
 
 export function toSnapshot(chain: string[], report: PageRead, parsed: ParsedReport): PageSnapshot {
   const onReportPath = parse(report.url)?.pathname.toLowerCase() === REPORT_PATH;
-  const titled = [report.title, ...report.headings].some(h => /\bfundrais/i.test(h));
+  // Live Chipply pages have no title or heading tags; the "Fundraising Report" text line counts.
+  const titled = [report.title, ...report.headings].some(h => /\bfundrais/i.test(h)) || report.lines.slice(0, 40).some(l => norm(l) === "fundraising report");
   return {
     finalUrl: report.url, redirectChain: chain,
     kind: classify(report) === "login" ? "login" : classify(report) === "challenge" ? "challenge" : onReportPath && titled ? "fundraising_report" : "other",

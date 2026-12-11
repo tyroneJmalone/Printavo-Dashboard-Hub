@@ -47,3 +47,9 @@ Tyler's screen recording (2026-12-11) shows the staff path: search option → On
 - On Chipply's store page (settings.html?eventid=…) the Reports menu items are click-only elements, not links; link-following can never reach Fundraising from there.
 - Tyler approved a separate one-shot "Fundraising menu" click (requires the store-open tick). Each new click kind = its own consent tick, single-use, verified destination.
 - **Why:** pilot policy — every interaction step is individually approved by Tyler.
+
+## Fundraising page layout & finality (Dec 11, 2026)
+- Live fundraising.html has no title/heading tags; labels and amounts sit on separate lines; Sales ID shows as "Sale Order" / digits.
+- Total trusted only if Fundraising − Org Fees − CC fees = "Fundraising less Fees".
+- Tyler: "Complete" under the store's own name = final/ready to pay. No date shown → finalizedAt null (never invent). Note the production checks engine still holds when finalizedAt is null.
+- **Why:** Tyler's explicit decision; fail-closed reading policy.
