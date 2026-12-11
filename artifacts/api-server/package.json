@@ -61,7 +61,9 @@
     "test:quote-intake-direct": "node ./test-quote-intake-direct.mjs",
     "probe:quote-intake-direct": "NODE_ENV=development node ./probe-quote-intake-direct.mjs",
     "test:chipply-close-emails": "node ./test-chipply-close-emails.mjs",
-    "test:chipply-weekly-cycle": "node test-chipply-weekly-cycle.mjs"
+    "test:chipply-weekly-cycle": "node test-chipply-weekly-cycle.mjs",
+    "test:external-vendor-tracking": "node ./test-external-vendor-tracking.mjs",
+    "test:external-vendor-tracking-db": "node ./test-external-vendor-tracking-db.mjs"
   },
   "dependencies": {
     "@clerk/express": "^2.1.42",
