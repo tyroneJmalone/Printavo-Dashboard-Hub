@@ -6,6 +6,11 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 11 — The Sales Report Tyler wants is "Data Export → All Results"
+- Tyler sent a screen recording of the steps. Search for the store, click its name on the Online Stores list, and the store's page opens. Under Reports in the left menu, click Data Export. Then click the export icon at the top right and choose "All Results". Chipply downloads a file named Data-Export-All-Results.
+- The Hub can now click the store's name. This click has its own approval tick, and the Hub never clicks the row's Preview, Production or Copy buttons. The store page is accepted only if it shows "Sales ID: <the same number>". The Hub then lists the Reports menu entries on that page without clicking them.
+- Still to build: the Data Export click, the export menu, and saving the downloaded file into the Hub. Each of those is a new click and needs its own approval tick.
+
 ### Dec 11 — Chipply report browser: the store pick opens the Online Stores list, not the store page
 - Tyler's live inspections for Fuel Summer (553498) showed the search and the single selection work. Chipply then opens its "Online Stores" list filtered to that one store, and that page's address has no store number.
 - The Hub now accepts that page only if it shows that one store and no other store number. It still opens nothing by guessing an address.

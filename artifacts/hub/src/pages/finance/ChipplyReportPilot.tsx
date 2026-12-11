@@ -33,6 +33,8 @@ type Inspection = {
     resultRow?: ResultRow;
     landedRow?: ResultRow | null;
     selection?: { attempted: boolean; clicked: boolean; reason: string; destination: string | null; destinationVerified: boolean };
+    storeOpen?: { labels: number; rowsWithId: number; otherIdsInRow: number; nameMatches: number; blocked: string | null; clicked: boolean; attempted: boolean; destination: string | null; destinationVerified: boolean; reason: string };
+    storeMenu?: { links: Array<{ text: string; path: string | null; carriesThisId: boolean; carriesOtherId: boolean }>; textOnly: string[] };
   } | null;
   parsed: { salesIds: string[]; storeName: string | null; status: string | null; finalizedAt: string | null; fundraisingTotal: string | null; notesFound: boolean } | null;
   salesReportSurvey?: { salesLinks: number; salesLinkPaths: string[]; exportMentions: number } | null;
@@ -50,7 +52,7 @@ type PilotStatus = {
   approval: { by: string; at: string; salesId: string; accountMarker: string; inspectionAt: string; usedSearch?: boolean } | null;
   inspectionRequired: boolean;
   searchStep?: { label: string; controlLabel?: string; allowed: boolean; at: string | null; description: string } | null;
-  selectStep?: { allowed: boolean; at: string | null; requiresSearchStep: boolean; openReport?: boolean; description: string } | null;
+  selectStep?: { allowed: boolean; at: string | null; requiresSearchStep: boolean; openReport?: boolean; openStore?: boolean; description: string } | null;
   pendingDeletes: Array<{ ref: string; since: string; lastTry: string }>;
   expiryNote: string;
   enabled: boolean; enabledBy: string | null; enabledAt: string | null;
@@ -110,6 +112,7 @@ export function ChipplyReportPilot() {
   const [searchAck, setSearchAck] = useState(false);
   const [selectAck, setSelectAck] = useState(false);
   const [selectOpen, setSelectOpen] = useState(false);
+  const [selectStore, setSelectStore] = useState(false);
   const refresh = () => cache.invalidateQueries({ queryKey: KEY });
   const onError = (e: unknown) => { toast({ title: "Not completed", description: errText(e), variant: "destructive" }); refresh(); };
   const m = <T,>(fn: () => Promise<T>, after?: (r: T) => void) => ({ mutationFn: fn, onSuccess: (r: T) => { after?.(r); refresh(); }, onError });
@@ -123,7 +126,7 @@ export function ChipplyReportPilot() {
   const fetchIt = useMutation(m(() => post<Outcome>("/fetch", { salesId: fetchSalesId, scenario })));
   const inspect = useMutation(m(() => post("/fetch", { salesId: fetchSalesId, mode: "inspect" })));
   const allowSearch = useMutation(m(() => post("/search/allow", { acknowledged: searchAck }), () => setSearchAck(false)));
-  const allowSelect = useMutation(m(() => post("/select/allow", { acknowledged: selectAck, openReport: selectOpen }), () => { setSelectAck(false); setSelectOpen(false); }));
+  const allowSelect = useMutation(m(() => post("/select/allow", { acknowledged: selectAck, openReport: selectOpen, openStore: selectOpen && selectStore }), () => { setSelectAck(false); setSelectOpen(false); setSelectStore(false); }));
   const approve = useMutation(m(() => post("/inspection/approve", { accountMarker: marker, confirmed: approveAck }), () => setApproveAck(false)));
   const disconnect = useMutation(m(() => post("/disconnect"), () => { setTakeover(null); toast({ title: "Disconnected", description: "Any open session was closed and the saved profile deleted." }); }));
 
@@ -281,7 +284,7 @@ export function ChipplyReportPilot() {
                 <p className="text-xs font-semibold text-white">One result-selection step · next inspection only</p>
                 <p className="text-[11px] text-slate-400">{s.selectStep.description}</p>
                 {s.selectStep.allowed ? (
-                  <p className="text-[11px] text-[#34d399] flex items-center gap-1" data-testid="text-pilot-select-allowed"><CheckCircle2 size={12} /> Allowed {when(s.selectStep.at!)} for Sales ID <span className="font-mono">{s.consent?.salesId}</span>{s.selectStep.openReport ? ", then opens its Fundraising page" : ", then stops for review"}; used up by the next inspection</p>
+                  <p className="text-[11px] text-[#34d399] flex items-center gap-1" data-testid="text-pilot-select-allowed"><CheckCircle2 size={12} /> Allowed {when(s.selectStep.at!)} for Sales ID <span className="font-mono">{s.consent?.salesId}</span>{s.selectStep.openReport ? `, then opens its Fundraising page${s.selectStep.openStore ? " (clicking the store's name on the Online Stores list if needed)" : ""}` : ", then stops for review"}; used up by the next inspection</p>
                 ) : s.selectStep.requiresSearchStep ? (
                   <p className="text-[11px] text-slate-500">Allow the store-search step first.</p>
                 ) : mine ? (
@@ -293,6 +296,10 @@ export function ChipplyReportPilot() {
                     <label className="flex gap-2 text-xs text-slate-300">
                       <input type="checkbox" checked={selectOpen} onChange={e => setSelectOpen(e.target.checked)} className="mt-0.5" data-testid="checkbox-pilot-select-open-report" />
                       Also open the report: from that page, follow only links carrying this exact Sales ID to its Fundraising page and read it (no more clicks, nothing downloaded or staged). Leave unticked to stop for review first.
+                    </label>
+                    <label className={`flex gap-2 text-xs ${selectOpen ? "text-slate-300" : "text-slate-500"}`}>
+                      <input type="checkbox" disabled={!selectOpen} checked={selectOpen && selectStore} onChange={e => setSelectStore(e.target.checked)} className="mt-0.5" data-testid="checkbox-pilot-select-open-store" />
+                      Also open the store: if the selection lands on Chipply's Online Stores list showing only this store, click the store's name in its one row once (never Preview, Production or Copy). The page it opens must be labeled with Sales ID <span className="font-mono">{s.consent?.salesId}</span>.
                     </label>
                     <Button size="sm" disabled={busy || !selectAck} onClick={() => allowSelect.mutate()} className="bg-[#059669] hover:bg-[#047857] text-white" data-testid="button-pilot-allow-select">Allow this selection once</Button>
                   </>
@@ -436,6 +443,23 @@ function InspectionView(p: {
         <div data-testid="pilot-landed-row">
           <p className="text-[11px] text-slate-400">On the page the selection opened, no link carried this Sales ID. This store's row there (checked without clicking):</p>
           <ResultRowView d={{ ...r.search.landedRow, verdict: { candidate: false, reason: "Opening this row would need a separately approved step." } }} />
+        </div>
+      )}
+      {r.search?.storeOpen && (
+        <p className={`text-[11px] ${r.search.storeOpen.destinationVerified ? "text-[#34d399]" : "text-amber-300"}`} data-testid="text-pilot-store-open">
+          Store-open step: {r.search.storeOpen.clicked
+            ? (r.search.storeOpen.destinationVerified ? `clicked the store's name once; the store page (${r.search.storeOpen.destination}) is labeled with this Sales ID.` : `clicked the store's name once; page not accepted — ${r.search.storeOpen.reason}`)
+            : `not clicked (${(r.search.storeOpen.blocked ?? r.search.storeOpen.reason).replace(/-/g, " ")}; labels ${r.search.storeOpen.labels}, rows ${r.search.storeOpen.rowsWithId}, name matches ${r.search.storeOpen.nameMatches}).`}
+        </p>
+      )}
+      {r.search?.storeMenu && (
+        <div className="text-[11px] text-slate-400" data-testid="pilot-store-menu">
+          <p>Store page Reports menu (read only, nothing clicked):</p>
+          <ul className="list-disc pl-4">
+            {r.search.storeMenu.links.map((l, i) => <li key={i}>{l.text} — link {l.path ? <span className="font-mono">{l.path}</span> : "off site"}{l.carriesThisId ? " · carries this Sales ID" : l.carriesOtherId ? " · carries ANOTHER Sales ID" : " · no Sales ID in address"}</li>)}
+            {r.search.storeMenu.textOnly.map((t, i) => <li key={`t${i}`}>{t} — shown as text, not a link</li>)}
+            {!r.search.storeMenu.links.length && !r.search.storeMenu.textOnly.length && <li>No report menu entries found.</li>}
+          </ul>
         </div>
       )}
       {r.search?.selection && (

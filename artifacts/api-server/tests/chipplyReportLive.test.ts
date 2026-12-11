@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { CdpSocket } from "../src/lib/finance/reportBrowser/browserbase";
 import { createLiveChipplyReportProvider } from "../src/lib/finance/reportBrowser/chipplyReportLive";
-import { checkSelectionDestination, isResultSelectScript, SELECTABLE_RESULT_CONTROLS, resultSelectScript, selectionAllowedVerdict } from "../src/lib/finance/reportBrowser/chipplyReportPage";
+import { checkSelectionDestination, checkStorePageDestination, isStoreOpenScript, storeOpenScript, surveyStoreMenu, isResultSelectScript, SELECTABLE_RESULT_CONTROLS, resultSelectScript, selectionAllowedVerdict } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { describeUrl, FOCUS_SEARCH_SCRIPT, isResultDiagnosticsScript, planHop, resultDiagnosticsScript, resultSelectionVerdict, sanitizeResultDiagnostics, READ_PAGE_SCRIPT, READY_SCRIPT, sanitizeSearchDiagnostics, searchBlocker, type PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { createChipplyReportPilot, type PilotRecord } from "../src/lib/finance/reportBrowser/chipplyReportPilot";
 import { createSyntheticPilotProvider } from "../src/lib/finance/reportBrowser/chipplyReportProvider";
@@ -72,8 +72,8 @@ function fakeBrowser(pages: Record<string, PageRead>, fields: Record<string, Fie
           const res = results[current];
           const p = typed !== null && res ? (typeof res === "function" ? res(typed) : res) : (pages[current] ?? page(current, { lines: ["Not found"] }));
           const ex = m.params.expression;
-          if (isResultSelectScript(ex)) {
-            const sel = selects[current] ?? { value: {} };
+          if (isResultSelectScript(ex) || isStoreOpenScript(ex)) {
+            const sel = (isStoreOpenScript(ex) ? selects[`store:${current}`] : selects[current]) ?? { value: {} };
             result = { result: { value: sel.value } };
             if (sel.value.clicked === true && sel.goTo) { current = sel.goTo; typed = null; }
             queueMicrotask(() => onMsg(JSON.stringify({ id: m.id, result })));
@@ -928,4 +928,85 @@ test("list-row diagnostics: read-only, ignores the Name (ID) label, never usable
   new Function(`return ${s.replace(/^\/\*[^*]*\*\//, "")}`);
   assert.ok(!SELECTABLE_RESULT_CONTROLS.has("pointer-cursor"));
   assert.equal(selectionAllowedVerdict({ ...sanitizeResultDiagnostics(OK_ROW), controlKinds: ["pointer-cursor"] } as any).ok, false);
+});
+
+
+// ── Separately approved store-open step: click the store's name on the filtered Online Stores list ──
+const SETTINGS = `${M}/ng/store-settings.html?state=z9&v=${V}`;
+const settingsPage = (over: Partial<PageRead> = {}) => page(SETTINGS, {
+  title: "Group Store Settings", headings: ["Group Store Settings"],
+  lines: ["Online Stores", `${STORE}`, "Basic Settings", `Sales ID: ${SID}`, "Reports", "Account Summary", "Fundraising", "Data Export"],
+  links: [{ href: `${M}/ng/data-export.html?state=q1&v=${V}`, text: "Data Export" }], ...over,
+});
+const storeEnv = (sp: PageRead, open: Select = { value: { labels: 1, rowsWithId: 1, nameMatches: 1, clicked: true }, goTo: SETTINGS }) => {
+  const pages = { ...site(), ...dash() };
+  pages[LIST] = listPage({ links: [] });
+  pages[SETTINGS] = sp;
+  return setup({ pages, fields: { [ROOT]: OK_FIELD }, results: { [ROOT]: textResult() }, rows: { [ROOT]: OK_ROW, [LIST]: OK_ROW },
+    selects: { [ROOT]: { value: { ...OK_ROW, clicked: true }, goTo: LIST }, [`store:${LIST}`]: open } });
+};
+const storeCalls = (env: ReturnType<typeof setup>) => env.browser.sent.filter(m => m.method === "Runtime.evaluate" && isStoreOpenScript(m.params.expression));
+
+test("store-open step: needs its own tick (and Also open the report); without it the name is never clicked", async () => {
+  const env = storeEnv(settingsPage());
+  await signedIn(env);
+  await assert.rejects(env.pilot.allowResultSelection(A, { acknowledged: true, openStore: true }), /Also open the report/);
+  await env.pilot.allowResultSelection(A, { acknowledged: true, openReport: true });
+  const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(r.inspection.result.stop.code, "path_not_verified");
+  assert.equal(storeCalls(env).length, 0);
+});
+
+test("store-open step: clicks the name once, verifies the labeled store page and surveys its Reports menu", async () => {
+  const env = storeEnv(settingsPage());
+  await signedIn(env);
+  const st: any = await env.pilot.allowResultSelection(A, { acknowledged: true, openReport: true, openStore: true });
+  assert.equal(st.selectStep.openStore, true);
+  const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  const ins = r.inspection.result;
+  assert.equal(storeCalls(env).length, 1);
+  assert.equal(ins.search.storeOpen.destinationVerified, true, JSON.stringify(ins.search.storeOpen));
+  assert.equal(ins.stop.code, "path_not_verified", "no link onward carries the Sales ID; nothing guessed");
+  const de = ins.search.storeMenu.links.find((l: any) => l.text === "Data Export");
+  assert.deepEqual(de, { text: "Data Export", path: "/ng/data-export.html", carriesThisId: false, carriesOtherId: false });
+  assert.ok(ins.search.storeMenu.textOnly.includes("Fundraising"));
+  assert.equal(env.browser.sent.filter(m => m.method === "Runtime.evaluate" && isResultDiagnosticsScript(m.params.expression)).length, 2, "row diagnostics only on the search page and the list page, not again on the store page");
+  assert.doesNotMatch(JSON.stringify(env.saved()), /SECRETV9|q1|z9/);
+  const after: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(storeCalls(env).length, 1, "permission used up");
+  void after;
+});
+
+test("store-open step: blocked script, another store's page, or no label never continue", async () => {
+  const blocked = storeEnv(settingsPage(), { value: { labels: 1, rowsWithId: 1, nameMatches: 2, blocked: "name-ambiguous", clicked: false } });
+  await signedIn(blocked);
+  await blocked.pilot.allowResultSelection(A, { acknowledged: true, openReport: true, openStore: true });
+  const r1: any = await blocked.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(r1.inspection.result.stop.code, "path_not_verified");
+  assert.equal(r1.inspection.result.search.storeOpen.clicked, false);
+
+  const other = storeEnv(settingsPage({ lines: ["Basic Settings", "Sales ID: 777777"] }));
+  await signedIn(other);
+  await other.pilot.allowResultSelection(A, { acknowledged: true, openReport: true, openStore: true });
+  const r2: any = await other.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(r2.inspection.result.stop.code, "changed_store");
+
+  const nolabel = storeEnv(settingsPage({ lines: ["Basic Settings"] }));
+  await signedIn(nolabel);
+  await nolabel.pilot.allowResultSelection(A, { acknowledged: true, openReport: true, openStore: true });
+  const r3: any = await nolabel.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(r3.inspection.result.stop.code, "search_not_verified");
+});
+
+test("store-open: pure rules and script safety", () => {
+  assert.equal(checkStorePageDestination(settingsPage(), SID, LIST).kind, "verified");
+  assert.equal(checkStorePageDestination({ ...settingsPage(), url: LIST }, SID, LIST).kind, "wait");
+  assert.equal(checkStorePageDestination({ ...settingsPage(), url: "https://evil.example/x" }, SID, LIST).kind, "stop");
+  assert.equal(checkStorePageDestination({ ...settingsPage(), url: `${M}/ng/store.html?eventid=777777` }, SID, LIST).kind, "stop");
+  const s = storeOpenScript(SID);
+  assert.equal((s.match(/\.click\(/g) ?? []).length, 1, "exactly one click call");
+  assert.doesNotMatch(s, /dispatchEvent|\.focus\(|\.submit\(|insertText|\.value\s*=/);
+  new Function(`return ${s.replace(/^\/\*[^*]*\*\//, "")}`);
+  assert.throws(() => storeOpenScript("1; alert(1)"), /5–7 digits/);
+  assert.deepEqual(surveyStoreMenu(page(LIST, { lines: [], links: [{ href: `${M}/ng/fundraising.html?eventid=777777`, text: "Fundraising" }] }), SID).links[0].carriesOtherId, true);
 });

@@ -1,7 +1,7 @@
 import { createBrowserbaseClient, ReportBrowserError, scrub, type CdpSocket, type OpenSocket } from "./browserbase";
 import type { Stop } from "./chipplyReportCheck";
 import {
-  buildInspection, checkSelectionDestination, classify, countNameOnlyLinks, describeUrl, eventIdOf, FOCUS_SEARCH_SCRIPT, onAllowedHost, parseReport, planHop, planSearchResult,
+  buildInspection, checkSelectionDestination, checkStorePageDestination, sanitizeStoreOpen, storeOpenScript, surveyStoreMenu, classify, countNameOnlyLinks, describeUrl, eventIdOf, FOCUS_SEARCH_SCRIPT, onAllowedHost, parseReport, planHop, planSearchResult,
   READ_PAGE_SCRIPT, READY_SCRIPT, REPORT_PATH, surveySalesReport, type SalesReportSurvey, resultDiagnosticsScript, resultSelectScript, resultSelectionVerdict, sanitizeSelectResult, selectionAllowedVerdict, sanitizeResultDiagnostics, sanitizeSearchDiagnostics, SEARCH_CONTROL_LABEL, SEARCH_FIELD_LABEL, searchBlocker, toSnapshot, type Inspection, type PageRead, type ParsedReport,
 } from "./chipplyReportPage";
 import {
@@ -256,6 +256,41 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
     return done({ code: "search_not_verified", message: "The selection did not open a page showing this exact Sales ID. Stopped; nothing else was clicked." }, { ...sel, reason: "destination not verified" }, last);
   }
 
+  /** Clicks the store's name on the filtered Online Stores list once and verifies the store page it opens. */
+  async function openStore(cdp: Cdp, tab: string, salesId: string, from: PageRead, steps: Inspection["steps"]) {
+    const where = describeUrl(from.url, salesId);
+    const res = sanitizeStoreOpen((await cdp.call("Runtime.evaluate", { expression: storeOpenScript(salesId), returnByValue: true }, tab))?.result?.value);
+    const info = { ...res, attempted: true, destination: null as string | null, destinationVerified: false, reason: "" };
+    if (!res.clicked) {
+      info.reason = res.blocked ?? "not clicked";
+      const why = info.reason.replace(/-/g, " ");
+      steps.push({ page: where, note: `Store name not clicked (${why})` });
+      return { info, page: null, last: null, stop: { code: "path_not_verified", message: `The store's name on the Online Stores list could not be singled out safely (${why}). Nothing was clicked.` } as Stop };
+    }
+    steps.push({ page: where, note: "Clicked this store's name in its one row on the Online Stores list, once" });
+    let last = from;
+    for (let k = 0; k < 10; k++) {
+      await sleep(k === 0 ? 1500 : 1000);
+      last = await read(cdp, tab);
+      const w = describeUrl(last.url, salesId);
+      info.destination = w;
+      const d = checkStorePageDestination(last, salesId, from.url);
+      if (d.kind === "stop") {
+        info.reason = d.stop.message;
+        steps.push({ page: w, note: "Store page not accepted" });
+        return { info, page: null, last: d.stop.code === "changed_store" ? last : from, stop: d.stop };
+      }
+      if (d.kind === "verified") {
+        info.destinationVerified = true; info.reason = "store page verified";
+        steps.push({ page: w, note: "Store page shows this exact Sales ID" });
+        return { info, page: last, last, stop: null };
+      }
+    }
+    info.reason = "store page not verified";
+    steps.push({ page: describeUrl(last.url, salesId), note: "No store page for this Sales ID opened" });
+    return { info, page: null, last, stop: { code: "search_not_verified", message: "Clicking the store's name did not open a page labeled with this exact Sales ID. Stopped; nothing else was clicked." } as Stop };
+  }
+
   /** Walks Chipply's normal UI to the Fundraising page for one exact Sales ID. */
   async function walk(cdp: Cdp, tab: string, req: FetchRequest) {
     const steps: Inspection["steps"] = [];
@@ -267,6 +302,7 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
     /** A page already open after the verified selection (read instead of navigating). */
     let landed: PageRead | null = null;
     let survey: SalesReportSurvey | null = null;
+    let storeOpenUsed = false;
     const stopWith = (stop: Stop) => ({ steps, chain, last, report: null as PageRead | null, summary: null as PageRead | null, stop, nameOnly, offSite, search, survey });
 
     for (let i = 0; i < MAX_PAGES; i++) {
@@ -328,11 +364,22 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
           continue;
         }
         steps.push({ page: where, note: "No safe next link" });
-        if (search?.selection?.destinationVerified && hop.stop.code === "path_not_verified") {
+        if (search?.selection?.destinationVerified && !search.storeOpen && hop.stop.code === "path_not_verified") {
           // Read-only: describe the structure of this store's row on the opened page (nothing clicked).
           const row = sanitizeResultDiagnostics((await cdp.call("Runtime.evaluate", { expression: resultDiagnosticsScript(req.salesId, { listRow: true }), returnByValue: true }, tab))?.result?.value);
           search = { ...search, landedRow: row };
           steps.push({ page: where, note: `This store's row checked without clicking: ${row.rowsWithId} visible row(s), kind ${row.rowKind ?? "unknown"}, ${row.actionableCount} actionable control(s)${row.controlKinds.length ? ` (${row.controlKinds.join(", ")})` : ""}` });
+          if (req.openStoreRow === true && !storeOpenUsed) {
+            // The separately approved store-open step: click this store's name in its one row, once.
+            storeOpenUsed = true;
+            const o = await openStore(cdp, tab, req.salesId, last, steps);
+            search = { ...search, storeOpen: o.info, ...(o.page ? { storeMenu: surveyStoreMenu(o.page, req.salesId) } : {}) };
+            if (o.page) { landed = o.page; continue; }
+            if (o.last) last = o.last;
+            return stopWith(o.stop!);
+          }
+        } else if (search?.storeOpen?.destinationVerified && hop.stop.code === "path_not_verified") {
+          search = { ...search, storeMenu: surveyStoreMenu(last, req.salesId) };
         }
         return stopWith(hop.stop);
       }

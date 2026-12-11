@@ -659,6 +659,10 @@ export interface Inspection {
     label: string; typedSalesId: string | null; otherResultsIgnored: number; diagnostics?: SearchDiagnostics;
     /** Only when the Sales ID showed as text, not as a link: structure of that row (no click was made). */
     resultRow?: ResultRowDiagnostics & { verdict: { candidate: boolean; reason: string } };
+    /** The separately approved store-open step (click the store's name on the filtered Online Stores list), when permitted. */
+    storeOpen?: StoreOpenResult & { attempted: boolean; destination: string | null; destinationVerified: boolean; reason: string };
+    /** Read-only survey of the opened store page's Reports menu. */
+    storeMenu?: { links: StoreMenuEntry[]; textOnly: string[] };
     /** No-click structure check of this store's row on the page the selection opened (when no link carried the ID). */
     landedRow?: ResultRowDiagnostics | null;
     /** The separately approved selection step, when permitted for this inspection. */
@@ -713,7 +717,7 @@ export function buildInspection(input: {
   const pick = (re: RegExp, n = 8) => (p?.lines ?? []).filter(l => re.test(l)).slice(0, n).map(l => clean(l));
   return {
     reachedReport: input.reached,
-    steps: input.steps.slice(0, 12),
+    steps: input.steps.slice(0, 16),
     pageTitle: p ? clean(p.title, 120) : null,
     headings: (p?.headings ?? []).slice(0, 12).map(h => clean(h, 120)),
     topLines: (p?.lines ?? []).slice(0, 25).map(l => clean(l)),
@@ -749,3 +753,143 @@ export const READ_PAGE_SCRIPT = `(() => {
   return { url: String(location.href), title: t(document.title).slice(0, 150), lines, headings, links, passwordFields, challenge };
 })()`;
 export const READY_SCRIPT = `(() => document.readyState + "|" + (document.body ? document.body.innerText.length : 0))()`;
+
+// ── Separately approved store-open step (live run 2026-12-11 + Tyler's screen recording) ──
+// The selection opens Chipply's "Online Stores" list filtered to the one store.
+// Staff then click the store's NAME in that row, which opens the store's own
+// pages (Group Store Settings, with a Reports menu: Fundraising, Data Export…).
+
+const STORE_OPEN_MARK = "/*chipply-store-name-open*/";
+export const isStoreOpenScript = (expr: string) => expr.startsWith(STORE_OPEN_MARK);
+
+export const STORE_OPEN_BLOCKS = [
+  "no-label", "label-ambiguous", "no-row", "rows-ambiguous", "other-id-in-row", "no-name", "name-ambiguous", "name-in-action-control", "link-other-store", "link-off-site",
+] as const;
+
+export interface StoreOpenResult {
+  /** Distinct Chipply "Name (Sales ID)" labels on the page (input values included). */
+  labels: number;
+  /** Visible rows whose text starts with this Sales ID. */
+  rowsWithId: number;
+  otherIdsInRow: number;
+  /** Visible elements in that row showing exactly the labeled store name. */
+  nameMatches: number;
+  blocked: (typeof STORE_OPEN_BLOCKS)[number] | null;
+  clicked: boolean;
+}
+
+export function sanitizeStoreOpen(x: unknown): StoreOpenResult {
+  const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+  const num = (v: unknown) => Math.max(0, Math.min(99, Math.floor(Number(v) || 0)));
+  return {
+    labels: num(o.labels), rowsWithId: num(o.rowsWithId), otherIdsInRow: num(o.otherIdsInRow), nameMatches: num(o.nameMatches),
+    blocked: (STORE_OPEN_BLOCKS as readonly unknown[]).includes(o.blocked) ? (o.blocked as StoreOpenResult["blocked"]) : null,
+    clicked: o.clicked === true,
+  };
+}
+
+/**
+ * On the filtered Online Stores list: take the store name from Chipply's own
+ * "Name (Sales ID)" label, find the ONE visible row starting with this Sales ID
+ * (no other ID in it), find the ONE visible element in that row whose whole
+ * text is exactly that name (never inside the row's Preview/Production/Copy
+ * buttons, never a link to another store or another site), and call click()
+ * on it once. Nothing else is clicked, typed, focused or submitted.
+ */
+export function storeOpenScript(salesId: string): string {
+  if (!/^\d{5,7}$/.test(salesId)) throw new Error("Sales ID must be 5–7 digits");
+  return `${STORE_OPEN_MARK}(() => {
+  const ID = ${JSON.stringify(salesId)};
+  const HOST = ${JSON.stringify(PILOT_ALLOWED_DOMAINS[0])};
+  const n = (s) => String(s || "").replace(/\\s+/g, " ").trim().toLowerCase();
+  const shown = (e) => {
+    for (let x = e; x && x.nodeType === 1; x = x.parentElement) {
+      const cs = getComputedStyle(x);
+      if (cs.display === "none" || cs.visibility === "hidden" || x.hidden) return false;
+    }
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const tokens = (s) => (String(s || "").match(/\\d+/g) || []).filter((t) => t.length >= 5 && t.length <= 7);
+  const d = { labels: 0, rowsWithId: 0, otherIdsInRow: 0, nameMatches: 0, blocked: null, clicked: false };
+  const suffix = " (" + ID + ")";
+  const names = new Set();
+  for (const e of Array.from(document.body.querySelectorAll("*"))) {
+    if (/^(script|style)$/i.test(e.tagName) || !shown(e)) continue;
+    const v = /^(input|textarea)$/i.test(e.tagName) ? n(e.value) : (Array.from(e.children).some((c) => n(c.textContent).endsWith(suffix)) ? "" : n(e.textContent));
+    if (v.endsWith(suffix) && v.length > suffix.length) names.add(v.slice(0, -suffix.length).trim());
+  }
+  d.labels = names.size;
+  if (names.size === 0) return Object.assign(d, { blocked: "no-label" });
+  if (names.size > 1) return Object.assign(d, { blocked: "label-ambiguous" });
+  const name = Array.from(names)[0];
+  const rows = new Set();
+  for (const e of Array.from(document.body.querySelectorAll("*"))) {
+    if (/^(script|style|input|textarea|select|option)$/i.test(e.tagName)) continue;
+    const own = Array.from(e.childNodes).filter((c) => c.nodeType === 3).map((c) => c.textContent).join(" ");
+    if (!tokens(own).includes(ID)) continue;
+    let row = e.closest("tr,[role=row]");
+    if (!row) { row = e; for (let i = 0; i < 4 && row.parentElement && !n(row.textContent).includes(name); i++) row = row.parentElement; }
+    if (shown(row) && (n(row.textContent).match(/^\\d+/) || [""])[0] === ID) rows.add(row);
+  }
+  d.rowsWithId = rows.size;
+  if (rows.size === 0) return Object.assign(d, { blocked: "no-row" });
+  if (rows.size > 1) return Object.assign(d, { blocked: "rows-ambiguous" });
+  const row = Array.from(rows)[0];
+  d.otherIdsInRow = tokens(row.textContent).filter((t) => t !== ID).length;
+  if (d.otherIdsInRow) return Object.assign(d, { blocked: "other-id-in-row" });
+  const hits = Array.from(row.querySelectorAll("*")).filter((e) => shown(e) && n(e.textContent) === name && !Array.from(e.children).some((c) => n(c.textContent) === name));
+  d.nameMatches = hits.length;
+  if (hits.length === 0) return Object.assign(d, { blocked: "no-name" });
+  if (hits.length > 1) return Object.assign(d, { blocked: "name-ambiguous" });
+  const t = hits[0];
+  if (t.closest("button,[role=button],[role=menuitem]")) return Object.assign(d, { blocked: "name-in-action-control" });
+  const a = t.closest("a[href]");
+  if (a) {
+    let u = null; try { u = new URL(a.getAttribute("href"), location.href); } catch (_) {}
+    if (u && /^https?:$/.test(u.protocol)) {
+      if (u.hostname !== HOST) return Object.assign(d, { blocked: "link-off-site" });
+      const ev = u.searchParams.get("eventid");
+      if (ev !== null && ev !== ID) return Object.assign(d, { blocked: "link-other-store" });
+    }
+  }
+  t.click();
+  return Object.assign(d, { clicked: true });
+})()`;
+}
+
+/**
+ * After the store-open click: the store's own page. It must stay on
+ * manage.chipply.com, not be sign-in/challenge, have left the list page, carry
+ * no other eventid, and label exactly this Sales ID ("Sales ID: 553498").
+ */
+export function checkStorePageDestination(p: PageRead, salesId: string, fromUrl: string): DestinationCheck {
+  if (!onAllowedHost(p.url)) return { kind: "stop", stop: { code: "unapproved_redirect", message: "Opening the store led outside manage.chipply.com. Stopped without reading it." } };
+  if (classify(p) !== "page") return { kind: "stop", stop: { code: "login_challenge", message: "Chipply asked to sign in or verify after opening the store. Stopped; it is never bypassed." } };
+  const id = eventIdOf(p.url);
+  if (id !== null && id !== salesId) return { kind: "stop", stop: { code: "changed_store", message: "Opening the store led to a page for a different Sales ID. Stopped." } };
+  const path = (u: string) => parse(u)?.pathname.toLowerCase() ?? "";
+  if (path(p.url) === path(fromUrl)) return { kind: "wait" };
+  const labeled = [...[p.title, ...p.headings, ...p.lines].join("\n").matchAll(new RegExp(SALES_ID_LABEL.source, "gi"))].map(m => m[2]);
+  if (labeled.some(v => v !== salesId)) return { kind: "stop", stop: { code: "changed_store", message: "The store page labels a different Sales ID. Stopped." } };
+  if (!labeled.includes(salesId) && id !== salesId) return { kind: "wait" };
+  return { kind: "verified" };
+}
+
+/** Report-menu entries Tyler named on the store page (live UI, 2026-12-11). */
+const STORE_MENU = /^(account summary|sales order summary|fundraising|deposits|data export|sales tax report|order summary|order details)$/i;
+export interface StoreMenuEntry { text: string; path: string | null; carriesThisId: boolean; carriesOtherId: boolean }
+
+/** Read-only: the store page's Reports menu — link text and path only (never query values). */
+export function surveyStoreMenu(p: PageRead, salesId: string): { links: StoreMenuEntry[]; textOnly: string[] } {
+  const links: StoreMenuEntry[] = [];
+  for (const l of p.links) {
+    const t = l.text.replace(/\s+/g, " ").trim();
+    if (!STORE_MENU.test(t) || links.some(x => x.text.toLowerCase() === t.toLowerCase())) continue;
+    const ok = onAllowedHost(l.href), id = ok ? eventIdOf(l.href) : null;
+    links.push({ text: t.slice(0, 40), path: ok ? parse(l.href)!.pathname.toLowerCase().slice(0, 60) : null, carriesThisId: id === salesId, carriesOtherId: id !== null && id !== salesId });
+  }
+  const textOnly = [...new Set(p.lines.map(l => l.replace(/\s+/g, " ").trim()).filter(l => STORE_MENU.test(l)))]
+    .filter(t => !links.some(x => x.text.toLowerCase() === t.toLowerCase())).slice(0, 10);
+  return { links: links.slice(0, 10), textOnly };
+}

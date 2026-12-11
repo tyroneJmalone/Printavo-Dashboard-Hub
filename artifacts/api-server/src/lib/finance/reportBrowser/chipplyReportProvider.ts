@@ -122,6 +122,12 @@ export interface FetchRequest {
    * stopping for review. No further clicks or typing.
    */
   openAfterSelect?: boolean;
+  /**
+   * With openAfterSelect: when the selection opens the filtered Online Stores
+   * list and no link carries the Sales ID, click that one store's name once and
+   * verify the store page it opens. Nothing else is clicked.
+   */
+  openStoreRow?: boolean;
   scenario: SyntheticScenario | null;
 }
 
