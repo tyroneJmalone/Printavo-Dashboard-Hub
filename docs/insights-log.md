@@ -6,6 +6,20 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 11 — Could adding a store to Chipply Stores (check step 2) be automated? (feasibility question)
+
+**Context:** GCCSA Fall '26 (Sales ID 643571, Gate City Charter School For the Arts) was chosen as the first real Chipply check in the live Hub. Step 2 of the run sheet is manual: add the store to Sales → Chipply Stores, import its Chipply Sales Report CSV, and type the labeled check lines into Notes. Checked read-only: the live Hub's 101 stores were all entered on Oct 3–4 or earlier. None has a sales report or check notes, and GCCSA (closed Oct 26) isn't there.
+
+**Answer: partly.** Step 2 has three pieces, and each one has a different answer:
+1. **Creating the store record: yes, easy.** Every "Web Store Closed" email already arrives in Missive with the Sales ID inside its Chipply link (for example SID=643571), and the Hub already reads these emails and matches invoices by the Sales ID prefix. The Hub could create a store entry automatically for each new close email. It would match by exact Sales ID only, never by name, and never touch an existing entry. This writes only Hub data, so the risk is low. Caveat: the email's fundraising number stays an estimate, never a payout.
+2. **The Sales Report: not yet.** Chipply has no API, so the report can only come from the Chipply website. The remote-browser automation can sign in and search by Sales ID, but opening the result, opening the report and downloading it are still unbuilt or untested. It also runs on a free plan with about 1 browser hour a month. Alternatives: ask Chipply whether it can email the report on a schedule (the Hub can already parse it), or keep the one manual upload per store.
+3. **Payee, mailing address, report date and fee confirmation: partly.**
+   - Payee and address don't exist in Chipply. They could be auto-filled from the last verified check to the same customer (already the fallback), or from a form instead of typed Notes lines (already suggested as a task). The Hub could also draft them from the organizer's reply email with AI, held for staff review.
+   - The report date could be filled when the report is imported.
+   - "Org fee verified" is a deliberate human check, so the most it should become is a one-click confirm, not automatic.
+
+**Recommendation (proposal, not approved):** automate piece 1 first, then add the form for piece 3. Keep the report manual until the browser automation is finished or Chipply offers a scheduled report email. None of this is needed for the GCCSA check, which can be entered by hand today.
+
 ### Dec 10 — Breezy Quote Queue added; could the Hub watch a label across every email?
 
 **Done:** the conversation "Breezy Quote Queue" is now watched exactly like the Voice Quote Queue (every 2 minutes, Tyler's comments and app posts, each used once). Its watching started Dec 10, so nothing written there before then is read. The 10-quotes-a-day limit and the 24-hour duplicate check are shared between the two queues.
