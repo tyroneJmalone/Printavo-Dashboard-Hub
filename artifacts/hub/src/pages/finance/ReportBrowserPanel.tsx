@@ -14,7 +14,7 @@ import { CheckCircle2, ExternalLink, Globe, Loader2, LogIn, PlugZap, Power, Shie
 type Smoke = {
   ok: boolean; at: string; durationMs: number; stoppedBeforeBrowser: boolean;
   steps: { name: string; ok: boolean; detail: string }[];
-  plan: { confirmedFree: boolean; concurrency: number | null; browserMinutesUsed: number | null };
+  plan: { confirmedFree: boolean; planName?: string | null; includedMinutes?: number | null; concurrency: number | null; browserMinutesUsed: number | null };
   browserProduct: string | null; sessionRef: string | null; released: boolean; finalStatus: string | null;
 };
 type SignInStatus = {
@@ -55,7 +55,7 @@ export function ReportBrowserPanel() {
         <div>
           <h2 className="text-sm font-semibold text-white flex items-center gap-2">
             <Globe size={15} className="text-[#059669]" /> Report browser connection
-            <span className="text-[11px] font-normal text-slate-500">Browserbase free plan · pilot</span>
+            <span className="text-[11px] font-normal text-slate-500">Browserbase · pilot</span>
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
             A cloud browser for retrieving Chipply reports later. Separate from QuickBooks. Recording, session logs, captcha solving, stealth and proxies are off.

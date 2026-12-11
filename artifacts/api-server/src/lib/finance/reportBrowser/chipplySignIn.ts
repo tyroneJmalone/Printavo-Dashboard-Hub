@@ -25,8 +25,9 @@ export const CHIPPLY_START_URL = "https://manage.chipply.com/";
 export const CHIPPLY_ALLOWED_DOMAINS = ["manage.chipply.com"] as const;
 export const TAKEOVER_LINK_TTL_SECONDS = 600;
 export const SIGNIN_SESSION_SECONDS = FREE_PLAN.maxSessionSeconds;
-/** A 15-minute sign-in must still fit inside the free monthly allocation. */
-export const SIGNIN_MAX_MINUTES_USED = FREE_PLAN.browserMinutesPerMonth - SIGNIN_SESSION_SECONDS / 60 - 5;
+/** A 15-minute sign-in must still fit inside the plan's included monthly time. */
+export const signInMaxMinutesUsed = (includedMinutes: number) => includedMinutes - SIGNIN_SESSION_SECONDS / 60 - 5;
+export const SIGNIN_MAX_MINUTES_USED = signInMaxMinutesUsed(FREE_PLAN.browserMinutesPerMonth);
 
 export const SAFEGUARDS = [
   "Dedicated browser profile for this sign-in only; not saved; deleted at Disconnect",
@@ -148,9 +149,9 @@ export function createChipplySignIn(deps: SignInDeps) {
     let rec: { sessionId: string | null; contextId: string | null } = { sessionId: null, contextId: null };
     let socket: CdpSocket | null = null;
     try {
-      const plan = await bb.checkFreePlan();
-      if (plan.browserMinutesUsed > SIGNIN_MAX_MINUTES_USED) {
-        throw new ReportBrowserError("free_allocation_low", `Not enough free browser time left this month for a 15-minute sign-in (${plan.browserMinutesUsed} of ${FREE_PLAN.browserMinutesPerMonth} minutes used)`);
+      const plan = await bb.checkPlan();
+      if (plan.browserMinutesUsed > signInMaxMinutesUsed(plan.includedMinutes)) {
+        throw new ReportBrowserError("free_allocation_low", `Not enough browser time left this month for a 15-minute sign-in (${plan.browserMinutesUsed} of ${plan.includedMinutes} minutes used on the Browserbase ${plan.planName} plan)${plan.planName === "Free" ? ". Browserbase still reports the Free plan for this API key" : ""}`);
       }
       const ctx = await bb.request<{ id?: string }>("POST", "/v1/contexts", {});
       if (!ctx?.id) throw new ReportBrowserError("bad_response", "Browserbase did not create a browser profile", 502);

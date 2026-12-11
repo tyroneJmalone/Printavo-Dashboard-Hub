@@ -106,7 +106,7 @@ export function createFinanceReportBrowserRouter(deps: ReportBrowserDeps = defau
     try {
       const last = await deps.readLast();
       if (last && now().getTime() - new Date(last.at).getTime() < SMOKE_COOLDOWN_MS) {
-        res.status(429).json({ error: "A connection test ran recently. Wait 10 minutes between tests to stay well inside the free plan." });
+        res.status(429).json({ error: "A connection test ran recently. Wait 10 minutes between tests to stay well inside the plan." });
         return;
       }
       const result = await deps.lock(async () => { const r = await deps.runSmoke(); await deps.saveLast(r); return r; });

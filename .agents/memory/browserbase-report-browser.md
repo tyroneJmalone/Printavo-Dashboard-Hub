@@ -5,7 +5,9 @@ description: Rules for the dev-only Browserbase pilot under Finance → Chipply 
 
 The rule: every Browserbase session must explicitly send recordSession:false, logSession:false and solveCaptchas:false (all three DEFAULT TO TRUE in the API), proxies:false, keepAlive:false, no stealth/verified, no projectId (inferred from key). Confirm the free plan (project concurrency 3, usage readable and under the cap) before creating any browser.
 
-**Why:** Tyler authorized a free-plan-only pilot with recording/logs off and no captcha/stealth/proxies; omitting a field silently turns recording/logging on. Free plan = 1 browser hour/month, 15-minute sessions, and keep-alive is paid-only.
+**Plan upgrade (2026-12-11):** Tyler upgraded Browserbase. The Hub now recognises the plan by project concurrency (Free 3 / Developer 25 / Startup 100) and stops before that plan's included hours run out, so a paid plan never goes into overage. Unknown concurrency still stops. If the key still reports concurrency 3, the Free 1-hour cap applies, and the message says so.
+
+**Why:** Tyler originally authorized a free-plan-only pilot with recording/logs off and no captcha/stealth/proxies; omitting a field silently turns recording/logging on. Free plan = 1 browser hour/month, 15-minute sessions, and keep-alive is paid-only.
 
 **Non-keep-alive sessions end when the CDP connection drops**, so the consented Chipply sign-in holds the websocket open in the API process; an API restart ends it, and a persisted id-only record lets the next request release the session and delete its context.
 

@@ -26,8 +26,9 @@ import { SEARCH_CONTROL_LABEL, SEARCH_FIELD_LABEL, type Inspection } from "./chi
 export const TAKEOVER_LINK_SECONDS = 300;
 export const UNUSED_PROFILE_MINUTES = 30;
 export const SAVED_PROFILE_HOURS = 24;
-/** Both sessions plus margin must fit inside the free monthly allocation. */
-export const PILOT_MAX_MINUTES_USED = FREE_PLAN.browserMinutesPerMonth - SIGNIN_SESSION_SECONDS / 60 - FETCH_SESSION_SECONDS / 60 - 8;
+/** Both sessions plus margin must fit inside the plan's included monthly time. */
+export const pilotMaxMinutesUsed = (includedMinutes: number) => includedMinutes - SIGNIN_SESSION_SECONDS / 60 - FETCH_SESSION_SECONDS / 60 - 8;
+export const PILOT_MAX_MINUTES_USED = pilotMaxMinutesUsed(FREE_PLAN.browserMinutesPerMonth);
 
 export const PILOT_SAFEGUARDS = [
   "Off by default; development and admins only; Live mode is chosen explicitly when turning it on",
@@ -191,8 +192,8 @@ export function createChipplyReportPilot(deps: PilotDeps) {
     return r.consent;
   }
   async function needFreeTime(r: PilotRecord) {
-    const used = await prov(r).freeMinutesUsed();
-    if (used > PILOT_MAX_MINUTES_USED) throw err("free_allocation_low", `Not enough free browser time left this month (${used} of ${FREE_PLAN.browserMinutesPerMonth} minutes used)`);
+    const t = await prov(r).browserTime();
+    if (t.used > pilotMaxMinutesUsed(t.included)) throw err("free_allocation_low", `Not enough browser time left this month (${t.used} of ${t.included} minutes used on the Browserbase ${t.plan} plan)${t.plan === "Free" ? ". Browserbase still reports the Free plan for this API key" : ""}`);
   }
   /** The consented store must still be the same store with the same Sales ID. */
   async function needSameStore(r: PilotRecord, by: string) {

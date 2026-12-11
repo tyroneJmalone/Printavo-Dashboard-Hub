@@ -127,7 +127,8 @@ export interface FetchRequest {
 
 export interface PilotProvider {
   readonly mode: "synthetic" | "live";
-  freeMinutesUsed(): Promise<number>;
+  /** Browser minutes used this month, the plan's included minutes, and the plan name. */
+  browserTime(): Promise<{ used: number; included: number; plan: string }>;
   createContext(): Promise<string>;
   /** confirmed = the provider no longer has the profile (verified after deleting). */
   deleteContext(contextId: string): Promise<{ confirmed: boolean }>;
@@ -157,6 +158,8 @@ export function syntheticReportUrl(salesId: string): string {
 export function createSyntheticPilotProvider(opts: {
   stores: SyntheticStore[];
   minutesUsed?: number;
+  includedMinutes?: number;
+  planName?: string;
   takeoverUrls?: boolean;
   newId?: (prefix: string) => string;
 }) {
@@ -169,7 +172,7 @@ export function createSyntheticPilotProvider(opts: {
   const provider: PilotProvider & { calls: ProviderCall[] } = {
     mode: "synthetic",
     calls,
-    async freeMinutesUsed() { calls.push({ op: "free_minutes" }); return opts.minutesUsed ?? 0; },
+    async browserTime() { calls.push({ op: "free_minutes" }); return { used: opts.minutesUsed ?? 0, included: opts.includedMinutes ?? 60, plan: opts.planName ?? "Free" }; },
     async createContext() {
       const id = newId("ctx"); contexts.set(id, { saved: false });
       calls.push({ op: "create_context", contextId: id });

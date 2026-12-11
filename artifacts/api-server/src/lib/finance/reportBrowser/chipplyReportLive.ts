@@ -80,7 +80,7 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
   };
 
   async function newSession(body: unknown) {
-    const plan = await bb.checkFreePlan();
+    const plan = await bb.checkPlan();
     const s = await bb.request<{ id?: string; connectUrl?: string; projectId?: string }>("POST", "/v1/sessions", body);
     if (!s?.id) throw new ReportBrowserError("bad_response", "Browserbase did not create a browser", 502);
     if (!s.connectUrl) { await bb.release(s.id).catch(() => undefined); throw new ReportBrowserError("bad_response", "Browserbase did not return a connection", 502); }
@@ -338,7 +338,7 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
 
   return {
     mode: "live",
-    async freeMinutesUsed() { guard(); return (await bb.checkFreePlan()).browserMinutesUsed; },
+    async browserTime() { guard(); const p = await bb.checkPlan(); return { used: p.browserMinutesUsed, included: p.includedMinutes, plan: p.planName }; },
     async createContext() {
       guard();
       const ctx = await bb.request<{ id?: string }>("POST", "/v1/contexts", {});

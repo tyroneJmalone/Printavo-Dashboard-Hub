@@ -89,8 +89,8 @@ test("successful smoke: free plan checked first, one blank browser, no navigatio
   assert.equal(leaks(r), null);
 });
 
-test("stops before creating a browser when the free plan cannot be confirmed", async () => {
-  for (const opts of [{ concurrency: 25 }, { minutes: 55 }, { noUsage: true }]) {
+test("stops before creating a browser when the plan cannot be confirmed or its included time is nearly used", async () => {
+  for (const opts of [{ concurrency: 7 }, { minutes: 55 }, { concurrency: 25, minutes: 5800 }, { noUsage: true }]) {
     const api = fakeApi(opts); const sock = fakeSocket();
     const r = await client(api, sock).smokeTest();
     assert.equal(r.ok, false); assert.equal(r.stoppedBeforeBrowser, true);
@@ -134,14 +134,14 @@ test("isolated from QuickBooks and never logs or returns secrets", () => {
 
 // ---- Consented Chipply sign-in ----
 const LIVE = "https://www.browserbase.com/devtools-fullscreen/inspector.html?wss=TAKEOVER_SECRET_0123456789abcdefghij";
-function signInApi(opts: { minutes?: number; failDebug?: boolean } = {}) {
+function signInApi(opts: { minutes?: number; failDebug?: boolean; concurrency?: number } = {}) {
   const calls: Call[] = [];
   const fetchImpl = (async (input: string, init: RequestInit) => {
     const path = input.replace("https://api.browserbase.com", "");
     const body = init.body ? JSON.parse(String(init.body)) : null;
     calls.push({ method: init.method ?? "GET", path, body, key: (init.headers as Record<string, string>)["X-BB-API-Key"] ?? null });
     const json = (status: number, v: unknown) => new Response(status === 204 ? null : JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
-    if (path === "/v1/projects") return json(200, [{ id: "proj1", concurrency: 3 }]);
+    if (path === "/v1/projects") return json(200, [{ id: "proj1", concurrency: opts.concurrency ?? 3 }]);
     if (path === "/v1/projects/proj1/usage") return json(200, { browserMinutes: opts.minutes ?? 1, proxyBytes: 0 });
     if (path === "/v1/contexts" && init.method === "POST") return json(201, { id: "ctx_1" });
     if (path === "/v1/contexts/ctx_1" && init.method === "DELETE") return json(204, null);
@@ -240,7 +240,7 @@ test("a sign-in left over from a restart is cleaned up before anything else", as
 
 test("start refuses without enough free time and cleans up when anything fails", async () => {
   const low = signInApi({ minutes: 41 });
-  await assert.rejects(mgr(low, cdpSocket()).m.start("t"), /Not enough free browser time/);
+  await assert.rejects(mgr(low, cdpSocket()).m.start("t"), /Not enough browser time/);
   assert.ok(!low.calls.some(c => c.path === "/v1/contexts" || c.path === "/v1/sessions"));
   const bad = signInApi({ failDebug: true }); const sock = cdpSocket(); const { m, store } = mgr(bad, sock);
   await assert.rejects(m.start("t"));
@@ -256,4 +256,17 @@ test("no key or a published deployment never reaches Browserbase", async () => {
     const m = createChipplySignIn({ apiKey: FAKE_KEY, ...extra, fetch: api.fetchImpl, openSocket: cdpSocket().open, store: memStore() });
     await assert.rejects(m.start("t")); assert.equal(api.calls.length, 0);
   }
+});
+
+test("paid plans: Developer concurrency is recognised and uses its included time (no overage)", async () => {
+  const api = fakeApi({ concurrency: 25, minutes: 120 }); const sock = fakeSocket();
+  const r = await client(api, sock).smokeTest();
+  assert.equal(r.ok, true, JSON.stringify(r.steps));
+  assert.equal(r.plan.planName, "Developer"); assert.equal(r.plan.includedMinutes, 6000);
+  // The sign-in that the Free cap refused at 41 minutes is allowed on Developer.
+  const dev = signInApi({ minutes: 41, concurrency: 25 });
+  const { m } = mgr(dev, cdpSocket());
+  const out = await m.start("t");
+  assert.ok(out.takeover.url);
+  await m.disconnect("t").catch(() => undefined);
 });

@@ -18,13 +18,13 @@ const STORES = [
 ];
 const A = "tyler@example.test", B = "other-admin@example.test";
 
-function setup(opts: { minutesUsed?: number; isDeployment?: boolean } = {}) {
+function setup(opts: { minutesUsed?: number; isDeployment?: boolean; includedMinutes?: number; planName?: string } = {}) {
   let t = new Date("2026-12-05T15:00:00Z").getTime();
   const clock = { advance(ms: number) { t += ms; } };
   let rec: PilotRecord | null = null;
   const store = { async load() { return rec ? structuredClone(rec) : null; }, async save(r: PilotRecord) { rec = structuredClone(r); }, get raw() { return rec; } };
   let options = STORES.map(({ storeId, salesId, storeName }) => ({ storeId, salesId, storeName }));
-  const provider = createSyntheticPilotProvider({ stores: STORES, takeoverUrls: true, minutesUsed: opts.minutesUsed });
+  const provider = createSyntheticPilotProvider({ stores: STORES, takeoverUrls: true, minutesUsed: opts.minutesUsed, includedMinutes: opts.includedMinutes, planName: opts.planName });
   const events: string[] = [];
   const pilot = createChipplyReportPilot({
     provider, store, stores: async () => options, isDeployment: opts.isDeployment,
@@ -235,8 +235,16 @@ test("free-plan guard stops before any profile or session is created", async () 
   const { pilot, provider } = setup({ minutesUsed: 41 });
   await pilot.setEnabled(A, true);
   await pilot.giveConsent(A, { storeId: "syn-1001", salesId: "900101", acknowledged: true });
-  await assert.rejects(pilot.createProfile(A), /Not enough free browser time/);
+  await assert.rejects(pilot.createProfile(A), /Not enough browser time.*Free plan/);
   assert.ok(!provider.calls.some(c => c.op === "create_context"));
+});
+
+test("a paid plan's included time is used instead of the Free hour", async () => {
+  const { pilot, provider } = setup({ minutesUsed: 41, includedMinutes: 6000, planName: "Developer" });
+  await pilot.setEnabled(A, true);
+  await pilot.giveConsent(A, { storeId: "syn-1001", salesId: "900101", acknowledged: true });
+  await pilot.createProfile(A);
+  assert.ok(provider.calls.some(c => c.op === "create_context"));
 });
 
 test("events carry kinds only; the takeover link, notes and ids never reach logs or stored events", async () => {

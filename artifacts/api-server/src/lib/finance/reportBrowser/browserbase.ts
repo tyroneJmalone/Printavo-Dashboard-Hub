@@ -9,8 +9,9 @@
  * Confidentiality rules enforced before any browser is created:
  *  - recording and session logs off; captcha solving, stealth/verified and
  *    proxies off; no keep-alive; short timeout;
- *  - the free plan must be confirmed first (project concurrency equals the Free
- *    plan's documented 3, and usage is readable and below the free allocation);
+ *  - a known plan must be confirmed first (project concurrency matches the
+ *    Free, Developer or Startup plan, and usage is readable and below that
+ *    plan's included time, so a paid plan never runs into overage);
  *  - the API key, connect URL, signing key and live-view URLs are never
  *    returned, stored or logged. Only a short session reference is kept.
  */
@@ -20,6 +21,18 @@ export const BROWSERBASE_API = "https://api.browserbase.com";
 export const FREE_PLAN = { concurrency: 3, browserMinutesPerMonth: 60, maxSessionSeconds: 900 } as const;
 /** Leave headroom inside the free allocation. */
 export const FREE_MINUTES_STOP_AT = 50;
+/**
+ * Browserbase plans, recognised by the project's concurrency (the only plan
+ * signal the API exposes). Included browser hours from "Plans & pricing"
+ * (checked 2026-12-11): Free 1 h, Developer 100 h, Startup 500 h. The Hub stops
+ * before the included time runs out so a paid plan never goes into overage.
+ */
+export const PLAN_TIERS = [
+  { name: "Free", concurrency: 3, includedMinutes: 60, stopAt: FREE_MINUTES_STOP_AT },
+  { name: "Developer", concurrency: 25, includedMinutes: 6000, stopAt: 5700 },
+  { name: "Startup", concurrency: 100, includedMinutes: 30000, stopAt: 28500 },
+] as const;
+export type PlanTier = (typeof PLAN_TIERS)[number];
 export const SMOKE_TIMEOUT_SECONDS = 60;
 
 export const SAFE_BROWSER_SETTINGS = Object.freeze({
@@ -110,7 +123,7 @@ export interface SmokeResult {
   at: string;
   durationMs: number;
   steps: SmokeStep[];
-  plan: { confirmedFree: boolean; concurrency: number | null; browserMinutesUsed: number | null };
+  plan: { confirmedFree: boolean; planName?: string | null; includedMinutes?: number | null; concurrency: number | null; browserMinutesUsed: number | null };
   browserProduct: string | null;
   /** Last 6 characters of the Browserbase session id — enough to find it, nothing more. */
   sessionRef: string | null;
@@ -160,13 +173,14 @@ export function createBrowserbaseClient(deps: BrowserbaseDeps) {
     return (await res.json()) as T;
   }
 
-  /** Confirms the free plan and headroom without creating anything. */
-  async function checkFreePlan() {
+  /** Confirms a known plan and headroom inside its included time without creating anything. */
+  async function checkPlan() {
     const projects = await call<Array<{ id: string; concurrency: number }>>("GET", "/v1/projects");
     if (!Array.isArray(projects) || projects.length === 0) throw new ReportBrowserError("plan_unconfirmed", "No Browserbase project is visible to this key");
     const concurrency = Math.max(...projects.map(p => Number(p.concurrency)));
-    if (!projects.every(p => Number(p.concurrency) === FREE_PLAN.concurrency)) {
-      throw new ReportBrowserError("plan_unconfirmed", `Free plan not confirmed: project concurrency is ${concurrency}, the Free plan allows ${FREE_PLAN.concurrency}`);
+    const tier = PLAN_TIERS.find(t => projects.every(p => Number(p.concurrency) === t.concurrency));
+    if (!tier) {
+      throw new ReportBrowserError("plan_unconfirmed", `Browserbase plan not recognised: project concurrency is ${concurrency} (Free 3, Developer 25, Startup 100)`);
     }
     let minutes = 0;
     for (const p of projects) {
@@ -174,8 +188,8 @@ export function createBrowserbaseClient(deps: BrowserbaseDeps) {
       if (typeof u?.browserMinutes !== "number") throw new ReportBrowserError("plan_unconfirmed", "Browserbase usage could not be read");
       minutes += u.browserMinutes;
     }
-    if (minutes >= FREE_MINUTES_STOP_AT) throw new ReportBrowserError("free_allocation_low", `Free browser time is nearly used (${minutes} of ${FREE_PLAN.browserMinutesPerMonth} minutes)`);
-    return { projectIds: projects.map(p => p.id), concurrency, browserMinutesUsed: minutes };
+    if (minutes >= tier.stopAt) throw new ReportBrowserError("free_allocation_low", `Included browser time on the Browserbase ${tier.name} plan is nearly used (${minutes} of ${tier.includedMinutes} minutes)${tier.name === "Free" ? ". Browserbase still reports the Free plan for this API key" : ""}`);
+    return { projectIds: projects.map(p => p.id), concurrency, browserMinutesUsed: minutes, planName: tier.name, includedMinutes: tier.includedMinutes };
   }
 
   async function release(id: string) {
@@ -202,12 +216,12 @@ export function createBrowserbaseClient(deps: BrowserbaseDeps) {
     try { assertSafeSessionBody(body); step("confidentiality settings", true, "Recording, logs, captcha solving, stealth, proxies and keep-alive off"); }
     catch (e) { step("confidentiality settings", false, (e as Error).message); return finish(); }
 
-    let plan: Awaited<ReturnType<typeof checkFreePlan>>;
+    let plan: Awaited<ReturnType<typeof checkPlan>>;
     try {
-      plan = await checkFreePlan();
-      result.plan = { confirmedFree: true, concurrency: plan.concurrency, browserMinutesUsed: plan.browserMinutesUsed };
-      step("free plan", true, `Free plan confirmed (concurrency ${plan.concurrency}); ${plan.browserMinutesUsed} of ${FREE_PLAN.browserMinutesPerMonth} free minutes used`);
-    } catch (e) { step("free plan", false, (e as Error).message); return finish(); }
+      plan = await checkPlan();
+      result.plan = { confirmedFree: plan.planName === "Free", planName: plan.planName, includedMinutes: plan.includedMinutes, concurrency: plan.concurrency, browserMinutesUsed: plan.browserMinutesUsed };
+      step("plan", true, `${plan.planName} plan confirmed (concurrency ${plan.concurrency}); ${plan.browserMinutesUsed} of ${plan.includedMinutes} included minutes used`);
+    } catch (e) { step("plan", false, (e as Error).message); return finish(); }
 
     let session: { id: string; status: string; connectUrl?: string; projectId?: string };
     try {
@@ -263,7 +277,7 @@ export function createBrowserbaseClient(deps: BrowserbaseDeps) {
     return finish();
   }
 
-  return { checkFreePlan, smokeTest, release, request: call };
+  return { checkPlan, smokeTest, release, request: call };
 }
 
 async function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
