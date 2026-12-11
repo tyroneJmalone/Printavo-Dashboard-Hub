@@ -37,7 +37,7 @@ type Inspection = {
     storeMenu?: { links: Array<{ text: string; path: string | null; carriesThisId: boolean; carriesOtherId: boolean }>; textOnly: string[] };
     menuOpen?: { salesIdLabels: number; matches: number; blocked: string | null; clicked: boolean; attempted: boolean; destination: string | null; destinationVerified: boolean; reason: string };
   } | null;
-  parsed: { salesIds: string[]; storeName: string | null; status: string | null; finalizedAt: string | null; fundraisingTotal: string | null; notesFound: boolean } | null;
+  parsed: { salesIds: string[]; storeName: string | null; status: string | null; finalizedAt: string | null; fundraisingTotal: string | null; figures?: { orgFees: string | null; ccFees: string | null; lessFees: string | null; consistent: boolean | null }; notesFound: boolean } | null;
   salesReportSurvey?: { salesLinks: number; salesLinkPaths: string[]; exportMentions: number } | null;
   stop: Stop | null;
 };
@@ -496,6 +496,7 @@ function InspectionView(p: {
       {r.parsed && (
         <p className="text-xs text-slate-300">
           Read from page: Sales ID {r.parsed.salesIds.join(", ") || "none"} · store {r.parsed.storeName ?? "not found"} · status {r.parsed.status ?? "unknown"}{r.parsed.finalizedAt ? ` ${r.parsed.finalizedAt}` : ""} · fundraising {r.parsed.fundraisingTotal ? `$${r.parsed.fundraisingTotal}` : "not read"} · PROFIT CHECK notes {r.parsed.notesFound ? "found" : "not found"}
+          {r.parsed.figures && (r.parsed.figures.ccFees || r.parsed.figures.lessFees) && <span data-testid="text-pilot-fees"> · organization fees {r.parsed.figures.orgFees ? `$${r.parsed.figures.orgFees}` : "not read"} · card fees {r.parsed.figures.ccFees ? `$${r.parsed.figures.ccFees}` : "not read"} · less fees {r.parsed.figures.lessFees ? `$${r.parsed.figures.lessFees}` : "not read"}{r.parsed.figures.consistent === false ? " · figures do not add up, total not trusted" : r.parsed.figures.consistent ? " · figures add up" : ""}</span>}
         </p>
       )}
       <Lines label="Headings" lines={r.headings} />

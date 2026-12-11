@@ -592,6 +592,8 @@ export interface ParsedReport {
   status: "finalized" | "draft" | null;
   finalizedAt: string | null;
   fundraisingTotal: string | null;
+  /** Other labeled figures from the Fundraising page (label line followed by an amount line). */
+  figures: { orgFees: string | null; ccFees: string | null; lessFees: string | null; consistent: boolean | null };
   payeeNotes: string | null;
   accountMarkerSeen: boolean | null;
 }
@@ -617,7 +619,28 @@ export function parseReport(report: PageRead, summary: PageRead | null, expect: 
     if (!/fundrais/i.test(l)) continue;
     const m = l.match(MONEY); if (m) totals.add(`${m[1].replace(/,/g, "")}.${m[2]}`);
   }
-  const fundraisingTotal = totals.size === 1 ? [...totals][0] : null;
+  // Chipply's live layout (2026-12-11): each label sits on its own line with the
+  // amount alone on the next line ("Fundraising" / "$668.85"), and the Sales ID
+  // shows as "Sale Order" / "553498". Only exact labels count.
+  const MONEY_ONLY = /^\$\s?(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})$/;
+  const pairs = new Map<string, Set<string>>();
+  for (let i = 0; i + 1 < lines.length; i++) {
+    const label = norm(lines[i]), next = lines[i + 1].replace(/\s+/g, " ").trim();
+    if (label === "sale order" && /^\d{5,7}$/.test(next)) salesIds.add(next);
+    const m = next.match(MONEY_ONLY);
+    if (m) { const v = `${m[1].replace(/,/g, "")}.${m[2]}`; pairs.set(label, (pairs.get(label) ?? new Set()).add(v)); }
+  }
+  const one = (label: string) => { const v = pairs.get(label); return v && v.size === 1 ? [...v][0] : null; };
+  for (const v of pairs.get("fundraising") ?? []) totals.add(v);
+  const orgFees = one("organization fees"), ccFees = one("cc processing fees on fundraising"), lessFees = one("fundraising less fees");
+  const cents = (v: string | null) => (v === null ? null : Math.round(Number(v) * 100));
+  let fundraisingTotal = totals.size === 1 ? [...totals][0] : null;
+  let consistent: boolean | null = null;
+  if (fundraisingTotal && lessFees) {
+    // Fundraising − Organization Fees − CC fees must equal "Fundraising less Fees"; otherwise the total is not trusted.
+    consistent = cents(fundraisingTotal)! - (cents(orgFees) ?? 0) - (cents(ccFees) ?? 0) === cents(lessFees);
+    if (!consistent) fundraisingTotal = null;
+  }
 
   const notesFrom = (p: PageRead | null) => {
     if (!p) return null;
@@ -630,7 +653,7 @@ export function parseReport(report: PageRead, summary: PageRead | null, expect: 
   const marker = expect.accountMarker ? norm(expect.accountMarker) : null;
   const accountMarkerSeen = marker ? [...report.headings, ...report.lines.slice(0, 40)].some(l => norm(l).includes(marker)) : null;
 
-  return { salesIds: [...salesIds], storeName, status, finalizedAt, fundraisingTotal, payeeNotes, accountMarkerSeen };
+  return { salesIds: [...salesIds], storeName, status, finalizedAt, fundraisingTotal, figures: { orgFees, ccFees, lessFees, consistent }, payeeNotes, accountMarkerSeen };
 }
 
 export function toSnapshot(chain: string[], report: PageRead, parsed: ParsedReport): PageSnapshot {
@@ -681,7 +704,7 @@ export interface Inspection {
       destination: string | null; destinationVerified: boolean;
     };
   } | null;
-  parsed: { salesIds: string[]; storeName: string | null; status: string | null; finalizedAt: string | null; fundraisingTotal: string | null; notesFound: boolean } | null;
+  parsed: { salesIds: string[]; storeName: string | null; status: string | null; finalizedAt: string | null; fundraisingTotal: string | null; figures?: ParsedReport["figures"]; notesFound: boolean } | null;
   /**
    * Read-only survey for the future Sales Report download step (nothing is
    * clicked or downloaded): counts only, from pages the walk already read.
@@ -739,7 +762,7 @@ export function buildInspection(input: {
     salesReportSurvey: input.salesReportSurvey ?? null,
     parsed: input.parsed ? {
       salesIds: input.parsed.salesIds, storeName: input.parsed.storeName ? clean(input.parsed.storeName, 120) : null,
-      status: input.parsed.status, finalizedAt: input.parsed.finalizedAt, fundraisingTotal: input.parsed.fundraisingTotal,
+      status: input.parsed.status, finalizedAt: input.parsed.finalizedAt, fundraisingTotal: input.parsed.fundraisingTotal, figures: input.parsed.figures,
       notesFound: !!input.parsed.payeeNotes,
     } : null,
     stop: input.stop,

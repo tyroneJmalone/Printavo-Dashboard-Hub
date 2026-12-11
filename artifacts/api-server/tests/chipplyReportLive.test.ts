@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { CdpSocket } from "../src/lib/finance/reportBrowser/browserbase";
 import { createLiveChipplyReportProvider } from "../src/lib/finance/reportBrowser/chipplyReportLive";
-import { checkSelectionDestination, checkStorePageDestination, isStoreOpenScript, storeOpenScript, isMenuOpenScript, fundraisingMenuScript, checkFundraisingDestination, surveyStoreMenu, isResultSelectScript, SELECTABLE_RESULT_CONTROLS, resultSelectScript, selectionAllowedVerdict } from "../src/lib/finance/reportBrowser/chipplyReportPage";
+import { parseReport, checkSelectionDestination, checkStorePageDestination, isStoreOpenScript, storeOpenScript, isMenuOpenScript, fundraisingMenuScript, checkFundraisingDestination, surveyStoreMenu, isResultSelectScript, SELECTABLE_RESULT_CONTROLS, resultSelectScript, selectionAllowedVerdict } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { describeUrl, FOCUS_SEARCH_SCRIPT, isResultDiagnosticsScript, planHop, resultDiagnosticsScript, resultSelectionVerdict, sanitizeResultDiagnostics, READ_PAGE_SCRIPT, READY_SCRIPT, sanitizeSearchDiagnostics, searchBlocker, type PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { createChipplyReportPilot, type PilotRecord } from "../src/lib/finance/reportBrowser/chipplyReportPilot";
 import { createSyntheticPilotProvider } from "../src/lib/finance/reportBrowser/chipplyReportProvider";
@@ -1136,4 +1136,21 @@ test("menu script: another store's label, two Fundraising items, or a form contr
   assert.equal(ctl.d.blocked, "item-is-form-control"); assert.deepEqual(ctl.clicks, []);
   const off = runMenu(`<p>Sales ID: ${SID}</p><a href="https://evil.example/x">Fundraising</a>`);
   assert.equal(off.d.blocked, "link-off-site");
+});
+
+// Real layout from the live run (2026-12-11): labels and amounts on separate lines; Sales ID as "Sale Order" / digits.
+test("parseReport: reads Chipply's separate-line layout and cross-checks the fee arithmetic", () => {
+  const lines = ["Fundraising Report", "Reports", "Account Summary", "Fundraising", "Data Export", "Include CC Processing Fees on Fundraising", "Fundraising Report for", "Fuel Summer",
+    "Sale Order", "553498", "Organization", "Fuel Personal Training", "Fundraising", "Fundraising", "$668.85", "Organization Fees", "$0.00",
+    "CC Processing Fees on Fundraising", "$16.92", "Fundraising less Fees", "$651.93", "Product ReportVendor Name Style Product Name Total Purchased Total Sale Total Cost Total Fundraising",
+    "SanMar DT153 District ® Women's Perfect Tri ® Muscle Tank 13 $325.00 $195.00 $130.00"];
+  const p = page(FUND, { title: "", headings: [], lines, links: [] });
+  const r = parseReport(p, null, { storeName: "Fuel Summer", accountMarker: null });
+  assert.deepEqual(r.salesIds, ["553498"]);
+  assert.equal(r.fundraisingTotal, "668.85");
+  assert.deepEqual(r.figures, { orgFees: "0.00", ccFees: "16.92", lessFees: "651.93", consistent: true });
+  const bad = parseReport(page(FUND, { title: "", headings: [], lines: lines.map(l => l === "$651.93" ? "$650.00" : l), links: [] }), null, { storeName: "Fuel Summer", accountMarker: null });
+  assert.equal(bad.fundraisingTotal, null, "figures that do not add up are not trusted");
+  const two = parseReport(page(FUND, { title: "", headings: [], lines: [...lines, "Sale Order", "777777"], links: [] }), null, { storeName: "Fuel Summer", accountMarker: null });
+  assert.equal(two.salesIds.length, 2, "a second store number is kept so the check stops as ambiguous");
 });
