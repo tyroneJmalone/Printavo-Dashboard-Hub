@@ -26,7 +26,7 @@ export const CHECK_NOTES_FORMAT = [
   "Check payee: <legal payee name>",
   "Print on check: <name printed on the check>   (optional; defaults to the payee)",
   "Mail check to: <street>, [<suite>,] <city>, <ST> <ZIP>",
-  "Report finalized: <YYYY-MM-DD>",
+  "Report finalized: Complete   (a date is also accepted, never required)",
   "Org fee verified: <exact organization fee from the sales report>   (only when the report has a fee)",
 ] as const;
 
@@ -90,7 +90,10 @@ const money = (v: string | null) => (v == null ? null : (toCents(String(v)) === 
 
 export function candidateFromStore(row: HubStoreRow, prior: ChipplyCheckCandidate["priorChecks"]): ChipplyCheckCandidate {
   const n = parseCheckNotes(row.notes);
-  const finalized = n.finalized && /^\d{4}-\d{2}-\d{2}$/.test(n.finalized) ? n.finalized : null;
+  // "Complete" (or an older dated entry) marks the store ready; no date is required or invented.
+  const isDate = !!n.finalized && /^\d{4}-\d{2}-\d{2}$/.test(n.finalized);
+  const complete = isDate || (!!n.finalized && /^complete$/i.test(n.finalized.trim()));
+  const finalized = isDate ? n.finalized! : null;
   const fundraising = money(row.fundraising);
   // A report exists only when the SalesReport CSV was imported (order total is CSV-only);
   // the close email's fundraising figure alone is never a payout.
@@ -116,7 +119,7 @@ export function candidateFromStore(row: HubStoreRow, prior: ChipplyCheckCandidat
     labeledBy: null,
     chipplyStoreId: row.id,
     report: hasReport ? {
-      status: finalized ? "finalized" : "draft",
+      status: complete ? "finalized" : "draft",
       finalizedAt: finalized,
       fundraisingTotal: fundraising!,
       orgFees,

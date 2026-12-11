@@ -208,6 +208,9 @@ test("hub source: org fee is verified only when the Notes line matches the repor
   assert.ok(buildDraft(wrong, { bankAccountName: "Checking", expenseAccountName: "Miscellaneous" }).holds.some(h => h.code === "org_fee_unverified"));
   const unlabeled = candidateFromStore({ ...ROW, notes: ROW.notes!.replace("Check status: ready", "") }, []);
   assert.equal(unlabeled.label, null);
+  const complete = candidateFromStore({ ...ROW, notes: ROW.notes!.replace("Report finalized: 2026-12-01", "Report finalized: Complete") }, []);
+  assert.equal(complete.report?.status, "finalized"); assert.equal(complete.report?.finalizedAt, null, "no Complete date is invented");
+  assert.ok(!buildDraft(complete, { bankAccountName: "Checking", expenseAccountName: "Miscellaneous" }).holds.some(h => h.code === "report_not_finalized"), "Complete alone is ready to run");
   const draftReport = candidateFromStore({ ...ROW, notes: ROW.notes!.replace("Report finalized: 2026-12-01", "") }, []);
   assert.ok(buildDraft(draftReport, { bankAccountName: "Checking", expenseAccountName: "Miscellaneous" }).holds.some(h => h.code === "report_not_finalized"));
 });

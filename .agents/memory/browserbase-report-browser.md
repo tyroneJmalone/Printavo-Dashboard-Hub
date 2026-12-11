@@ -56,7 +56,8 @@ Tyler's screen recording (2026-12-11) shows the staff path: search option → On
 - Chipply's Fundraising page first renders EMPTY ($0.00 placeholders, no Sale Order number) then fills; "has a $ amount" is not a loaded signal. Wait for "Sale Order" + this exact ID.
 - Tyler dropped the dealer/account-name approval check (Chipply never displays it); account trust = his saved sign-in + exact ID/store/Complete match.
 
-## Check amount (Tyler, 2026-12-11)
-- Checks pay Chipply's full "Fundraising" total, NOT "Fundraising less Fees". Fee lines are read only for the consistency check.
-**Why:** Tyler's explicit choice after the first live draft (Fuel Summer).
-**How to apply:** never switch the draft amount to the net-of-fees figure without asking.
+## Check amount & Complete (Tyler, 2026-12-11)
+- Check = Fundraising − Organization Fees (when any). NEVER deduct Chipply fees or card fees. Unreadable org-fee line = stop, never assume 0.
+- Store says "Complete" = ready to run; no Complete date is needed or invented (engine no longer requires finalizedAt).
+**Why:** Tyler's explicit rules after the first live draft.
+**How to apply:** every check-amount path (pilot, CSV/notes source, Data Export) must follow both rules.

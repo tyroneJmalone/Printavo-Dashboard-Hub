@@ -59,7 +59,7 @@ export interface DraftReference {
   salesId: string;
   storeName: string;
   source: { kind: "chipply_fundraising_report"; host: string; mode: "synthetic" | "live"; fetchedAt: string; fetchSessionRef: string; path: string | null; pathApprovedBy: string | null };
-  report: { title: string; status: "finalized"; finalizedAt: string | null; fundraisingTotal: string };
+  report: { title: string; status: "finalized"; finalizedAt: string | null; fundraisingTotal: string; orgFees?: string; checkAmount?: string };
   payeeNotes: ReportFacts["payeeNotes"];
   closeEmailAmountUsed: false;
   staffReviewRequired: true;
@@ -498,7 +498,7 @@ export function createChipplyReportPilot(deps: PilotDeps) {
                   path: res.inspection.steps.length ? res.inspection.steps[res.inspection.steps.length - 1].page : null,
                   pathApprovedBy: approval ? `${approval.by} ${approval.at}` : null,
                 },
-                report: { title: f.reportTitle, status: "finalized", finalizedAt: f.finalizedAt, fundraisingTotal: f.fundraisingTotal },
+                report: { title: f.reportTitle, status: "finalized", finalizedAt: f.finalizedAt, fundraisingTotal: f.fundraisingTotal, orgFees: f.orgFees, checkAmount: f.checkAmount },
                 payeeNotes: f.payeeNotes, closeEmailAmountUsed: false, staffReviewRequired: true, paymentStaged: false,
               },
             };

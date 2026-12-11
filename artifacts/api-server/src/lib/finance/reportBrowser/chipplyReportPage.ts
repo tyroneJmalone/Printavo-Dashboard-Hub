@@ -676,7 +676,7 @@ export function toSnapshot(chain: string[], report: PageRead, parsed: ParsedRepo
     kind: classify(report) === "login" ? "login" : classify(report) === "challenge" ? "challenge" : onReportPath && titled ? "fundraising_report" : "other",
     salesIds: parsed.salesIds, storeName: parsed.storeName,
     reportTitle: onReportPath && titled ? "Fundraising Report" : null,
-    status: parsed.status, finalizedAt: parsed.finalizedAt, fundraisingTotal: parsed.fundraisingTotal, payeeNotes: parsed.payeeNotes,
+    status: parsed.status, finalizedAt: parsed.finalizedAt, fundraisingTotal: parsed.fundraisingTotal, orgFees: parsed.figures.orgFees, payeeNotes: parsed.payeeNotes,
     urlEventId: eventIdOf(report.url), accountMarkerSeen: parsed.accountMarkerSeen,
   };
 }

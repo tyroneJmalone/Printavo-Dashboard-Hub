@@ -6,11 +6,11 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
-### Dec 11 — First live Chipply check draft, and which amount the check pays (decision)
+### Dec 11 — First live Chipply check draft, and the check-amount rule (decision)
 
-- **What happened:** the browser pilot opened a fresh session, followed Tyler's approved path (search → pick store → open store → Fundraising menu), and read Fuel Summer (Sales ID 553498) straight from Chipply. It saved a check draft for $668.85, status Complete. Nothing was paid, staged or changed in Chipply, and the draft still needs staff review.
-- **Decision (Tyler):** the check pays Chipply's full **"Fundraising"** total ($668.85 here), not "Fundraising less Fees" ($651.93, which subtracts $16.92 in card fees). The pilot still reads the fee lines, and it only trusts the total when Fundraising − organization fees − card fees equals "less Fees".
-- **Still open:** Chipply shows no date for "Complete". The weekly check run holds drafts without a finalized date, so we need to decide where that date comes from before real checks run.
+- **What happened:** the browser pilot opened a fresh session and followed Tyler's approved path (search → pick store → open store → Fundraising menu). It read Fuel Summer (Sales ID 553498) straight from Chipply and saved a check draft. Nothing was paid, staged or changed in Chipply, and staff review is still required.
+- **Decision (Tyler):** the check amount is the Fundraising total minus **Organization Fees only**, when there are any. Chipply fees and card fees are **never** deducted. For Fuel Summer that is $668.85 − $0.00 = $668.85. If the Organization Fees line can't be read, the read stops; it never guesses that the fee is zero.
+- **Decision (Tyler):** if the store says **Complete**, it is ready to run. No Complete date needs to be recorded, and the weekly check run no longer holds drafts that have no date. On a store's Hub notes, the line "Report finalized: Complete" is now enough; an older dated line still works.
 
 ### Dec 11 — Chipply store-open test: the store page opened; its menu has no links
 

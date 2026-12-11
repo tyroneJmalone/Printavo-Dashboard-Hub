@@ -41,7 +41,7 @@ function site(over: { root?: Partial<PageRead>; report?: Partial<PageRead>; repo
     }),
     [fund]: page(fund, {
       title: "Fundraising", headings: ["Mint Printworks", STORE, "Fundraising Report"],
-      lines: ["Mint Printworks", STORE, `Sales ID: ${SID}`, "Status: Finalized 11/22/2026", "Total Fundraising $1,234.50", "PROFIT CHECK", "Make check payable to Lincoln Boosters"],
+      lines: ["Mint Printworks", STORE, `Sales ID: ${SID}`, "Status: Finalized 11/22/2026", "Total Fundraising $1,234.50", "Organization Fees", "$0.00", "PROFIT CHECK", "Make check payable to Lincoln Boosters"],
       ...over.report,
     }),
   };

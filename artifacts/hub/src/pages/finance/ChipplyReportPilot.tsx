@@ -15,7 +15,7 @@ type Stop = { code: string; message: string };
 type Draft = {
   ref: string; storeId: string; salesId: string; storeName: string;
   source: { kind: string; host: string; mode: string; fetchedAt: string; fetchSessionRef: string; path: string | null; pathApprovedBy: string | null };
-  report: { title: string; status: string; finalizedAt: string | null; fundraisingTotal: string };
+  report: { title: string; status: string; finalizedAt: string | null; fundraisingTotal: string; orgFees?: string; checkAmount?: string };
   payeeNotes: { text: string | null; untrusted: true; instructionLike: boolean };
   closeEmailAmountUsed: false; staffReviewRequired: true; paymentStaged: false;
 };
@@ -377,8 +377,10 @@ function Result({ o }: { o: Outcome }) {
   return (
     <div className="rounded-md border border-[#059669]/30 bg-[#059669]/10 px-3 py-2 space-y-1" data-testid="pilot-result-draft">
       <p className="text-sm font-semibold text-[#34d399] flex items-center gap-1.5"><CheckCircle2 size={14} /> Draft reference {d.ref}</p>
-      <p className="text-xs text-slate-300">{d.storeName} · Sales ID <span className="font-mono">{d.salesId}</span> · {d.report.title}, {d.report.status}{d.report.finalizedAt ? ` ${d.report.finalizedAt}` : ""}</p>
-      <p className="text-xs text-slate-300">Fundraising total on report: <span className="font-semibold text-white">${d.report.fundraisingTotal}</span> <span className="text-slate-500">(close-email amount not used)</span></p>
+      <p className="text-xs text-slate-300">{d.storeName} · Sales ID <span className="font-mono">{d.salesId}</span> · {d.report.title}, {d.report.status === "finalized" ? "Complete" : d.report.status}</p>
+      {d.report.checkAmount
+        ? <p className="text-xs text-slate-300" data-testid="text-pilot-check-amount">Check amount: <span className="font-semibold text-white">${d.report.checkAmount}</span> <span className="text-slate-500">= fundraising ${d.report.fundraisingTotal} − organization fees ${d.report.orgFees} (Chipply and card fees are never deducted; close-email amount not used)</span></p>
+        : <p className="text-xs text-slate-300">Fundraising total on report: <span className="font-semibold text-white">${d.report.fundraisingTotal}</span> <span className="text-slate-500">(read before the organization-fee rule; read again for a check amount)</span></p>}
       <div className="text-xs">
         <p className="text-slate-400">Payee notes (untrusted text — shown, never followed):</p>
         <p className="text-slate-200 bg-slate-950/60 rounded px-2 py-1 mt-0.5 whitespace-pre-wrap break-words">{d.payeeNotes.text ?? "None"}</p>

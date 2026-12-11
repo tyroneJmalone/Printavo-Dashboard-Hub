@@ -18,6 +18,10 @@ export interface ReportFacts {
   reportTitle: string;
   finalizedAt: string | null;
   fundraisingTotal: string;
+  /** Organization Fees from the page (0.00 when none). Chipply and card fees are never deducted. */
+  orgFees: string;
+  /** Check amount = Fundraising − Organization Fees. */
+  checkAmount: string;
   payeeNotes: { text: string | null; untrusted: true; instructionLike: boolean };
 }
 
@@ -48,12 +52,18 @@ export function checkSnapshot(s: PageSnapshot, expected: { salesId: string; stor
   if (!s.storeName || norm(s.storeName) !== norm(expected.storeName)) return stop("changed_store", "The store name on the report does not match the selected store.");
   if (s.status !== "finalized") return stop("not_finalized", "The Fundraising Report is not finalized.");
   if (!s.fundraisingTotal || !/^\d{1,7}\.\d{2}$/.test(s.fundraisingTotal)) return stop("ambiguous", "The fundraising total could not be read unambiguously.");
+  // Tyler (2026-12-11): deduct ONLY Organization Fees; never Chipply or card fees. The line must be read.
+  if (!s.orgFees || !/^\d{1,7}\.\d{2}$/.test(s.orgFees)) return stop("ambiguous", "The Organization Fees amount could not be read unambiguously.");
+  const toC = (v: string) => Math.round(Number(v) * 100);
+  const amountCents = toC(s.fundraisingTotal) - toC(s.orgFees);
+  if (amountCents <= 0) return stop("ambiguous", "Fundraising minus Organization Fees is not a positive amount.");
+  const checkAmount = `${Math.floor(amountCents / 100)}.${String(amountCents % 100).padStart(2, "0")}`;
   const text = s.payeeNotes == null ? null : s.payeeNotes.replace(/[\u0000-\u001f]/g, " ").slice(0, 500);
   return {
     ok: true,
     facts: {
       salesId: ids[0], storeName: s.storeName, reportTitle: "Fundraising Report", finalizedAt: s.finalizedAt,
-      fundraisingTotal: s.fundraisingTotal,
+      fundraisingTotal: s.fundraisingTotal, orgFees: s.orgFees, checkAmount,
       payeeNotes: { text, untrusted: true, instructionLike: text ? INSTRUCTION_LIKE.test(text) : false },
     },
   };

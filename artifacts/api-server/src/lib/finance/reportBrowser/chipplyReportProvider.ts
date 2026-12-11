@@ -64,6 +64,8 @@ export interface PageSnapshot {
   status: "finalized" | "draft" | null;
   finalizedAt: string | null;
   fundraisingTotal: string | null;
+  /** "Organization Fees" figure read from the page (the only deduction ever made). */
+  orgFees?: string | null;
   payeeNotes: string | null;
   /** The site's own eventid on the final page address (live runs). */
   urlEventId?: string | null;
@@ -233,7 +235,7 @@ export function createSyntheticPilotProvider(opts: {
       if (scenario === "provider_policy") throw new ReportBrowserError("provider_policy", "The browser provider refused the session (policy or plan limit)", 502);
       const base: PageSnapshot = {
         finalUrl: url, redirectChain: [url], kind: "fundraising_report", salesIds: [salesId], storeName: null,
-        reportTitle: "Fundraising Report", status: "finalized", finalizedAt: null, fundraisingTotal: null, payeeNotes: null,
+        reportTitle: "Fundraising Report", status: "finalized", finalizedAt: null, fundraisingTotal: null, orgFees: "0.00", payeeNotes: null,
       };
       const ctx = contexts.get(contextId);
       if (!ctx?.saved || scenario === "login_challenge") {

@@ -260,17 +260,22 @@ test("events carry kinds only; the takeover link, notes and ids never reach logs
 test("snapshot checks reject look-alike domains, http and non-report pages", () => {
   const ok: PageSnapshot = {
     finalUrl: "https://manage.chipply.com/r/1", redirectChain: [], kind: "fundraising_report", salesIds: ["900101"], storeName: "S",
-    reportTitle: "Fundraising Report", status: "finalized", finalizedAt: null, fundraisingTotal: "10.00", payeeNotes: null,
+    reportTitle: "Fundraising Report", status: "finalized", finalizedAt: null, fundraisingTotal: "10.00", orgFees: "0.00", payeeNotes: null,
   };
   const exp = { salesId: "900101", storeName: "S" };
   assert.equal(checkSnapshot(ok, exp).ok, true);
+  // Only Organization Fees are ever deducted (Tyler, 2026-12-11); Chipply/card fees never are.
+  const fee = checkSnapshot({ ...ok, fundraisingTotal: "668.85", orgFees: "25.50" }, exp);
+  assert.ok(fee.ok && fee.facts.checkAmount === "643.35" && fee.facts.orgFees === "25.50");
+  const none = checkSnapshot({ ...ok, fundraisingTotal: "668.85" }, exp);
+  assert.ok(none.ok && none.facts.checkAmount === "668.85", "no Complete date needed; zero org fees pay the full total");
   for (const u of ["https://manage.chipply.com.evil.example/x", "http://manage.chipply.com/x", "https://chipply.com/x", "javascript:alert(1)"]) {
     const r = checkSnapshot({ ...ok, finalUrl: u }, exp);
     assert.equal(r.ok, false, u); if (!r.ok) assert.equal(r.stop.code, "unapproved_redirect");
   }
   for (const [patch, code] of [
     [{ kind: "challenge" }, "login_challenge"], [{ reportTitle: "Sales Report" }, "missing_report"], [{ kind: "other" }, "missing_report"],
-    [{ fundraisingTotal: "$1,250" }, "ambiguous"], [{ salesIds: [] }, "ambiguous"], [{ salesIds: ["900102"] }, "changed_store"],
+    [{ fundraisingTotal: "$1,250" }, "ambiguous"], [{ orgFees: null }, "ambiguous"], [{ orgFees: "10.00" }, "ambiguous"], [{ salesIds: [] }, "ambiguous"], [{ salesIds: ["900102"] }, "changed_store"],
   ] as const) {
     const r = checkSnapshot({ ...ok, ...patch } as PageSnapshot, exp);
     assert.equal(r.ok, false); if (!r.ok) assert.equal(r.stop.code, code, JSON.stringify(patch));
