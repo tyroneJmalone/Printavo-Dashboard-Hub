@@ -61,3 +61,8 @@ Tyler's screen recording (2026-12-11) shows the staff path: search option → On
 - Store says "Complete" = ready to run; no Complete date is needed or invented (engine no longer requires finalizedAt).
 **Why:** Tyler's explicit rules after the first live draft.
 **How to apply:** every check-amount path (pilot, CSV/notes source, Data Export) must follow both rules.
+
+## Test store (Tyler, 2026-12-11)
+- All Chipply check testing from here on uses GCCSA Fall '26 (Sales ID 643571), NOT Fuel Summer.
+**Why:** the user asked.
+**How to apply:** live-Hub check rehearsal and any further pilot reads target GCCSA; GCCSA exists only in the production Hub DB (not dev).

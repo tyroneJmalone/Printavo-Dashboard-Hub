@@ -6,6 +6,12 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 11 — Chipply check testing switches to GCCSA Fall '26 (decision)
+
+- From here on, testing for the first real Chipply check uses **GCCSA Fall '26 (Sales ID 643571)** instead of Fuel Summer.
+- In the live Hub, GCCSA currently has only the close-email figure ($316.00), which is never used as a payout. It still needs its Chipply Sales Report CSV (order total and organization fee), the check Notes lines, account choices in Settings, and the live-write switch before a check can be written.
+- GCCSA is not in the development copy of the Hub, so the development-only Chipply page reader can't be pointed at it without importing it there first. That isn't needed to write the check.
+
 ### Dec 11 — First live Chipply check draft, and the check-amount rule (decision)
 
 - **What happened:** the browser pilot opened a fresh session and followed Tyler's approved path (search → pick store → open store → Fundraising menu). It read Fuel Summer (Sales ID 553498) straight from Chipply and saved a check draft. Nothing was paid, staged or changed in Chipply, and staff review is still required.
