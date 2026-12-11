@@ -50,7 +50,7 @@ type PilotStatus = {
   mode: "synthetic" | "live"; liveAvailable: boolean; liveBlockedReason: string | null;
   history: Outcome[];
   inspection: { at: string; by: string; salesId: string; fetchSessionRef: string | null; result: Inspection } | null;
-  approval: { by: string; at: string; salesId: string; accountMarker: string; inspectionAt: string; usedSearch?: boolean } | null;
+  approval: { by: string; at: string; salesId: string; accountMarker: string | null; inspectionAt: string; usedSearch?: boolean } | null;
   inspectionRequired: boolean;
   searchStep?: { label: string; controlLabel?: string; allowed: boolean; at: string | null; description: string } | null;
   selectStep?: { allowed: boolean; at: string | null; requiresSearchStep: boolean; openReport?: boolean; openStore?: boolean; openMenu?: boolean; description: string } | null;
@@ -506,16 +506,14 @@ function InspectionView(p: {
       {r.reportLines && r.reportLines.length > 0 && <Lines label="Fundraising page layout (labels and amounts, in order)" lines={r.reportLines} />}
       <Lines label="Notes lines" lines={r.notesLines} />
       {p.approval ? (
-        <p className="text-xs text-[#34d399] flex items-center gap-1"><CheckCircle2 size={12} /> Approved by {p.approval.by} {when(p.approval.at)} · dealer/account text required on every read: “{p.approval.accountMarker}”{p.approval.usedSearch ? " · via the same one search step" : ""}</p>
+        <p className="text-xs text-[#34d399] flex items-center gap-1"><CheckCircle2 size={12} /> Approved by {p.approval.by} {when(p.approval.at)}{p.approval.accountMarker ? ` · dealer/account text required on every read: “${p.approval.accountMarker}”` : ""}{p.approval.usedSearch ? " · via the same one search step" : ""}</p>
       ) : approvable && p.mine ? (
         <div className="space-y-1.5">
-          <input value={p.marker} onChange={e => p.setMarker(e.target.value)} placeholder="Dealer/account name exactly as shown above"
-            className="bg-slate-950 border border-slate-700 rounded-md px-2 py-1 text-sm text-white w-full" data-testid="input-pilot-account-marker" />
           <label className="flex gap-2 text-xs text-slate-300">
             <input type="checkbox" checked={p.ack} onChange={e => p.setAck(e.target.checked)} className="mt-0.5" data-testid="checkbox-pilot-approve" />
-            This is Mint's Chipply account and the Fundraising page for exactly Sales ID {p.ins.salesId}. Later reads must see the same dealer/account text.
+            This is Mint's Chipply account (my own saved sign-in) and the Fundraising page for exactly Sales ID {p.ins.salesId}. Later reads must match the same Sales ID, store name and Complete status.
           </label>
-          <Button size="sm" disabled={p.busy || !p.ack || p.marker.trim().length < 3} onClick={p.onApprove} className="bg-[#059669] hover:bg-[#047857] text-white" data-testid="button-pilot-approve">
+          <Button size="sm" disabled={p.busy || !p.ack} onClick={p.onApprove} className="bg-[#059669] hover:bg-[#047857] text-white" data-testid="button-pilot-approve">
             Approve inspection
           </Button>
         </div>

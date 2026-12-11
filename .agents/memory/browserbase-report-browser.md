@@ -54,3 +54,4 @@ Tyler's screen recording (2026-12-11) shows the staff path: search option → On
 - Tyler: "Complete" under the store's own name = final/ready to pay. No date shown → finalizedAt null (never invent). Note the production checks engine still holds when finalizedAt is null.
 - **Why:** Tyler's explicit decision; fail-closed reading policy.
 - Chipply's Fundraising page first renders EMPTY ($0.00 placeholders, no Sale Order number) then fills; "has a $ amount" is not a loaded signal. Wait for "Sale Order" + this exact ID.
+- Tyler dropped the dealer/account-name approval check (Chipply never displays it); account trust = his saved sign-in + exact ID/store/Complete match.

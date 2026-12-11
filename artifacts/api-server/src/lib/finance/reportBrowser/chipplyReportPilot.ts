@@ -71,7 +71,7 @@ export type FetchOutcome =
   | { ok: false; at: string; salesId: string; stop: Stop; fetchSessionRef: string | null };
 
 export interface InspectionRecord { at: string; by: string; salesId: string; fetchSessionRef: string | null; result: Inspection }
-export interface PathApproval { by: string; at: string; salesId: string; accountMarker: string; inspectionAt: string; usedSearch?: boolean; usedSelect?: boolean; usedStoreOpen?: boolean; usedMenuOpen?: boolean }
+export interface PathApproval { by: string; at: string; salesId: string; /** Always null for new approvals: Chipply pages show no dealer/account name (Tyler, 2026-12-11). */ accountMarker: string | null; inspectionAt: string; usedSearch?: boolean; usedSelect?: boolean; usedStoreOpen?: boolean; usedMenuOpen?: boolean }
 
 export interface PilotRecord {
   mode?: "synthetic" | "live";
@@ -485,7 +485,7 @@ export function createChipplyReportPilot(deps: PilotDeps) {
         let outcome: FetchOutcome;
         if (!res.snapshot) outcome = fail(res.inspection.stop ?? { code: "path_not_verified", message: "The Fundraising page was not reached. Stopped." });
         else {
-          const checked = checkSnapshot(res.snapshot, { salesId, storeName: consent.storeName, requireAccount: live });
+          const checked = checkSnapshot(res.snapshot, { salesId, storeName: consent.storeName, requireAccount: live && !!approval?.accountMarker });
           if (!checked.ok) outcome = fail(checked.stop);
           else {
             const f = checked.facts;
@@ -538,10 +538,10 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       if (!res.parsed || res.parsed.salesIds.length !== 1 || res.parsed.salesIds[0] !== consent.salesId) {
         throw err("inspection_identity", "The inspection did not show exactly this Sales ID on the page; it cannot be approved");
       }
-      const marker = typeof input.accountMarker === "string" ? input.accountMarker.trim() : "";
-      if (marker.length < 3 || marker.length > 80) throw err("bad_marker", "Type the dealer/account name exactly as shown on the page (3–80 characters)", 400);
-      const seen = [...res.headings, ...res.topLines].some(l => normText(l).includes(normText(marker)));
-      if (!seen) throw err("marker_not_seen", "That dealer/account text does not appear in what the inspection saw", 400);
+      // Tyler (2026-12-11): no dealer/account-name check. Chipply pages never show the
+      // account name; the account is established by the admin's own saved sign-in, and
+      // every read must still match the exact Sales ID, store name and Complete status.
+      const marker = null;
       r.approval = { by: adminId, at: now().toISOString(), salesId: consent.salesId, accountMarker: marker, inspectionAt: ins.at, usedSearch: !!res.search, usedSelect: res.search?.selection?.destinationVerified === true, usedStoreOpen: res.search?.storeOpen?.destinationVerified === true, usedMenuOpen: res.search?.menuOpen?.destinationVerified === true };
       log(r, adminId, `Approved the inspected report path for Sales ID ${consent.salesId}`);
       await deps.store.save(r); emit("inspection_approved");

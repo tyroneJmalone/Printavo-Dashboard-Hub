@@ -201,12 +201,11 @@ test("inspection follows only site links carrying the exact Sales ID, ignores na
   assert.ok(!env.browser.sent.some(m => /^(Input|Network|Storage)\./.test(m.method)));
 });
 
-test("approval needs the dealer/account text the inspection saw; then extraction stages a draft with source path", async () => {
+test("approval needs the tick (no dealer/account name: Chipply never shows one); then extraction stages a draft with source path", async () => {
   const env = setup();
   await signedIn(env);
   await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
   await assert.rejects(env.pilot.approveInspection(A, { accountMarker: "Mint Printworks", confirmed: false }), /Tick/);
-  await assert.rejects(env.pilot.approveInspection(A, { accountMarker: "Some Other Dealer", confirmed: true }), /does not appear/);
   await assert.rejects(env.pilot.approveInspection("admin-b@mintprintworks.com", { accountMarker: "Mint Printworks", confirmed: true }), /another admin/);
   await env.pilot.approveInspection(A, { accountMarker: "Mint Printworks", confirmed: true });
   const out: any = await env.pilot.fetchReport(A, { salesId: SID });
@@ -220,17 +219,13 @@ test("approval needs the dealer/account text the inspection saw; then extraction
 });
 
 test("wrong account, draft report and ambiguous links stop without staging", async () => {
-  // Account marker missing on a later read
+  // No dealer/account-name check (Tyler, 2026-12-11): another dealer line on a later read does not matter by itself.
   const pages = site();
   const env = setup({ pages });
   await signedIn(env);
   await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
-  await env.pilot.approveInspection(A, { accountMarker: "Mint Printworks", confirmed: true });
+  await env.pilot.approveInspection(A, { confirmed: true });
   const fund = Object.keys(pages).find(k => k.includes("fundraising"))!;
-  pages[fund] = { ...pages[fund], headings: ["Other Dealer", STORE, "Fundraising Report"], lines: pages[fund].lines.map(l => l === "Mint Printworks" ? "Other Dealer" : l) };
-  const wrong: any = await env.pilot.fetchReport(A, { salesId: SID });
-  assert.equal(wrong.ok, false); assert.equal(wrong.stop.code, "wrong_account");
-
   pages[fund] = { ...site()[fund], lines: site()[fund].lines.map(l => l.startsWith("Status") ? "Status: Not finalized" : l) };
   const draft: any = await env.pilot.fetchReport(A, { salesId: SID });
   assert.equal(draft.stop.code, "not_finalized");
