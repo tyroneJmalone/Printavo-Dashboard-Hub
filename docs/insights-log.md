@@ -6,6 +6,12 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 11 — First live Chipply check draft, and which amount the check pays (decision)
+
+- **What happened:** the browser pilot opened a fresh session, followed Tyler's approved path (search → pick store → open store → Fundraising menu), and read Fuel Summer (Sales ID 553498) straight from Chipply. It saved a check draft for $668.85, status Complete. Nothing was paid, staged or changed in Chipply, and the draft still needs staff review.
+- **Decision (Tyler):** the check pays Chipply's full **"Fundraising"** total ($668.85 here), not "Fundraising less Fees" ($651.93, which subtracts $16.92 in card fees). The pilot still reads the fee lines, and it only trusts the total when Fundraising − organization fees − card fees equals "less Fees".
+- **Still open:** Chipply shows no date for "Complete". The weekly check run holds drafts without a finalized date, so we need to decide where that date comes from before real checks run.
+
 ### Dec 11 — Chipply store-open test: the store page opened; its menu has no links
 
 - Tyler's inspection (Fuel Summer, Sales ID 553498) got further than ever: the search found the store, the store's row was clicked once, and Chipply opened that store's page (it shows "Sales ID: 553498").
