@@ -583,6 +583,7 @@ export function countNameOnlyLinks(p: PageRead, storeName: string, salesId: stri
 }
 
 const SALES_ID_LABEL = /(sales\s*id|sale\s*id|event\s*id|store\s*id|sales\s*#|event\s*#)\s*[:#]?\s*(\d{5,7})\b/gi;
+export const hasMoney = (p: PageRead) => p.lines.some(l => MONEY.test(l));
 const MONEY = /\$\s?(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})\b/;
 
 export interface ParsedReport {
@@ -655,6 +656,8 @@ export interface Inspection {
   salesIdLines: string[];
   fundraisingLines: string[];
   notesLines: string[];
+  /** Only when the Fundraising page was reached: its lines from the "Fundraising Report" heading on (up to 80), so the layout of labels and amounts can be reviewed. */
+  reportLines?: string[];
   nameOnlyLinksIgnored: number;
   offSiteLinksIgnored: number;
   /** The one search step, if attempted (never other results, never markup or field values). */
@@ -729,6 +732,7 @@ export function buildInspection(input: {
     salesIdLines: (p?.lines ?? []).filter(l => l.includes(input.salesId)).slice(0, 6).map(l => clean(l)),
     fundraisingLines: pick(/fundrais|finali|total|status/i),
     notesLines: pick(/profit\s*check|account summary|payable|note/i, 6),
+    reportLines: input.reached && p ? (() => { const i = p.lines.findIndex(l => /fundraising report/i.test(l)); return p.lines.slice(Math.max(0, i), Math.max(0, i) + 80).map(l => clean(l)); })() : [],
     nameOnlyLinksIgnored: input.nameOnly,
     offSiteLinksIgnored: input.offSite,
     search: input.search ?? null,

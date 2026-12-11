@@ -22,7 +22,7 @@ type Draft = {
 type Outcome = { ok: true; at: string; draft: Draft } | { ok: false; at: string; salesId: string; stop: Stop; fetchSessionRef: string | null };
 type Inspection = {
   reachedReport: boolean; steps: Array<{ page: string; note: string }>; pageTitle: string | null; headings: string[]; topLines: string[];
-  salesIdLines: string[]; fundraisingLines: string[]; notesLines: string[]; nameOnlyLinksIgnored: number; offSiteLinksIgnored: number;
+  salesIdLines: string[]; fundraisingLines: string[]; notesLines: string[]; reportLines?: string[]; nameOnlyLinksIgnored: number; offSiteLinksIgnored: number;
   search?: {
     label: string; typedSalesId: string | null; otherResultsIgnored: number;
     diagnostics?: {
@@ -502,6 +502,7 @@ function InspectionView(p: {
       <Lines label="Top of page" lines={r.topLines} />
       <Lines label="Sales ID lines" lines={r.salesIdLines} />
       <Lines label="Fundraising / status lines" lines={r.fundraisingLines} />
+      {r.reportLines && r.reportLines.length > 0 && <Lines label="Fundraising page layout (labels and amounts, in order)" lines={r.reportLines} />}
       <Lines label="Notes lines" lines={r.notesLines} />
       {p.approval ? (
         <p className="text-xs text-[#34d399] flex items-center gap-1"><CheckCircle2 size={12} /> Approved by {p.approval.by} {when(p.approval.at)} · dealer/account text required on every read: “{p.approval.accountMarker}”{p.approval.usedSearch ? " · via the same one search step" : ""}</p>
