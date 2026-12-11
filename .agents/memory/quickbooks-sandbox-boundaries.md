@@ -33,3 +33,7 @@ Tyler authorized real-file Chipply checks (admins only, $2,500 per-check ceiling
 
 **Intended accounts (Tyler, 2026-12-11):** bank = "Operating" (the checking account); expense = "Fundraising" (a Cost of Goods Sold account). Still chosen once from the live list in settings, never auto-picked.
 **Dev real-store testing:** the dev workspace uses only the synthetic fixture; testing a real store (e.g. Reeds Ferry School Winter, Sales ID 707925) in dev needs Tyler's explicit approval to use real data there.
+
+**Update 2026-12-11:** Tyler said to consider the Intuit app answers corrected for check writes. The production writes switch and the batch switch remain his to flip; never set them yourself.
+
+**Weekly cycle decisions (Tyler, 2026-12-11):** the batch runs Wednesdays at 8 AM Eastern, and stores are finalized the following Wednesday. "Final" means ready for his approval; checks are never created automatically. Each run emails info@ with Store, Organization, Date Closed, Payee and Amount, in three sections: Held for error, Pending 1-week pause, Final. Payee source is the Account Summary's "PROFIT CHECK:" notes, otherwise an earlier QuickBooks check.

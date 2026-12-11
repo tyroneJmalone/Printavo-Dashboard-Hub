@@ -6,6 +6,12 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 11 — Weekly check cycle decisions (approved)
+- "Final" means ready for Tyler's approval in the Hub. Checks are never created automatically.
+- The weekly run is Wednesdays at 8 AM Eastern, and stores are finalized the following Wednesday.
+- Tyler considers the Intuit app answers corrected. He turns on the production writes switch himself.
+- The store's check details (payee from the Account Summary) and the Data Export must be part of go-live, so the check-details work comes first, before the weekly cycle.
+
 ### Dec 11 — Weekly Chipply check cycle: Wednesdays, and what's needed before the first run
 **Tyler's decisions:**
 - The batch runs every Wednesday and is finalized the following Wednesday.
