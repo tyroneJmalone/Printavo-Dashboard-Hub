@@ -47,11 +47,14 @@ test("catalog evidence UPSERT accepts nullable swatches and preserves evidence p
   const client = new Client({ connectionString: process.env.DATABASE_URL });
   await client.connect();
   try {
-    await client.query("BEGIN");
-    await client.query("SET LOCAL search_path TO pg_temp");
+    // upsertProduct commits its own transaction, so fixtures live in
+    // session-scoped temp tables (dropped when this connection ends) rather
+    // than inside an outer rolled-back transaction. Only pg_temp is on the
+    // search path, so no public catalog row can be read or written.
+    await client.query("SET search_path TO pg_temp");
     for (const table of ["catalog_products", "catalog_colors", "catalog_color_evidence"]) {
       await client.query(`CREATE TEMP TABLE ${table}
-        (LIKE public.${table} INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING INDEXES) ON COMMIT DROP`);
+        (LIKE public.${table} INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING INDEXES)`);
       // Copied serial defaults must never advance a public sequence.
       await client.query(`CREATE TEMP SEQUENCE ${table}_fixture_seq`);
       await client.query(`ALTER TABLE ${table} ALTER COLUMN id
@@ -160,11 +163,126 @@ test("catalog evidence UPSERT accepts nullable swatches and preserves evidence p
           "SELECT count(*)::int AS count FROM catalog_color_evidence",
         )).rows[0].count, 5, "color identities must not be merged or duplicated");
       });
+
+      // ---- Failure injection: a write failing midway must leave the prior
+      // product, colors and evidence exactly as they were. Failures are
+      // injected with CHECK constraints on the temp tables only.
+      const snapshot = async (styleName) => {
+        const strip = (rows) => rows.map(({ updated_at, ...r }) => r);
+        const product = (await client.query(
+          "SELECT * FROM catalog_products WHERE style_name=$1", [styleName],
+        )).rows;
+        const colors = (await client.query(
+          `SELECT c.* FROM catalog_colors c JOIN catalog_products p ON p.id = c.product_id
+           WHERE p.style_name=$1 ORDER BY c.id`, [styleName],
+        )).rows;
+        const evidence = (await client.query(
+          "SELECT * FROM catalog_color_evidence WHERE style_name=$1 ORDER BY id", [styleName],
+        )).rows;
+        return { product, productUpdatedAt: product.map((r) => r.updated_at?.toISOString()),
+          colors, evidence: strip(evidence),
+          evidenceUpdatedAt: evidence.map((r) => r.updated_at?.toISOString()) };
+      };
+      const rich = (overrides = {}) => ({
+        vendor: "sanmar", styleName: "ATOMIC", styleId: "atomic-1", brand: "Fixture",
+        title: "Original title", description: "Original description", category: "Tees",
+        styleImage: "https://fixture.invalid/style.jpg", priceMin: 2.5, priceMax: 4.75,
+        sizes: ["S", "M"],
+        colors: [
+          { colorName: "Black", swatchImage: "https://fixture.invalid/black.jpg", productImage: null },
+          { colorName: "White", swatchImage: "https://fixture.invalid/white.jpg", productImage: null },
+        ],
+        ...overrides,
+      });
+      const seedAtomic = async () => {
+        await upsertProduct(rich());
+        // Staff verification + a completed measurement on Black.
+        await client.query(`UPDATE catalog_color_evidence SET status='measured',
+          source_swatch_hash='h', rgb_r=1, rgb_g=2, rgb_b=3, attempts=1,
+          verified_pantone_code='Black 6 C', verified_pantone_source='staff_verification'
+          WHERE style_name='ATOMIC' AND color_name='Black'`);
+        // Backdate freshness so a failed refresh that leaked last_seen_at shows.
+        await client.query(`UPDATE catalog_products SET last_seen_at='2026-01-01T00:00:00Z'
+          WHERE style_name='ATOMIC'`);
+        return snapshot("ATOMIC");
+      };
+      const refreshed = rich({
+        title: "Refreshed title", priceMin: 9.99, sizes: ["XL"],
+        colors: [
+          { colorName: "Black", swatchImage: "https://fixture.invalid/black-v2.jpg", productImage: null },
+          { colorName: "Red", swatchImage: "https://fixture.invalid/red.jpg", productImage: null },
+          { colorName: "Poison", swatchImage: "https://fixture.invalid/poison.jpg", productImage: null },
+        ],
+      });
+      const expectFailure = async (constraint, input = refreshed) => {
+        await assert.rejects(upsertProduct(input), (err) => {
+          assert.match(String(err?.cause?.message ?? err?.message), new RegExp(constraint));
+          return true;
+        });
+      };
+
+      await t.test("failed evidence write rolls back product, colors and evidence", async () => {
+        const before = await seedAtomic();
+        assert.equal(before.colors.length, 2);
+        assert.equal(before.evidence.length, 2);
+        // Black/Red evidence writes succeed first; Poison (last) fails.
+        await client.query(`ALTER TABLE catalog_color_evidence ADD CONSTRAINT fixture_fail_evidence
+          CHECK (color_name <> 'Poison')`);
+        try {
+          await expectFailure("fixture_fail_evidence");
+        } finally {
+          await client.query("ALTER TABLE catalog_color_evidence DROP CONSTRAINT fixture_fail_evidence");
+        }
+        assert.deepEqual(await snapshot("ATOMIC"), before);
+        const black = before.evidence.find((r) => r.color_name === "Black");
+        assert.equal(black.verified_pantone_code, "Black 6 C");
+        assert.equal(black.status, "measured");
+      });
+
+      await t.test("failed color insert keeps the prior colors that were deleted", async () => {
+        const before = await snapshot("ATOMIC");
+        await client.query(`ALTER TABLE catalog_colors ADD CONSTRAINT fixture_fail_colors
+          CHECK (color_name <> 'Poison')`);
+        try {
+          await expectFailure("fixture_fail_colors");
+        } finally {
+          await client.query("ALTER TABLE catalog_colors DROP CONSTRAINT fixture_fail_colors");
+        }
+        assert.deepEqual(await snapshot("ATOMIC"), before);
+      });
+
+      await t.test("failed first import leaves no row, so resume retries the style", async () => {
+        await client.query(`ALTER TABLE catalog_colors ADD CONSTRAINT fixture_fail_new
+          CHECK (color_name <> 'Poison')`);
+        try {
+          await expectFailure("fixture_fail_new", { ...refreshed, styleName: "BRANDNEW" });
+        } finally {
+          await client.query("ALTER TABLE catalog_colors DROP CONSTRAINT fixture_fail_new");
+        }
+        const s = await snapshot("BRANDNEW");
+        assert.deepEqual([s.product.length, s.colors.length, s.evidence.length], [0, 0, 0]);
+      });
+
+      await t.test("retry after a failure refreshes atomically with identity and verification kept", async () => {
+        const before = await snapshot("ATOMIC");
+        await upsertProduct(refreshed);
+        const after = await snapshot("ATOMIC");
+        assert.equal(after.product[0].id, before.product[0].id, "product identity preserved");
+        assert.equal(after.product[0].title, "Refreshed title");
+        assert.ok(after.product[0].last_seen_at > before.product[0].last_seen_at);
+        assert.deepEqual(after.colors.map((c) => c.color_name).sort(), ["Black", "Poison", "Red"]);
+        const black = after.evidence.find((r) => r.color_name === "Black");
+        const blackBefore = before.evidence.find((r) => r.color_name === "Black");
+        assert.equal(black.id, blackBefore.id, "evidence identity preserved");
+        assert.equal(black.verified_pantone_code, "Black 6 C");
+        assert.equal(black.status, "pending", "changed swatch schedules re-measurement");
+        // White left the vendor feed but its Hub-owned evidence is retained.
+        assert.ok(after.evidence.some((r) => r.color_name === "White"));
+      });
     } finally {
       globalThis.fetch = originalFetch;
     }
   } finally {
-    await client.query("ROLLBACK");
     await client.end();
   }
 });

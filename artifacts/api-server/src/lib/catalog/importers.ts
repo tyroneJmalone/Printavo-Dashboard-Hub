@@ -37,9 +37,25 @@ function ssImageUrl(path: string | null): string | null {
   return SS_IMAGE_BASE + path.replace(/^\/+/, "");
 }
 
+/**
+ * Refresh one product, its replaceable color rows, and its Hub-owned color
+ * evidence as a single transaction. A failure at any step rolls the whole
+ * refresh back, so the previously imported product/colors/evidence survive
+ * intact and the style is not stamped fresh (last_seen_at) — the resume skip
+ * in recentlyImported() therefore retries it on the next run instead of
+ * treating a half-written product as complete.
+ */
 async function upsertProduct(p: ProductUpsert): Promise<void> {
+  await db.transaction(async (tx) => {
+    await upsertProductWith(tx, p);
+  });
+}
+
+type CatalogTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function upsertProductWith(tx: CatalogTx, p: ProductUpsert): Promise<void> {
   const now = new Date();
-  const [row] = await db
+  const [row] = await tx
     .insert(catalogProductsTable)
     .values({
       vendor: p.vendor,
@@ -78,9 +94,9 @@ async function upsertProduct(p: ProductUpsert): Promise<void> {
     })
     .returning({ id: catalogProductsTable.id });
   const productId = row!.id;
-  await db.delete(catalogColorsTable).where(eq(catalogColorsTable.productId, productId));
+  await tx.delete(catalogColorsTable).where(eq(catalogColorsTable.productId, productId));
   if (p.colors.length > 0) {
-    await db.insert(catalogColorsTable).values(
+    await tx.insert(catalogColorsTable).values(
       p.colors.map((c) => ({
         productId,
         colorName: c.colorName,
@@ -95,7 +111,7 @@ async function upsertProduct(p: ProductUpsert): Promise<void> {
   // unchanged measured result (and any verified Pantone) is retained.
   for (const color of p.colors) {
     const swatch = color.swatchImage?.trim() || null;
-    await db.insert(catalogColorEvidenceTable).values({
+    await tx.insert(catalogColorEvidenceTable).values({
       vendor: p.vendor,
       styleName: p.styleName,
       colorName: color.colorName,
