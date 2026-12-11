@@ -30,3 +30,6 @@ Update 2026-12-05: Tyler approved the pages. Scope is QuickBooks ONLY (no Browse
 Tyler authorized real-file Chipply checks (admins only, $2,500 per-check ceiling, batches off, accounts chosen from the live list) behind a separate published-only writes switch, but did NOT authorize turning that switch on. Writes are limited to vendor create + Print Later check create, each with a second, expiring confirmation; unclear results are reconciled by reading only. Unknown money data (missing fees, malformed QuickBooks reads) must hold, never default to zero/absent.
 **Why:** the submitted Intuit answers describe a read-only integration, and a wrong check is real money.
 **How to apply:** never set the writes switch yourself; revise the Intuit answers first. Link stores by exact id only; a close-email amount is never a payout.
+
+**Intended accounts (Tyler, 2026-12-11):** bank = "Operating" (the checking account); expense = "Fundraising" (a Cost of Goods Sold account). Still chosen once from the live list in settings, never auto-picked.
+**Dev real-store testing:** the dev workspace uses only the synthetic fixture; testing a real store (e.g. Reeds Ferry School Winter, Sales ID 707925) in dev needs Tyler's explicit approval to use real data there.

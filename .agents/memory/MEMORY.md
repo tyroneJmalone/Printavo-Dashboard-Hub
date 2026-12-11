@@ -108,7 +108,7 @@
 - [Calculator multi-style direction](calculator-multi-style-direction.md) — shared-artwork garments, single Printavo target, and explicit alternative-style versus mixed-order pricing modes.
 - [Breezy artwork reporting](breezy-artwork-report.md) — proposed invoice-level attachment proxy for artwork methods; absence is not proof of another method.
 - [AutoPrint manual batches](autoprint-manual-batch.md) — same pipeline as AutoPrint; status moves only from source statuses; counts as printed; dev clicks print for real.
-- [QuickBooks boundaries & legal drafts](quickbooks-sandbox-boundaries.md) — sandbox dev-only; real-file Chipply checks need a separate OFF-by-default switch; legal drafts state only verified practices.
+- [QuickBooks boundaries & legal drafts](quickbooks-sandbox-boundaries.md) — sandbox dev-only; real-file checks switch OFF; accounts Operating/Fundraising (COGS); legal drafts verified-only.
 - [Browserbase report-browser pilot](browserbase-report-browser.md) — always send recording/log/captcha false; Hub enforces profile expiry; exact-ID links, inspect first; result selection is single-use and stops before the report.
 - [Chipply Checks draft edits](chipply-check-draft-edits.md) — review≠approval; edits overlay source; per-record validation holds; uncertain lock persisted before send.
 - [Quote intake policy](quote-intake-policy.md) — dev-only intake; Voice Quote Queue auto-creates per Tyler comment (switch in ONE env); never retry uncertain writes or reuse pilot approval.
