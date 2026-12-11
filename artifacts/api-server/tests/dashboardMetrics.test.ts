@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { periodBounds, periodRanges, DASHBOARD_SQL, getDashboardMetrics } from "../src/lib/hub/dashboardMetrics";
+import { periodBounds, periodRanges, DASHBOARD_SQL, DASHBOARD_CTES, getDashboardMetrics } from "../src/lib/hub/dashboardMetrics";
 import { dashboardDetailsSql, PERFORMANCE_METRICS } from "../src/lib/hub/dashboardDetails";
 import { REPORT_DATE_PRESETS, reportDateRange } from "../../hub/src/lib/report-date-presets";
 import { easternCalendarRange } from "../src/lib/hub/reportCalendar";
@@ -403,6 +403,65 @@ test("isolated PostgreSQL fixture: repeat events, conversions, method overlap, w
       assert.equal(dst.close_rate.lw.percentage, 100);
       assert.equal(dst.close_rate.today.percentage, 100);
     }
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
+  }
+});
+// Same-ID conversion (live #23056 shape): the snapshot written by the sync
+// supplies a verified original date, so the dashboard must not estimate it.
+test("isolated PostgreSQL fixture: same-ID conversion snapshot yields date_estimated=false", {
+  skip: process.env.DASHBOARD_PG_FIXTURE !== "1" ? "opt in with DASHBOARD_PG_FIXTURE=1" : false,
+}, async () => {
+  const { pool } = await import("@workspace/db");
+  const { sameIdConversionEvent } = await import("../src/lib/sync/upserts");
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    for (const table of ["pv_orders", "change_events"]) {
+      await client.query(`CREATE TEMP TABLE ${table} (LIKE public.${table} INCLUDING DEFAULTS) ON COMMIT DROP`);
+    }
+    await client.query("CREATE TEMP SEQUENCE same_id_fixture_event_id");
+    await client.query("ALTER TABLE pg_temp.change_events ALTER COLUMN id SET DEFAULT nextval('pg_temp.same_id_fixture_event_id')");
+    const quoteCreatedAt = new Date("2026-09-21T15:32:33.000Z");
+    // Current row after conversion: same internal ID, now an invoice. Its stored
+    // createdAt is deliberately later to prove the snapshot (not fallback) wins.
+    await client.query(`INSERT INTO pg_temp.pv_orders
+      (printavo_id, visual_id, customer_id, order_type, status_name, nickname,
+       total, printavo_created_at, detail_sync_state, data, content_hash)
+      VALUES ('24547639', 23056, '2055118', 'invoice', 'PRINT - Complete', 'Normal',
+       100, '2026-10-16T03:32:16Z', 'complete', '{}', 'fixture')`);
+    const originalDates = `${DASHBOARD_CTES} SELECT printavo_id, chronology_at, date_estimated FROM original_dates`;
+    const before = (await client.query(originalDates)).rows[0];
+    assert.equal(before.date_estimated, true); // no evidence yet: honestly estimated
+    const event = sameIdConversionEvent(
+      { printavoId: "24547639", printavoCreatedAt: quoteCreatedAt, customerId: "2055118",
+        statusName: "Quote", visualId: 23056 },
+      { printavoId: "24547639", customerId: "2055118", statusName: "PRINT - Complete" },
+      { entityType: "order", entityId: "24547639", visualId: 23056, syncRunId: null },
+    );
+    const insertEvent = (e: typeof event) => client.query(`INSERT INTO pg_temp.change_events
+      (entity_type, entity_id, visual_id, event_type, field, old_value, new_value)
+      VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)`,
+      [e.entityType, e.entityId, e.visualId, e.eventType, e.field,
+        JSON.stringify(e.oldValue), JSON.stringify(e.newValue)]);
+    await insertEvent(event);
+    const after = (await client.query(originalDates)).rows[0];
+    assert.equal(after.printavo_id, "24547639");
+    assert.equal(after.date_estimated, false);
+    assert.equal(after.chronology_at.toISOString(), quoteCreatedAt.toISOString());
+    // Customer identity changed during conversion: evidence must not apply.
+    await client.query("UPDATE pg_temp.pv_orders SET customer_id = 'someone-else'");
+    assert.equal((await client.query(originalDates)).rows[0].date_estimated, true);
+    await client.query("UPDATE pg_temp.pv_orders SET customer_id = '2055118'");
+    // Unknown original date stays estimated rather than borrowing observation time.
+    await client.query("TRUNCATE pg_temp.change_events");
+    await insertEvent(sameIdConversionEvent(
+      { printavoId: "24547639", printavoCreatedAt: null, customerId: "2055118", statusName: "Quote", visualId: 23056 },
+      { printavoId: "24547639", customerId: "2055118", statusName: "PRINT - Complete" },
+      { entityType: "order", entityId: "24547639", visualId: 23056, syncRunId: null },
+    ));
+    assert.equal((await client.query(originalDates)).rows[0].date_estimated, true);
   } finally {
     await client.query("ROLLBACK");
     client.release();

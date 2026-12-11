@@ -4,7 +4,7 @@ import { eq, sql, type SQL } from "drizzle-orm";
 import { getEnabledModuleKeys } from "../lib/auth/moduleAccess";
 import {
   ActivityInputError, activityCategories, activityDate, boundedInteger,
-  conversionIdentitySql, decodeActivityCursor, encodeActivityCursor,
+  conversionIdentitySql, sameIdConversionSql, decodeActivityCursor, encodeActivityCursor,
   printingAllowed, safeActivityValue,
 } from "../lib/orderActivityLog";
 
@@ -121,7 +121,8 @@ router.get("/order-activity-log/orders/:orderId", async (req, res) => {
         EXISTS(SELECT 1 FROM identities WHERE id <> ${orderId}) AS linked,
         EXISTS(SELECT 1 FROM change_events c WHERE c.entity_type = 'order'
           AND c.entity_id IN (SELECT id FROM identities) AND c.event_type = 'converted'
-          AND NOT COALESCE((${conversionIdentitySql(order.customerId)}), FALSE)) AS unverified`),
+          AND NOT COALESCE((${conversionIdentitySql(order.customerId)}), FALSE)
+          AND NOT COALESCE((${sameIdConversionSql(order.customerId)}), FALSE)) AS unverified`),
     ]);
     const rows = timeline.rows.slice(0, limit);
     const iso = (value: unknown) => new Date(value as string | Date).toISOString();

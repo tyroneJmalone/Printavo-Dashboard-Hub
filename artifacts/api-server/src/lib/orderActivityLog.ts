@@ -58,6 +58,22 @@ export function conversionIdentitySql(customerId: string | null): SQL {
     AND c.new_value->>'customerId' = ${customerId}`;
 }
 
+/**
+ * Verified same-ID conversion snapshot (Printavo kept the quote's internal ID).
+ * Not lineage — there is no prior ID to link — but it is valid evidence and
+ * must not be reported as incomplete or unverified.
+ */
+export function sameIdConversionSql(customerId: string | null): SQL {
+  return sql`c.entity_type = 'order' AND c.event_type = 'converted'
+    AND c.old_value->>'quoteHistoryVersion' = '1'
+    AND c.old_value->>'orderType' = 'quote' AND c.new_value->>'orderType' = 'invoice'
+    AND c.new_value->>'identity' = 'same_id'
+    AND c.old_value->>'printavoId' = c.entity_id
+    AND c.new_value->>'printavoId' = c.entity_id
+    AND c.old_value->>'customerId' = ${customerId}
+    AND c.new_value->>'customerId' = ${customerId}`;
+}
+
 export function printingAllowed(role: string | undefined, enabled: Set<string>): boolean {
   return role === "admin" || enabled.has("production");
 }

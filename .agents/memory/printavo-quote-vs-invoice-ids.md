@@ -14,3 +14,5 @@ Facts verified live via read-only GraphQL introspection (Aug 2026):
 **Why:** assuming every conversion replaces the ID misses same-ID classification changes and can discard the opportunity to preserve verified original quote dates.
 
 **How to apply:** preserve original-date evidence for both existing-row quote→invoice updates and replacement-ID conversions. Never infer the original date from observation time. Features holding quote IDs must revalidate classification and customer/visual identity before a mutation; changed IDs require re-resolution or a fail-closed re-selection, not silent write redirection.
+
+**Same-ID snapshots are dashboard-only evidence:** same-ID `converted` events carry `newValue.identity = "same_id"` and old printavoId equal to the entity ID. AutoPrint PO linking and activity-log lineage deliberately require a *different* prior ID (no link created), but any "unverified evidence" check must explicitly accept verified same-ID snapshots or valid conversions get flagged. Check both shapes when adding new consumers of conversion events. A classification change must never be short-circuited by an identical content hash.

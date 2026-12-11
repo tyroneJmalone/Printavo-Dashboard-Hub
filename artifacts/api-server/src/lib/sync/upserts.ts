@@ -6,6 +6,7 @@ import {
   pvStatusesTable,
   changeEventsTable,
   type InsertPvOrder,
+  type PvOrder,
   type InsertChangeEvent,
 } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
@@ -35,7 +36,7 @@ export interface UpsertOutcome {
   events: number;
 }
 
-interface EventBase {
+export interface EventBase {
   entityType: string;
   entityId: string;
   visualId: number | null;
@@ -76,7 +77,9 @@ export async function upsertOrder(
     .where(eq(pvOrdersTable.printavoId, node.id))
     .limit(1);
 
-  if (existing && existing.contentHash === hash) {
+  // A classification change must never be skipped as "unchanged", even when
+  // the node payload hashes identically.
+  if (existing && existing.contentHash === hash && existing.orderType === orderType) {
     await db
       .update(pvOrdersTable)
       .set({ syncedAt: new Date() })
@@ -168,6 +171,9 @@ export async function upsertOrder(
       });
     }
     pushIfChanged(events, base, "paymentDueAt", existing.paymentDueAt, row.paymentDueAt);
+    if (existing.orderType === "quote" && orderType === "invoice") {
+      return preserveSameIdConversion(node, row, base, events, opts);
+    }
     if (events.length === 0) {
       events.push({ ...base, eventType: "updated" });
     }
@@ -233,6 +239,85 @@ export async function upsertOrder(
     if (retainedEvents.length) await tx.insert(changeEventsTable).values(retainedEvents);
     const emitted = retainedEvents.length;
     return { outcome: converted ? "converted" : "created", events: emitted };
+  });
+}
+
+/**
+ * Versioned conversion snapshot for a quote whose Printavo ID survived
+ * conversion. `quote` must be the stored pre-update quote row: its creation
+ * timestamp is the original quote date (null stays null, never observed time).
+ */
+export function sameIdConversionEvent(
+  quote: Pick<PvOrder, "printavoId" | "printavoCreatedAt" | "customerId" | "statusName" | "visualId">,
+  row: Pick<InsertPvOrder, "printavoId" | "customerId" | "statusName">,
+  base: EventBase,
+): InsertChangeEvent {
+  return {
+    ...base,
+    eventType: "converted",
+    field: "orderType",
+    oldValue: {
+      printavoId: quote.printavoId, orderType: "quote",
+      quoteHistoryVersion: "1",
+      quoteCreatedAt: quote.printavoCreatedAt?.toISOString() ?? null,
+      customerId: quote.customerId, statusName: quote.statusName,
+      visualId: quote.visualId,
+    },
+    newValue: {
+      printavoId: row.printavoId, orderType: "invoice",
+      customerId: row.customerId, statusName: row.statusName,
+      identity: "same_id",
+    },
+  };
+}
+
+/**
+ * Same-ID quote→invoice conversion (Printavo sometimes keeps the internal ID
+ * when staff change a quote's status into an invoice status). The pre-update
+ * quote row is the only place its original creation date and identity live,
+ * so the versioned snapshot is written in the same transaction as the update,
+ * even during quiet (emitEvents=false) syncs. The row lock plus re-read makes
+ * retries and concurrent syncs record at most one snapshot: once the update
+ * commits, the row is an invoice and no later sync sees a quote to convert.
+ * Dates come only from the stored quote, never from observation time.
+ */
+async function preserveSameIdConversion(
+  node: PvOrderNode,
+  row: InsertPvOrder,
+  base: EventBase,
+  events: InsertChangeEvent[],
+  opts: UpsertOpts,
+): Promise<UpsertOutcome> {
+  return db.transaction(async tx => {
+    const [locked] = await tx
+      .select()
+      .from(pvOrdersTable)
+      .where(eq(pvOrdersTable.printavoId, node.id))
+      .limit(1)
+      .for("update");
+    const retained: InsertChangeEvent[] = opts.emitEvents ? [...events] : [];
+    let converted = false;
+    if (locked?.orderType === "quote") {
+      const prior = await tx
+        .select()
+        .from(changeEventsTable)
+        .where(
+          and(
+            eq(changeEventsTable.entityType, "order"),
+            eq(changeEventsTable.eventType, "converted"),
+            eq(changeEventsTable.entityId, node.id),
+          ),
+        );
+      const alreadyPreserved = prior.some(e => {
+        const old = e.oldValue as Record<string, unknown> | null;
+        return old?.printavoId === node.id && old?.quoteHistoryVersion === "1";
+      });
+      if (!alreadyPreserved) retained.push(sameIdConversionEvent(locked, row, base));
+      converted = true;
+    }
+    await tx.update(pvOrdersTable).set(row).where(eq(pvOrdersTable.printavoId, node.id));
+    if (retained.length) await tx.insert(changeEventsTable).values(retained);
+    return { outcome: converted ? "converted" : "updated", events: retained.length };
   });
 }
 

@@ -170,3 +170,40 @@ test("generated unified, baseline, lineage and search SQL execute in a real read
     await pool.end();
   }
 });
+test("verified same-ID conversion snapshots are not reported as unverified; mismatched ones are", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  fixture.queries = [];
+  fixture.responses = [{ rows: [] }, { rows: [] }, { rows: [{ linked: false, unverified: false }] }];
+  assert.equal((await apiRequest("/order-activity-log/orders/invoice-1?category=all")).status, 200);
+  const lineage = fixture.queries.find(q => q.sql.includes("AS unverified"));
+  assert.ok(lineage);
+  const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+  const client = await pool.connect();
+  const sameId = (customerId: string, extra: Record<string, unknown> = {}) => ({
+    old: { printavoId: "invoice-1", orderType: "quote", quoteHistoryVersion: "1",
+      quoteCreatedAt: "2026-01-01T00:00:00Z", customerId, statusName: "Quote", visualId: 123 },
+    next: { printavoId: "invoice-1", orderType: "invoice", customerId, statusName: "Ready", identity: "same_id", ...extra },
+  });
+  try {
+    await client.query("BEGIN");
+    // pg_temp shadows public.change_events for this session only; ROLLBACK drops it.
+    await client.query("CREATE TEMP TABLE change_events (entity_type text, entity_id text, event_type text, old_value jsonb, new_value jsonb) ON COMMIT DROP");
+    const check = async (event: ReturnType<typeof sameId>) => {
+      await client.query("TRUNCATE pg_temp.change_events");
+      await client.query("INSERT INTO pg_temp.change_events VALUES ('order','invoice-1','converted',$1::jsonb,$2::jsonb)",
+        [JSON.stringify(event.old), JSON.stringify(event.next)]);
+      return (await client.query(lineage!.sql, lineage!.params)).rows[0];
+    };
+    assert.deepEqual(await check(sameId("customer-1")), { linked: false, unverified: false });
+    assert.equal((await check(sameId("customer-2"))).unverified, true); // customer mismatch
+    const unversioned = sameId("customer-1");
+    delete (unversioned.old as Record<string, unknown>).quoteHistoryVersion;
+    assert.equal((await check(unversioned)).unverified, true);
+    assert.equal((await check(sameId("customer-1", { identity: undefined }))).unverified, true);
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
+    await pool.end();
+  }
+});

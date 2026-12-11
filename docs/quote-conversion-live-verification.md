@@ -54,3 +54,23 @@ Follow-up should atomically retain original quote-date evidence for same-ID
 classification changes, including quiet syncs, and cover both identity paths
 with regressions. Do not manufacture production evidence from observation time
 or change another order solely to test the fix.
+
+## Fix (2026-12-11)
+
+The sync now records a versioned `converted` snapshot when an existing quote
+row is updated to an invoice under the same internal ID. The snapshot copies
+the stored pre-update quote creation timestamp, customer, status and visual
+number (`newValue.identity = "same_id"`), and commits in the same transaction
+as the classification update, including quiet syncs. A row lock plus re-read
+and a check for an existing versioned snapshot prevent duplicates on retry or
+re-conversion. A quote date that was never stored stays null; observation time
+is never used. Replacement-ID conversions are unchanged. AutoPrint PO linking and the order
+activity log's prior-quote lineage still require a different prior ID, so
+same-ID snapshots do not create links. The order activity log shows the
+snapshot as "Quote converted to invoice" and treats a verified same-ID snapshot
+(versioned, matching customer, `identity = "same_id"`) as valid evidence, not
+as incomplete or unverified.
+Coverage: `test-upsert-quote-history.mjs` (offline) and the opt-in
+`DASHBOARD_PG_FIXTURE=1` temp-table fixture in `tests/dashboardMetrics.test.ts`.
+No production order was modified; the existing #23056 snapshot was not
+backfilled, so it remains a correctly labeled estimate.
