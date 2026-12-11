@@ -128,6 +128,12 @@ export interface FetchRequest {
    * verify the store page it opens. Nothing else is clicked.
    */
   openStoreRow?: boolean;
+  /**
+   * With openStoreRow: on the opened store page (verified as this Sales ID),
+   * when no link carries the Sales ID, click its one "Fundraising" menu item
+   * once and accept only Chipply's Fundraising page. Nothing else is clicked.
+   */
+  openFundraisingMenu?: boolean;
   scenario: SyntheticScenario | null;
 }
 

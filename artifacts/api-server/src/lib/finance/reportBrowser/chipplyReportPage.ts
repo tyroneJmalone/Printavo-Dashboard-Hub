@@ -666,6 +666,8 @@ export interface Inspection {
     storeOpen?: StoreOpenResult & { attempted: boolean; destination: string | null; destinationVerified: boolean; reason: string };
     /** Read-only survey of the opened store page's Reports menu. */
     storeMenu?: { links: StoreMenuEntry[]; textOnly: string[] };
+    /** The separately approved menu step: click the store page's "Fundraising" menu item once. */
+    menuOpen?: MenuOpenResult & { attempted: boolean; destination: string | null; destinationVerified: boolean; reason: string };
     /** No-click structure check of this store's row on the page the selection opened (when no link carried the ID). */
     landedRow?: ResultRowDiagnostics | null;
     /** The separately approved selection step, when permitted for this inspection. */
@@ -898,4 +900,90 @@ export function surveyStoreMenu(p: PageRead, salesId: string): { links: StoreMen
   const textOnly = [...new Set(p.lines.map(l => l.replace(/\s+/g, " ").trim()).filter(l => STORE_MENU.test(l)))]
     .filter(t => !links.some(x => x.text.toLowerCase() === t.toLowerCase())).slice(0, 10);
   return { links: links.slice(0, 10), textOnly };
+}
+
+const MENU_OPEN_MARK = "/*chipply-fundraising-menu-open*/";
+export const isMenuOpenScript = (expr: string) => expr.startsWith(MENU_OPEN_MARK);
+export const MENU_OPEN_BLOCKS = ["page-not-this-store", "no-item", "items-ambiguous", "item-is-form-control", "link-off-site", "link-other-store"] as const;
+export interface MenuOpenResult {
+  /** "Sales ID: n" labels on the page: must be exactly one, this store. */
+  salesIdLabels: number;
+  /** Visible innermost elements whose whole text is "Fundraising". */
+  matches: number;
+  blocked: (typeof MENU_OPEN_BLOCKS)[number] | null;
+  clicked: boolean;
+}
+export function sanitizeMenuOpen(x: unknown): MenuOpenResult {
+  const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+  const num = (v: unknown) => Math.max(0, Math.min(99, Math.floor(Number(v) || 0)));
+  return {
+    salesIdLabels: num(o.salesIdLabels), matches: num(o.matches),
+    blocked: (MENU_OPEN_BLOCKS as readonly unknown[]).includes(o.blocked) ? (o.blocked as MenuOpenResult["blocked"]) : null,
+    clicked: o.clicked === true,
+  };
+}
+
+/**
+ * On a store page already verified as this Sales ID: re-check that every
+ * "Sales ID: n" label on the page is this one, then find the ONE visible
+ * element whose whole text is exactly "Fundraising" (never a checkbox/label
+ * such as "Hide Fundraising on Organization Dashboard", never a form control,
+ * never a link off-site or to another store) and call click() on it once.
+ * Nothing else is clicked, typed, focused or submitted.
+ */
+export function fundraisingMenuScript(salesId: string): string {
+  if (!/^\d{5,7}$/.test(salesId)) throw new Error("Sales ID must be 5–7 digits");
+  return `${MENU_OPEN_MARK}(() => {
+  const ID = ${JSON.stringify(salesId)};
+  const HOST = ${JSON.stringify(PILOT_ALLOWED_DOMAINS[0])};
+  const n = (s) => String(s || "").replace(/\\s+/g, " ").trim().toLowerCase();
+  const shown = (e) => {
+    for (let x = e; x && x.nodeType === 1; x = x.parentElement) {
+      const cs = getComputedStyle(x);
+      if (cs.display === "none" || cs.visibility === "hidden" || x.hidden) return false;
+    }
+    const r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const d = { salesIdLabels: 0, matches: 0, blocked: null, clicked: false };
+  const ids = (String(document.body.innerText ?? document.body.textContent ?? "").match(/sales\\s*id\\s*[:#]?\\s*(\\d{5,7})/gi) || []).map((m) => (m.match(/\\d{5,7}/) || [""])[0]);
+  d.salesIdLabels = ids.length;
+  if (ids.length === 0 || ids.some((v) => v !== ID)) return Object.assign(d, { blocked: "page-not-this-store" });
+  const hits = Array.from(document.body.querySelectorAll("*")).filter((e) => !/^(script|style)$/i.test(e.tagName) && shown(e)
+    && n(e.textContent) === "fundraising" && !Array.from(e.children).some((c) => n(c.textContent) === "fundraising"));
+  d.matches = hits.length;
+  if (hits.length === 0) return Object.assign(d, { blocked: "no-item" });
+  if (hits.length > 1) return Object.assign(d, { blocked: "items-ambiguous" });
+  const t = hits[0];
+  if (t.closest("input,textarea,select,option,label,form button[type=submit]")) return Object.assign(d, { blocked: "item-is-form-control" });
+  const a = t.closest("a[href]");
+  if (a) {
+    let u = null; try { u = new URL(a.getAttribute("href"), location.href); } catch (_) {}
+    if (u && /^https?:$/.test(u.protocol)) {
+      if (u.hostname !== HOST) return Object.assign(d, { blocked: "link-off-site" });
+      const ev = u.searchParams.get("eventid");
+      if (ev !== null && ev !== ID) return Object.assign(d, { blocked: "link-other-store" });
+    }
+  }
+  t.click();
+  return Object.assign(d, { clicked: true });
+})()`;
+}
+
+/**
+ * After the Fundraising menu click: must stay on manage.chipply.com, not be
+ * sign-in/challenge, carry no other eventid or other Sales ID label, and land
+ * on the Fundraising page path. Any other new page stops the run.
+ */
+export function checkFundraisingDestination(p: PageRead, salesId: string, fromUrl: string): DestinationCheck {
+  if (!onAllowedHost(p.url)) return { kind: "stop", stop: { code: "unapproved_redirect", message: "The Fundraising menu led outside manage.chipply.com. Stopped without reading it." } };
+  if (classify(p) !== "page") return { kind: "stop", stop: { code: "login_challenge", message: "Chipply asked to sign in or verify after the Fundraising menu click. Stopped; it is never bypassed." } };
+  const id = eventIdOf(p.url);
+  if (id !== null && id !== salesId) return { kind: "stop", stop: { code: "changed_store", message: "The Fundraising menu led to a page for a different Sales ID. Stopped." } };
+  const labeled = [...[p.title, ...p.headings, ...p.lines].join("\n").matchAll(new RegExp(SALES_ID_LABEL.source, "gi"))].map(m => m[2]);
+  if (labeled.some(v => v !== salesId)) return { kind: "stop", stop: { code: "changed_store", message: "The page after the Fundraising menu labels a different Sales ID. Stopped." } };
+  const path = (u: string) => parse(u)?.pathname.toLowerCase() ?? "";
+  if (path(p.url) === REPORT_PATH) return { kind: "verified" };
+  if (p.url === fromUrl) return { kind: "wait" };
+  return { kind: "stop", stop: { code: "path_not_verified", message: "The Fundraising menu opened a page that is not Chipply's Fundraising page. Stopped without reading further." } };
 }

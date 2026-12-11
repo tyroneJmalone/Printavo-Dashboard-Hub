@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { CdpSocket } from "../src/lib/finance/reportBrowser/browserbase";
 import { createLiveChipplyReportProvider } from "../src/lib/finance/reportBrowser/chipplyReportLive";
-import { checkSelectionDestination, checkStorePageDestination, isStoreOpenScript, storeOpenScript, surveyStoreMenu, isResultSelectScript, SELECTABLE_RESULT_CONTROLS, resultSelectScript, selectionAllowedVerdict } from "../src/lib/finance/reportBrowser/chipplyReportPage";
+import { checkSelectionDestination, checkStorePageDestination, isStoreOpenScript, storeOpenScript, isMenuOpenScript, fundraisingMenuScript, checkFundraisingDestination, surveyStoreMenu, isResultSelectScript, SELECTABLE_RESULT_CONTROLS, resultSelectScript, selectionAllowedVerdict } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { describeUrl, FOCUS_SEARCH_SCRIPT, isResultDiagnosticsScript, planHop, resultDiagnosticsScript, resultSelectionVerdict, sanitizeResultDiagnostics, READ_PAGE_SCRIPT, READY_SCRIPT, sanitizeSearchDiagnostics, searchBlocker, type PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { createChipplyReportPilot, type PilotRecord } from "../src/lib/finance/reportBrowser/chipplyReportPilot";
 import { createSyntheticPilotProvider } from "../src/lib/finance/reportBrowser/chipplyReportProvider";
@@ -72,8 +72,8 @@ function fakeBrowser(pages: Record<string, PageRead>, fields: Record<string, Fie
           const res = results[current];
           const p = typed !== null && res ? (typeof res === "function" ? res(typed) : res) : (pages[current] ?? page(current, { lines: ["Not found"] }));
           const ex = m.params.expression;
-          if (isResultSelectScript(ex) || isStoreOpenScript(ex)) {
-            const sel = (isStoreOpenScript(ex) ? selects[`store:${current}`] : selects[current]) ?? { value: {} };
+          if (isResultSelectScript(ex) || isStoreOpenScript(ex) || isMenuOpenScript(ex)) {
+            const sel = (isStoreOpenScript(ex) ? selects[`store:${current}`] : isMenuOpenScript(ex) ? selects[`menu:${current}`] : selects[current]) ?? { value: {} };
             result = { result: { value: sel.value } };
             if (sel.value.clicked === true && sel.goTo) { current = sel.goTo; typed = null; }
             queueMicrotask(() => onMsg(JSON.stringify({ id: m.id, result })));
@@ -1039,4 +1039,101 @@ test("store-open script: another store number in the row, or a second row, still
   assert.equal(other.d.blocked, "other-id-in-row"); assert.deepEqual(other.clicks, []);
   const two = runStoreOpen(storeList(storeRow("643571", "GCCSA Fall '26") + storeRow("643571", "GCCSA Fall '26")));
   assert.equal(two.d.blocked, "rows-ambiguous"); assert.deepEqual(two.clicks, []);
+});
+
+
+// ── Separately approved Fundraising-menu step: click the store page's "Fundraising" item once ──
+const fundPage = (over: Partial<PageRead> = {}) => page(FUND, { title: "Fundraising", headings: ["Fundraising"], lines: ["Fundraising", `Sales ID: ${SID}`, "Total Fundraising $123.45"], links: [], ...over });
+const menuCalls = (env: ReturnType<typeof setup>) => env.browser.sent.filter(m => m.method === "Runtime.evaluate" && isMenuOpenScript(m.params.expression));
+function menuSetup(fp: PageRead | null, menu: Select = { value: { salesIdLabels: 1, matches: 1, clicked: true }, goTo: FUND }) {
+  const pages = { ...site(), ...dash() };
+  pages[LIST] = listPage({ links: [] });
+  pages[SETTINGS] = settingsPage({ links: [] });
+  if (fp) pages[fp.url] = fp;
+  return setup({ pages, fields: { [ROOT]: OK_FIELD }, results: { [ROOT]: textResult() }, rows: { [ROOT]: OK_ROW, [LIST]: OK_ROW },
+    selects: { [ROOT]: { value: { ...OK_ROW, clicked: true }, goTo: LIST }, [`store:${LIST}`]: { value: { labels: 1, rowsWithId: 1, nameMatches: 1, clicked: true }, goTo: SETTINGS }, [`menu:${SETTINGS}`]: menu } });
+}
+
+test("menu step: needs its own tick (after Also open the store); without it Fundraising is never clicked", async () => {
+  const env = menuSetup(fundPage());
+  await signedIn(env);
+  await assert.rejects(env.pilot.allowResultSelection(A, { acknowledged: true, openReport: true, openMenu: true }), /Also open the store/);
+  await env.pilot.allowResultSelection(A, { acknowledged: true, openReport: true, openStore: true });
+  const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(r.inspection.result.stop.code, "path_not_verified");
+  assert.equal(menuCalls(env).length, 0);
+});
+
+test("menu step: clicks Fundraising once, reaches the Fundraising page and reads it; permission used up", async () => {
+  const env = menuSetup(fundPage());
+  await signedIn(env);
+  const st: any = await env.pilot.allowResultSelection(A, { acknowledged: true, openReport: true, openStore: true, openMenu: true });
+  assert.equal(st.selectStep.openMenu, true);
+  const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  const ins = r.inspection.result;
+  assert.equal(menuCalls(env).length, 1);
+  assert.equal(ins.search.menuOpen.destinationVerified, true, JSON.stringify(ins.search.menuOpen));
+  assert.equal(ins.reachedReport, true, JSON.stringify(ins.stop));
+  await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(menuCalls(env).length, 1, "permission used up");
+});
+
+test("menu step: blocked script or a different page never continues", async () => {
+  const blocked = menuSetup(fundPage(), { value: { salesIdLabels: 1, matches: 2, blocked: "items-ambiguous", clicked: false } });
+  await signedIn(blocked);
+  await blocked.pilot.allowResultSelection(A, { acknowledged: true, openReport: true, openStore: true, openMenu: true });
+  const r1: any = await blocked.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(r1.inspection.result.stop.code, "path_not_verified");
+  assert.equal(r1.inspection.result.reachedReport, false);
+
+  const OTHER = `${M}/ng/deposits.html?eventid=${SID}&v=${V}`;
+  const wrong = menuSetup(page(OTHER, { title: "Deposits", headings: ["Deposits"], lines: [`Sales ID: ${SID}`], links: [] }), { value: { salesIdLabels: 1, matches: 1, clicked: true }, goTo: OTHER });
+  await signedIn(wrong);
+  await wrong.pilot.allowResultSelection(A, { acknowledged: true, openReport: true, openStore: true, openMenu: true });
+  const r2: any = await wrong.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(r2.inspection.result.stop.code, "path_not_verified");
+  assert.equal(r2.inspection.result.reachedReport, false);
+});
+
+test("menu step: pure destination rules", () => {
+  assert.equal(checkFundraisingDestination(fundPage(), SID, SETTINGS).kind, "verified");
+  assert.equal(checkFundraisingDestination({ ...fundPage(), url: SETTINGS }, SID, SETTINGS).kind, "wait");
+  assert.equal(checkFundraisingDestination({ ...fundPage(), url: `${M}/ng/fundraising.html?eventid=777777` }, SID, SETTINGS).kind, "stop");
+  assert.equal(checkFundraisingDestination(fundPage({ lines: ["Sales ID: 777777"] }), SID, SETTINGS).kind, "stop");
+  assert.equal(checkFundraisingDestination({ ...fundPage(), url: "https://evil.example/ng/fundraising.html" }, SID, SETTINGS).kind, "stop");
+});
+
+// jsdom: the real menu script against a store page shaped like Chipply's (live run 2026-12-11).
+function runMenu(body: string, id = SID) {
+  const dom = new JSDOM(`<!doctype html><body>${body}</body>`, { runScripts: "outside-only", pretendToBeVisual: true, url: SETTINGS });
+  const w = dom.window as any;
+  w.HTMLElement.prototype.getBoundingClientRect = function () { return { width: 120, height: 24 }; };
+  const clicks: string[] = []; let other = 0;
+  w.document.addEventListener("click", (e: any) => clicks.push(e.target.className || e.target.tagName), true);
+  for (const t of ["mousedown", "pointerdown", "keydown", "change", "input", "submit"]) w.document.addEventListener(t, () => other++, true);
+  const d = JSON.parse(JSON.stringify(w.eval(fundraisingMenuScript(id))));
+  return { d, clicks, other };
+}
+const storeMenuPage = (extra = "", label = `Sales ID: ${SID}`) => `<nav><div>Account Summary</div><div>Sales Order Summary</div><div class="fund"><span class="item">Fundraising</span></div><div>Deposits</div><div>Data Export</div></nav>
+<main><p>${label}</p><label><input type="checkbox"> Hide Fundraising on Organization Dashboard</label>${extra}</main>`;
+
+test("menu script: clicks only the one Fundraising item, once; checkbox label ignored", () => {
+  const r = runMenu(storeMenuPage());
+  assert.equal(r.d.clicked, true, JSON.stringify(r.d)); assert.deepEqual(r.clicks, ["item"]); assert.equal(r.other, 0);
+  const s = fundraisingMenuScript(SID);
+  assert.equal((s.match(/\.click\(/g) ?? []).length, 1);
+  assert.doesNotMatch(s, /dispatchEvent|\.focus\(|\.submit\(|insertText|\.value\s*=/);
+  assert.throws(() => fundraisingMenuScript("1; alert(1)"), /5–7 digits/);
+});
+
+test("menu script: another store's label, two Fundraising items, or a form control all block", () => {
+  assert.equal(runMenu(storeMenuPage("", "Sales ID: 777777")).d.blocked, "page-not-this-store");
+  assert.equal(runMenu(storeMenuPage(`<p>Sales ID: 777777</p>`)).d.blocked, "page-not-this-store");
+  assert.equal(runMenu(storeMenuPage("", "")).d.blocked, "page-not-this-store");
+  const two = runMenu(storeMenuPage(`<div>Fundraising</div>`));
+  assert.equal(two.d.blocked, "items-ambiguous"); assert.deepEqual(two.clicks, []);
+  const ctl = runMenu(`<p>Sales ID: ${SID}</p><select><option>Fundraising</option></select>`);
+  assert.equal(ctl.d.blocked, "item-is-form-control"); assert.deepEqual(ctl.clicks, []);
+  const off = runMenu(`<p>Sales ID: ${SID}</p><a href="https://evil.example/x">Fundraising</a>`);
+  assert.equal(off.d.blocked, "link-off-site");
 });

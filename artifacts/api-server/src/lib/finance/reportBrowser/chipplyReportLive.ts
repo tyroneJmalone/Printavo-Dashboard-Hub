@@ -1,7 +1,7 @@
 import { createBrowserbaseClient, ReportBrowserError, scrub, type CdpSocket, type OpenSocket } from "./browserbase";
 import type { Stop } from "./chipplyReportCheck";
 import {
-  buildInspection, checkSelectionDestination, checkStorePageDestination, sanitizeStoreOpen, storeOpenScript, surveyStoreMenu, classify, countNameOnlyLinks, describeUrl, eventIdOf, FOCUS_SEARCH_SCRIPT, onAllowedHost, parseReport, planHop, planSearchResult,
+  buildInspection, checkSelectionDestination, checkStorePageDestination, sanitizeStoreOpen, storeOpenScript, checkFundraisingDestination, fundraisingMenuScript, sanitizeMenuOpen, surveyStoreMenu, classify, countNameOnlyLinks, describeUrl, eventIdOf, FOCUS_SEARCH_SCRIPT, onAllowedHost, parseReport, planHop, planSearchResult,
   READ_PAGE_SCRIPT, READY_SCRIPT, REPORT_PATH, surveySalesReport, type SalesReportSurvey, resultDiagnosticsScript, resultSelectScript, resultSelectionVerdict, sanitizeSelectResult, selectionAllowedVerdict, sanitizeResultDiagnostics, sanitizeSearchDiagnostics, SEARCH_CONTROL_LABEL, SEARCH_FIELD_LABEL, searchBlocker, toSnapshot, type Inspection, type PageRead, type ParsedReport,
 } from "./chipplyReportPage";
 import {
@@ -291,6 +291,40 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
     return { info, page: null, last, stop: { code: "search_not_verified", message: "Clicking the store's name did not open a page labeled with this exact Sales ID. Stopped; nothing else was clicked." } as Stop };
   }
 
+  /** Clicks the verified store page's "Fundraising" menu item once and verifies the Fundraising page it opens. */
+  async function openFundraisingMenu(cdp: Cdp, tab: string, salesId: string, from: PageRead, steps: Inspection["steps"]) {
+    const where = describeUrl(from.url, salesId);
+    const res = sanitizeMenuOpen((await cdp.call("Runtime.evaluate", { expression: fundraisingMenuScript(salesId), returnByValue: true }, tab))?.result?.value);
+    const info = { ...res, attempted: true, destination: null as string | null, destinationVerified: false, reason: "" };
+    if (!res.clicked) {
+      info.reason = res.blocked ?? "not clicked";
+      const why = info.reason.replace(/-/g, " ");
+      steps.push({ page: where, note: `Fundraising menu not clicked (${why})` });
+      return { info, page: null, stop: { code: "path_not_verified", message: `The store page's Fundraising menu item could not be singled out safely (${why}). Nothing was clicked.` } as Stop };
+    }
+    steps.push({ page: where, note: "Clicked the store page's \"Fundraising\" menu item, once" });
+    let last = from;
+    for (let k = 0; k < 10; k++) {
+      await sleep(k === 0 ? 1500 : 1000);
+      last = await read(cdp, tab);
+      const w = describeUrl(last.url, salesId);
+      info.destination = w;
+      const d = checkFundraisingDestination(last, salesId, from.url);
+      if (d.kind === "stop") {
+        info.reason = d.stop.message;
+        steps.push({ page: w, note: "Page after the Fundraising menu not accepted" });
+        return { info, page: null, stop: d.stop };
+      }
+      if (d.kind === "verified") {
+        info.destinationVerified = true; info.reason = "fundraising page reached";
+        return { info, page: last, stop: null };
+      }
+    }
+    info.reason = "fundraising page did not open";
+    steps.push({ page: describeUrl(last.url, salesId), note: "The Fundraising page did not open" });
+    return { info, page: null, stop: { code: "path_not_verified", message: "Clicking the Fundraising menu item did not open Chipply's Fundraising page. Stopped; nothing else was clicked." } as Stop };
+  }
+
   /** Walks Chipply's normal UI to the Fundraising page for one exact Sales ID. */
   async function walk(cdp: Cdp, tab: string, req: FetchRequest) {
     const steps: Inspection["steps"] = [];
@@ -303,6 +337,7 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
     let landed: PageRead | null = null;
     let survey: SalesReportSurvey | null = null;
     let storeOpenUsed = false;
+    let menuUsed = false;
     const stopWith = (stop: Stop) => ({ steps, chain, last, report: null as PageRead | null, summary: null as PageRead | null, stop, nameOnly, offSite, search, survey });
 
     for (let i = 0; i < MAX_PAGES; i++) {
@@ -380,6 +415,14 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
           }
         } else if (search?.storeOpen?.destinationVerified && hop.stop.code === "path_not_verified") {
           search = { ...search, storeMenu: surveyStoreMenu(last, req.salesId) };
+          if (req.openFundraisingMenu === true && !menuUsed) {
+            // The separately approved menu step: click this store page's "Fundraising" item, once.
+            menuUsed = true;
+            const m = await openFundraisingMenu(cdp, tab, req.salesId, last, steps);
+            search = { ...search, menuOpen: m.info };
+            if (m.page) { landed = m.page; continue; }
+            return stopWith(m.stop!);
+          }
         }
         return stopWith(hop.stop);
       }

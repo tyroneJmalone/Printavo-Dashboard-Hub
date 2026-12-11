@@ -71,7 +71,7 @@ export type FetchOutcome =
   | { ok: false; at: string; salesId: string; stop: Stop; fetchSessionRef: string | null };
 
 export interface InspectionRecord { at: string; by: string; salesId: string; fetchSessionRef: string | null; result: Inspection }
-export interface PathApproval { by: string; at: string; salesId: string; accountMarker: string; inspectionAt: string; usedSearch?: boolean; usedSelect?: boolean; usedStoreOpen?: boolean }
+export interface PathApproval { by: string; at: string; salesId: string; accountMarker: string; inspectionAt: string; usedSearch?: boolean; usedSelect?: boolean; usedStoreOpen?: boolean; usedMenuOpen?: boolean }
 
 export interface PilotRecord {
   mode?: "synthetic" | "live";
@@ -93,7 +93,7 @@ export interface PilotRecord {
    * inspection only): select the one verified search option carrying the
    * consented Sales ID, verify the destination, then stop for review.
    */
-  selectConsent?: { by: string; at: string; salesId: string; openReport?: boolean; openStore?: boolean } | null;
+  selectConsent?: { by: string; at: string; salesId: string; openReport?: boolean; openStore?: boolean; openMenu?: boolean } | null;
   /** Profiles whose deletion Browserbase has not yet confirmed; retried lazily. */
   pendingDeletes?: Array<{ contextId: string; mode: "synthetic" | "live"; since: string; lastTry: string }>;
   events: Array<{ at: string; by: string; action: string }>;
@@ -238,7 +238,8 @@ export function createChipplyReportPilot(deps: PilotDeps) {
         requiresSearchStep: !searchOk(r),
         openReport: selectOk(r) ? r.selectConsent!.openReport === true : false,
         openStore: selectOk(r) ? r.selectConsent!.openStore === true : false,
-        description: `Next inspection only: if Chipply's "${SEARCH_FIELD_LABEL}" results show the consented Sales ID as text rather than a link, re-check right before acting that exactly one visible option carries that whole Sales ID inside this search's own list, then select that one option once. The page it opens must stay on manage.chipply.com, not ask to sign in, and show the same Sales ID. Then either stop for your review, or (if you also allow opening the report) follow only site links carrying that exact Sales ID to its Fundraising page and read it without staging anything. If you also allow opening the store, and the selection lands on Chipply's Online Stores list filtered to that one store with no link carrying the Sales ID, click that store's name in its one row once (never the row's Preview, Production or Copy buttons) and accept the page only if it is labeled with the same Sales ID. Nothing else is clicked or typed, nothing is downloaded, and the permission is used up by that inspection.`,
+        openMenu: selectOk(r) ? r.selectConsent!.openMenu === true : false,
+        description: `Next inspection only: if Chipply's "${SEARCH_FIELD_LABEL}" results show the consented Sales ID as text rather than a link, re-check right before acting that exactly one visible option carries that whole Sales ID inside this search's own list, then select that one option once. The page it opens must stay on manage.chipply.com, not ask to sign in, and show the same Sales ID. Then either stop for your review, or (if you also allow opening the report) follow only site links carrying that exact Sales ID to its Fundraising page and read it without staging anything. If you also allow opening the store, and the selection lands on Chipply's Online Stores list filtered to that one store with no link carrying the Sales ID, click that store's name in its one row once (never the row's Preview, Production or Copy buttons) and accept the page only if it is labeled with the same Sales ID. If you also allow the Fundraising menu, and that store page offers no link carrying the Sales ID, click its one menu item named exactly "Fundraising" once and accept only Chipply's Fundraising page for the same store. Nothing else is clicked or typed, nothing is downloaded, and the permission is used up by that inspection.`,
       } : null,
       inspectionRequired: mode === "live" && !(r.approval && r.consent && r.approval.salesId === r.consent.salesId),
       pendingDeletes: (r.pendingDeletes ?? []).map(p => ({ ref: ref(p.contextId), since: p.since, lastTry: p.lastTry })),
@@ -403,7 +404,7 @@ export function createChipplyReportPilot(deps: PilotDeps) {
   }
 
   /** Live mode: the consenting admin permits the single-use result-selection step for the next inspection. */
-  async function allowResultSelection(adminId: string, input: { acknowledged?: unknown; openReport?: unknown; openStore?: unknown }) {
+  async function allowResultSelection(adminId: string, input: { acknowledged?: unknown; openReport?: unknown; openStore?: unknown; openMenu?: unknown }) {
     devOnly();
     return serial(async () => {
       const r = await load(); needEnabled(r);
@@ -414,8 +415,10 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       const openReport = input.openReport === true;
       if (input.openStore === true && !openReport) throw err("open_report_required", "Opening the store from the Online Stores list also needs \"Also open the report\"", 400);
       const openStore = openReport && input.openStore === true;
-      r.selectConsent = { by: adminId, at: now().toISOString(), salesId: consent.salesId, openReport, openStore };
-      const then = openReport ? `then opens its Fundraising page through site links${openStore ? ", clicking the store's name on the Online Stores list once if needed" : ""}` : "stops for review before the report";
+      if (input.openMenu === true && !openStore) throw err("open_store_required", "Clicking the Fundraising menu also needs \"Also open the store\"", 400);
+      const openMenu = openStore && input.openMenu === true;
+      r.selectConsent = { by: adminId, at: now().toISOString(), salesId: consent.salesId, openReport, openStore, openMenu };
+      const then = openReport ? `then opens its Fundraising page through site links${openStore ? `, clicking the store's name on the Online Stores list once if needed${openMenu ? " and the store page's Fundraising menu item once if needed" : ""}` : ""}` : "stops for review before the report";
       log(r, adminId, `Allowed the one result-selection step for Sales ID ${consent.salesId} (next inspection only; ${then})`);
       await deps.store.save(r); emit("select_step_allowed");
       return view(r, adminId);
@@ -454,6 +457,7 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       const inspectSelect = live && mode === "inspect" && selectOk(r);
       const openAfterSelect = inspectSelect ? r.selectConsent!.openReport === true : true;
       const openStoreRow = inspectSelect ? r.selectConsent!.openStore === true : approval?.usedStoreOpen === true;
+      const openMenu = inspectSelect ? r.selectConsent!.openMenu === true : approval?.usedMenuOpen === true;
       // An approved read repeats the selection only when the approved inspection reached the report through it.
       const allowSelect = inspectSelect || (live && mode === "extract" && approval?.usedSelect === true && searchOk(r));
       if (inspectSelect) { r.selectConsent = null; log(r, adminId, "Result-selection permission used by this inspection"); await deps.store.save(r); }
@@ -462,7 +466,7 @@ export function createChipplyReportPilot(deps: PilotDeps) {
         const res = await prov(r).fetchReport(r.context.contextId, {
           salesId, storeName: consent.storeName, mode, accountMarker: approval?.accountMarker ?? null,
           allowSearch: live && searchOk(r) && (mode === "inspect" || approval?.usedSearch === true),
-          allowSelect, openAfterSelect: allowSelect && openAfterSelect, openStoreRow: allowSelect && openAfterSelect && openStoreRow, scenario,
+          allowSelect, openAfterSelect: allowSelect && openAfterSelect, openStoreRow: allowSelect && openAfterSelect && openStoreRow, openFundraisingMenu: allowSelect && openAfterSelect && openStoreRow && openMenu, scenario,
         });
         fetchSessionId = res.sessionId;
         if (r.context.signInSessionIds.includes(res.sessionId)) {
@@ -538,7 +542,7 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       if (marker.length < 3 || marker.length > 80) throw err("bad_marker", "Type the dealer/account name exactly as shown on the page (3–80 characters)", 400);
       const seen = [...res.headings, ...res.topLines].some(l => normText(l).includes(normText(marker)));
       if (!seen) throw err("marker_not_seen", "That dealer/account text does not appear in what the inspection saw", 400);
-      r.approval = { by: adminId, at: now().toISOString(), salesId: consent.salesId, accountMarker: marker, inspectionAt: ins.at, usedSearch: !!res.search, usedSelect: res.search?.selection?.destinationVerified === true, usedStoreOpen: res.search?.storeOpen?.destinationVerified === true };
+      r.approval = { by: adminId, at: now().toISOString(), salesId: consent.salesId, accountMarker: marker, inspectionAt: ins.at, usedSearch: !!res.search, usedSelect: res.search?.selection?.destinationVerified === true, usedStoreOpen: res.search?.storeOpen?.destinationVerified === true, usedMenuOpen: res.search?.menuOpen?.destinationVerified === true };
       log(r, adminId, `Approved the inspected report path for Sales ID ${consent.salesId}`);
       await deps.store.save(r); emit("inspection_approved");
       return view(r, adminId);

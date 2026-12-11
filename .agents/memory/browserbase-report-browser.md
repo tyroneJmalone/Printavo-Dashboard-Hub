@@ -42,3 +42,8 @@ Tyler's screen recording (2026-12-11) shows the staff path: search option → On
 **Agent boundary:** the agent must not launch a real browser, touch Chipply, or use installed secrets to test; only mocks. Only Tyler starts live runs in the private dev preview. Live mode is dev-only and requires BROWSERBASE_API_KEY; synthetic mode stays for tests. Keep the older consented sign-in feature separate.
 
 - Chipply's Online Stores table: element textContent concatenates cells with no separator ("9/21/2026"+"10/25/2026" → fake "202610"). Any number/ID check on DOM rows must tokenize per text node, never row.textContent. Account Summary notes carry "PROFIT CHECK:" + payee + address lines (Tyler, 2026-12-11); if absent, staff look up prior QuickBooks checks for the organization.
+
+## Store-page menu is click-only (Dec 11, 2026)
+- On Chipply's store page (settings.html?eventid=…) the Reports menu items are click-only elements, not links; link-following can never reach Fundraising from there.
+- Tyler approved a separate one-shot "Fundraising menu" click (requires the store-open tick). Each new click kind = its own consent tick, single-use, verified destination.
+- **Why:** pilot policy — every interaction step is individually approved by Tyler.
