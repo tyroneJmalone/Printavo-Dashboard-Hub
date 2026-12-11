@@ -6,6 +6,23 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 11 — Weekly Chipply check cycle: Wednesdays, and what's needed before the first run
+**Tyler's decisions:**
+- The batch runs every Wednesday and is finalized the following Wednesday.
+- Each Wednesday's batch produces a summary email listing Store, Organization, Date Closed, Payee and Amount, grouped into three sections: Held for error, Pending 1-week pause, and Final.
+
+**Proposed shape (not built yet):**
+- Wednesday intake (Hub-only, no QuickBooks writes): closed stores enter "Pending 1-week pause". Stores with missing or conflicting data go to "Held for error" with the reason.
+- The following Wednesday: a store whose latest close email is still the one from intake, and whose data is still complete, becomes "Final".
+- Recommended: "Final" means ready for a person to approve in the Hub. The checks are not created automatically. Every QuickBooks check still needs an explicit approval, and the submitted Intuit answers describe on-demand use only.
+
+**Still needed before the first real run:**
+1. Republish the Hub (automatic store creation and the latest checks changes).
+2. Choose the Operating and Fundraising accounts once in production settings.
+3. Update the Intuit app answers, which currently describe a read-only app. Only after that, turn on the production writes switch (and the batch switch).
+4. For each store: the Data Export uploaded, and the payee, mailing address and "report finalized" lines entered from the Account Summary. These steps are manual until the browser download and payee fields are built.
+5. The fallback to earlier QuickBooks checks covers only checks the Hub itself created. Earlier checks written outside the Hub must be looked up by staff.
+
 ### Dec 11 — Store-open test result, payee source, and reopened stores (proposal, not yet approved)
 - **Test result:** the search and selection worked again. On the Online Stores list, the Hub refused to click the store name. It read the dates in neighbouring columns as one run of digits (for example "2026" followed by "10" became "202610") and treated them as other store numbers. Nothing was clicked. Fixed: the Hub now reads each column separately. A real second store number in the row, or a second row for the store, still blocks the click.
 - **Payee source (Tyler):** the store's Account Summary report (Reports menu) shows the payee under "PROFIT CHECK:" in its Notes when someone has written it there. Otherwise staff look up earlier checks to that organization in QuickBooks. The Account Summary also shows the store's Fundraising and Total figures.
