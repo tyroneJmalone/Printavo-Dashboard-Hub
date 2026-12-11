@@ -336,8 +336,8 @@ export function PrintScopeJobs({ caps }: { caps: PrintscopeCapabilities }) {
                     ) : (
                       <span className="uppercase text-[9px]">{job.state}</span>
                     )}
-                    <span style={{ marginLeft: "auto" }}>
-                      {new Date(job.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    <span style={{ marginLeft: "auto", whiteSpace: "nowrap" }}>
+                      {new Date(job.createdAt).toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}
                     </span>
                   </span>
                 </span>
