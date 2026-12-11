@@ -109,7 +109,7 @@
 - [Breezy artwork reporting](breezy-artwork-report.md) — proposed invoice-level attachment proxy for artwork methods; absence is not proof of another method.
 - [AutoPrint manual batches](autoprint-manual-batch.md) — same pipeline as AutoPrint; status moves only from source statuses; counts as printed; dev clicks print for real.
 - [QuickBooks boundaries & legal drafts](quickbooks-sandbox-boundaries.md) — sandbox dev-only; real-file checks switch OFF; accounts Operating/Fundraising (COGS); legal drafts verified-only.
-- [Browserbase report-browser pilot](browserbase-report-browser.md) — always send recording/log/captcha false; Hub enforces profile expiry; exact-ID links, inspect first; result selection is single-use and stops before the report.
+- [Browserbase report-browser pilot](browserbase-report-browser.md) — recording/log/captcha false; exact-ID links only; selection may open the report if ticked; CSV download not built.
 - [Chipply Checks draft edits](chipply-check-draft-edits.md) — review≠approval; edits overlay source; per-record validation holds; uncertain lock persisted before send.
 - [Quote intake policy](quote-intake-policy.md) — dev-only intake; Voice Quote Queue auto-creates per Tyler comment (switch in ONE env); never retry uncertain writes or reuse pilot approval.
 - [AI consumer token names](ai-consumer-names.md) — names unique among non-revoked tokens only; prod index needs manual recreate; empty scopes default to wildcard.
@@ -118,3 +118,4 @@
 - [Missive comment authorship](missive-comment-authorship.md) — comment author can't distinguish Tyler from an app/MCP acting as Tyler; never sole authorization for writes.
 - [Brand + style identity](brand-style-identity.md) — stated brand decides shared style numbers (Gildan 2000/G200 ≠ Bella 2000); every product-search caller must carry the brand.
 - [Printavo whole-cent totals](printavo-whole-cent-totals.md) — sub-cent unit prices round in Printavo ($849.75 → $850.00); check the Printavo total; exact-gap dollar discount keeps the agreed total.
+- [Chipply close-email auto-import](chipply-close-email-import.md) — exact chipply.com Sales ID only; newer email refreshes only untouched auto-created stores; prod-only schedule.

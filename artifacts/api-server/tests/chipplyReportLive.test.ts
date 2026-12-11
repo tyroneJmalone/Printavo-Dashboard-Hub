@@ -788,3 +788,80 @@ test("select script: ambiguous, hidden-duplicate, foreign, untied, multi-control
     assert.equal(d.clicked ?? false, false, name); assert.deepEqual(clicks, [], name); assert.equal(other, 0, name);
   }
 });
+
+// ── Opening the report after the selection (approved by Tyler 2026-12-11) ──
+
+const FUND = `${M}/ng/fundraising.html?eventid=${SID}&v=${V}`;
+const openEnv = (over: { storePage?: Partial<PageRead>; report?: Partial<PageRead> } = {}) => {
+  const pages = { ...site({ report: over.report }), ...dash() };
+  pages[STORE_PAGE] = page(STORE_PAGE, {
+    title: `${SID} ${STORE}`, lines: [`Store ${SID} – ${STORE}`],
+    links: [{ href: `${M}/ng/reports.html?eventid=${SID}`, text: "Reports" }, { href: `${M}/ng/storeEdit.html?eventid=${SID}`, text: "Edit" }],
+    ...over.storePage,
+  });
+  return setup({ pages, fields: { [ROOT]: OK_FIELD }, results: { [ROOT]: textResult() }, rows: { [ROOT]: OK_ROW }, selects: { [ROOT]: { value: { ...OK_ROW, clicked: true }, goTo: STORE_PAGE } } });
+};
+
+test("open after selection: only when ticked; follows site links with the exact Sales ID to the Fundraising page, no extra clicks", async () => {
+  const env = openEnv();
+  await signedIn(env);
+  const st: any = await env.pilot.allowResultSelection(A, { acknowledged: true, openReport: true });
+  assert.equal(st.selectStep.openReport, true);
+  const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  const ins = r.inspection.result;
+  assert.equal(ins.stop, null, JSON.stringify(ins.stop));
+  assert.equal(ins.reachedReport, true);
+  assert.equal(ins.search.selection.destinationVerified, true);
+  assert.equal(selectCalls(env).length, 1);
+  assert.deepEqual(inputs(env).map(m => m.params.text), [SID]);
+  const navs = navsOf(env);
+  assert.ok(!navs.includes(STORE_PAGE), "the selected page is read in place, never re-opened by address");
+  assert.ok(navs.some(u => u.includes("reports.html")) && navs.includes(FUND), navs.join(" | "));
+  assert.ok(!navs.some(u => /storeEdit|sales\.html/.test(u)), "action and Sales links are never followed");
+  // Look-ahead counts the Sales report link (path only, never v).
+  assert.equal(ins.salesReportSurvey.salesLinks, 1);
+  assert.deepEqual(ins.salesReportSurvey.salesLinkPaths, ["/ng/sales.html"]);
+  assert.doesNotMatch(JSON.stringify(env.saved()), /SECRETV9/);
+  // Approvable, and the approved read repeats search + selection + open.
+  await env.pilot.approveInspection(A, { accountMarker: "Mint Printworks", confirmed: true });
+  const st2: any = await env.pilot.status(A);
+  assert.equal(st2.approval.usedSelect, true);
+  const out: any = await env.pilot.fetchReport(A, { salesId: SID });
+  assert.equal(out.ok, true, JSON.stringify(out));
+  assert.equal(out.draft.report.fundraisingTotal, "1234.50");
+  assert.equal(out.draft.paymentStaged, false);
+  assert.equal(selectCalls(env).length, 2, "one selection per read");
+});
+
+test("open after selection: unticked still stops for review; a store page linking another ID's report stops", async () => {
+  const env = openEnv();
+  await signedIn(env);
+  await env.pilot.allowResultSelection(A, { acknowledged: true });
+  const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(r.inspection.result.stop.code, "selection_review_required");
+  assert.equal(navsOf(env).length, 2);
+
+  const env2 = openEnv({ storePage: { links: [{ href: `${M}/ng/reports.html?eventid=777777`, text: "Reports" }] } });
+  await signedIn(env2);
+  await env2.pilot.allowResultSelection(A, { acknowledged: true, openReport: true });
+  const r2: any = await env2.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(r2.inspection.result.stop.code, "path_not_verified");
+  assert.ok(!navsOf(env2).some(u => u.includes("777777")));
+  await assert.rejects(env2.pilot.approveInspection(A, { accountMarker: "Mint Printworks", confirmed: true }), /cannot be approved/);
+});
+
+test("open after selection: an approved path that did not use selection never selects during a read", async () => {
+  const env = setup();
+  await signedIn(env);
+  await env.pilot.allowResultSelection(A, { acknowledged: true, openReport: true });
+  // The front page links straight to the store: no search, so the selection permission is never exercised.
+  const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(r.inspection.result.reachedReport, true);
+  await env.pilot.approveInspection(A, { accountMarker: "Mint Printworks", confirmed: true });
+  const st: any = await env.pilot.status(A);
+  assert.equal(st.approval.usedSelect, false);
+  const out: any = await env.pilot.fetchReport(A, { salesId: SID });
+  assert.equal(out.ok, true, JSON.stringify(out));
+  assert.equal(selectCalls(env).length, 0);
+  assert.equal(inputs(env).length, 0);
+});

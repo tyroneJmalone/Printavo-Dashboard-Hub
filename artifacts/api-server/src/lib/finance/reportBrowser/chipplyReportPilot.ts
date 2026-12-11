@@ -44,7 +44,9 @@ export const PILOT_SAFEGUARDS = [
   "Disconnect deletes the profile at Browserbase and then checks it is gone; an unconfirmed deletion is shown and retried",
   "Browserbase has no autofill switch: the profile starts empty and the Hub never enters credentials, so nothing is autofilled by the Hub",
   "The only typing is the separately allowed search step: the consented Sales ID digits into the \"Name or Sale Order Number\" field of Chipply's \"Find A Store Or Batch\" card (never \"Find An Order\") — no Enter, no submit, no other control, and only a single result carrying that exact Sales ID is opened",
-  "The only click is the separately allowed, single-use selection step: when the search shows the Sales ID as text, the one verified option carrying exactly that ID is selected once, after a fresh re-check; the destination must show the same Sales ID, and the read then stops for review before any report is opened",
+  "The only click is the separately allowed, single-use selection step: when the search shows the Sales ID as text, the one verified option carrying exactly that ID is selected once, after a fresh re-check; the destination must show the same Sales ID. The read then stops for review, or — only if the admin also allowed opening the report — follows site links carrying that exact Sales ID to the Fundraising page, with no further clicks",
+  "An approved read repeats the search and selection only when the approved inspection used them and reached the report through them",
+  "Nothing is downloaded: the read only counts which Sales report and Export/Download links the pages show, to design the later download step",
   "No payment, vendor or check is created, and QuickBooks is never called",
 ];
 
@@ -68,7 +70,7 @@ export type FetchOutcome =
   | { ok: false; at: string; salesId: string; stop: Stop; fetchSessionRef: string | null };
 
 export interface InspectionRecord { at: string; by: string; salesId: string; fetchSessionRef: string | null; result: Inspection }
-export interface PathApproval { by: string; at: string; salesId: string; accountMarker: string; inspectionAt: string; usedSearch?: boolean }
+export interface PathApproval { by: string; at: string; salesId: string; accountMarker: string; inspectionAt: string; usedSearch?: boolean; usedSelect?: boolean }
 
 export interface PilotRecord {
   mode?: "synthetic" | "live";
@@ -90,7 +92,7 @@ export interface PilotRecord {
    * inspection only): select the one verified search option carrying the
    * consented Sales ID, verify the destination, then stop for review.
    */
-  selectConsent?: { by: string; at: string; salesId: string } | null;
+  selectConsent?: { by: string; at: string; salesId: string; openReport?: boolean } | null;
   /** Profiles whose deletion Browserbase has not yet confirmed; retried lazily. */
   pendingDeletes?: Array<{ contextId: string; mode: "synthetic" | "live"; since: string; lastTry: string }>;
   events: Array<{ at: string; by: string; action: string }>;
@@ -233,7 +235,8 @@ export function createChipplyReportPilot(deps: PilotDeps) {
         allowed: selectOk(r),
         at: selectOk(r) ? r.selectConsent!.at : null,
         requiresSearchStep: !searchOk(r),
-        description: `Next inspection only: if Chipply's "${SEARCH_FIELD_LABEL}" results show the consented Sales ID as text rather than a link, re-check right before acting that exactly one visible option carries that whole Sales ID inside this search's own list, then select that one option once. The page it opens must stay on manage.chipply.com, not ask to sign in, and show the same Sales ID; the read then stops for your review. The report is not opened, nothing else is clicked or typed, and the permission is used up by that inspection.`,
+        openReport: selectOk(r) ? r.selectConsent!.openReport === true : false,
+        description: `Next inspection only: if Chipply's "${SEARCH_FIELD_LABEL}" results show the consented Sales ID as text rather than a link, re-check right before acting that exactly one visible option carries that whole Sales ID inside this search's own list, then select that one option once. The page it opens must stay on manage.chipply.com, not ask to sign in, and show the same Sales ID. Then either stop for your review, or (if you also allow opening the report) follow only site links carrying that exact Sales ID to its Fundraising page and read it without staging anything. Nothing else is clicked or typed, nothing is downloaded, and the permission is used up by that inspection.`,
       } : null,
       inspectionRequired: mode === "live" && !(r.approval && r.consent && r.approval.salesId === r.consent.salesId),
       pendingDeletes: (r.pendingDeletes ?? []).map(p => ({ ref: ref(p.contextId), since: p.since, lastTry: p.lastTry })),
@@ -398,7 +401,7 @@ export function createChipplyReportPilot(deps: PilotDeps) {
   }
 
   /** Live mode: the consenting admin permits the single-use result-selection step for the next inspection. */
-  async function allowResultSelection(adminId: string, input: { acknowledged?: unknown }) {
+  async function allowResultSelection(adminId: string, input: { acknowledged?: unknown; openReport?: unknown }) {
     devOnly();
     return serial(async () => {
       const r = await load(); needEnabled(r);
@@ -406,8 +409,9 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       const consent = needOwner(r, adminId);
       if (!searchOk(r)) throw err("search_consent_required", "Allow the store-search step first; selection only follows that search");
       if (input.acknowledged !== true) throw err("not_acknowledged", "Tick the selection-step permission first", 400);
-      r.selectConsent = { by: adminId, at: now().toISOString(), salesId: consent.salesId };
-      log(r, adminId, `Allowed the one result-selection step for Sales ID ${consent.salesId} (next inspection only; stops for review before the report)`);
+      const openReport = input.openReport === true;
+      r.selectConsent = { by: adminId, at: now().toISOString(), salesId: consent.salesId, openReport };
+      log(r, adminId, `Allowed the one result-selection step for Sales ID ${consent.salesId} (next inspection only; ${openReport ? "then opens its Fundraising page through site links" : "stops for review before the report"})`);
       await deps.store.save(r); emit("select_step_allowed");
       return view(r, adminId);
     });
@@ -442,14 +446,17 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       const at = now().toISOString();
       let fetchSessionId: string | null = null;
       // Single use: consumed (and saved) before the browser opens, so a crash or provider error cannot reuse it.
-      const allowSelect = live && mode === "inspect" && selectOk(r);
-      if (allowSelect) { r.selectConsent = null; log(r, adminId, "Result-selection permission used by this inspection"); await deps.store.save(r); }
+      const inspectSelect = live && mode === "inspect" && selectOk(r);
+      const openAfterSelect = inspectSelect ? r.selectConsent!.openReport === true : true;
+      // An approved read repeats the selection only when the approved inspection reached the report through it.
+      const allowSelect = inspectSelect || (live && mode === "extract" && approval?.usedSelect === true && searchOk(r));
+      if (inspectSelect) { r.selectConsent = null; log(r, adminId, "Result-selection permission used by this inspection"); await deps.store.save(r); }
       const fail = (stop: Stop): FetchOutcome => ({ ok: false, at, salesId, fetchSessionRef: ref(fetchSessionId), stop });
       try {
         const res = await prov(r).fetchReport(r.context.contextId, {
           salesId, storeName: consent.storeName, mode, accountMarker: approval?.accountMarker ?? null,
           allowSearch: live && searchOk(r) && (mode === "inspect" || approval?.usedSearch === true),
-          allowSelect, scenario,
+          allowSelect, openAfterSelect: allowSelect && openAfterSelect, scenario,
         });
         fetchSessionId = res.sessionId;
         if (r.context.signInSessionIds.includes(res.sessionId)) {
@@ -525,7 +532,7 @@ export function createChipplyReportPilot(deps: PilotDeps) {
       if (marker.length < 3 || marker.length > 80) throw err("bad_marker", "Type the dealer/account name exactly as shown on the page (3–80 characters)", 400);
       const seen = [...res.headings, ...res.topLines].some(l => normText(l).includes(normText(marker)));
       if (!seen) throw err("marker_not_seen", "That dealer/account text does not appear in what the inspection saw", 400);
-      r.approval = { by: adminId, at: now().toISOString(), salesId: consent.salesId, accountMarker: marker, inspectionAt: ins.at, usedSearch: !!res.search };
+      r.approval = { by: adminId, at: now().toISOString(), salesId: consent.salesId, accountMarker: marker, inspectionAt: ins.at, usedSearch: !!res.search, usedSelect: res.search?.selection?.destinationVerified === true };
       log(r, adminId, `Approved the inspected report path for Sales ID ${consent.salesId}`);
       await deps.store.save(r); emit("inspection_approved");
       return view(r, adminId);

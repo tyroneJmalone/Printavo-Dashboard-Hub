@@ -23,6 +23,11 @@ import {
   countLinkedInvoices,
   normalizeName,
 } from "../lib/chipply/matching";
+import {
+  closeEmailImportStatus,
+  runCloseEmailImportOnce,
+  closeEmailImportConfigured,
+} from "../lib/chipply/closeEmailAutoImport";
 
 /**
  * Chipply web stores — imported via pasted "Web Store Closed" emails
@@ -690,6 +695,53 @@ router.get("/chipply/detected", async (req, res) => {
   } catch (err) {
     req.log.error({ err }, "list detected chipply stores failed");
     res.status(500).json({ error: "Failed to scan for stores" });
+  }
+});
+
+// ── Automatic store creation from close emails (Missive) ────────────
+
+router.get("/chipply/close-email-imports", async (req, res) => {
+  try {
+    const r = await pool.query(
+      `SELECT i.message_id, i.conversation_id, i.subject, i.delivered_at, i.sales_id, i.outcome, i.detail,
+              i.store_id, i.processed_at, s.store_name
+         FROM chipply_close_email_imports i
+         LEFT JOIN chipply_stores s ON s.id = i.store_id
+        ORDER BY i.processed_at DESC, i.delivered_at DESC
+        LIMIT 100`,
+    );
+    res.json({
+      status: closeEmailImportStatus(),
+      imports: r.rows.map((row) => ({
+        messageId: row.message_id,
+        conversationId: row.conversation_id,
+        subject: row.subject,
+        deliveredAt: row.delivered_at,
+        salesId: row.sales_id,
+        outcome: row.outcome,
+        detail: row.detail,
+        storeId: row.store_id,
+        storeName: row.store_name,
+        processedAt: row.processed_at,
+      })),
+    });
+  } catch (err) {
+    req.log.error({ err }, "list chipply close-email imports failed");
+    res.status(500).json({ error: "Failed to load close-email imports" });
+  }
+});
+
+router.post("/chipply/close-email-imports/run", async (req, res) => {
+  if (!closeEmailImportConfigured()) {
+    res.status(503).json({ error: "Missive is not connected, so close emails cannot be read." });
+    return;
+  }
+  try {
+    const summary = await runCloseEmailImportOnce("manual");
+    res.json({ summary, status: closeEmailImportStatus() });
+  } catch (err) {
+    req.log.error({ err }, "chipply close-email import run failed");
+    res.status(502).json({ error: "Could not read close emails from Missive. Try again shortly." });
   }
 });
 

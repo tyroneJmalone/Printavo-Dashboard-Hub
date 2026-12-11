@@ -635,18 +635,50 @@ export interface Inspection {
     };
   } | null;
   parsed: { salesIds: string[]; storeName: string | null; status: string | null; finalizedAt: string | null; fundraisingTotal: string | null; notesFound: boolean } | null;
+  /**
+   * Read-only survey for the future Sales Report download step (nothing is
+   * clicked or downloaded): counts only, from pages the walk already read.
+   */
+  salesReportSurvey?: SalesReportSurvey | null;
   stop: Stop | null;
+}
+
+export interface SalesReportSurvey {
+  /** Distinct site links carrying this exact Sales ID whose text mentions Sales (not Fundraising). */
+  salesLinks: number;
+  /** Their page paths only (never the query, so no `v` value), up to 4. */
+  salesLinkPaths: string[];
+  /** Links or lines on the pages read whose text reads like Export / Download / CSV / Excel. */
+  exportMentions: number;
+}
+
+const EXPORT_TEXT = /\b(export|download|csv|excel|xlsx)\b/i;
+/** Adds what one already-read page shows about a Sales report; never follows or clicks anything. */
+export function surveySalesReport(acc: SalesReportSurvey | null, p: PageRead, salesId: string): SalesReportSurvey {
+  const out: SalesReportSurvey = acc ? { ...acc, salesLinkPaths: [...acc.salesLinkPaths] } : { salesLinks: 0, salesLinkPaths: [], exportMentions: 0 };
+  for (const l of p.links) {
+    if (!onAllowedHost(l.href) || eventIdOf(l.href) !== salesId) continue;
+    const t = l.text.trim();
+    if (EXPORT_TEXT.test(t)) out.exportMentions++;
+    if (!/\bsales\b/i.test(t) || /fundrais/i.test(t)) continue;
+    const path = parse(l.href)!.pathname.toLowerCase().slice(0, 60);
+    if (path === REPORT_PATH || out.salesLinkPaths.includes(path)) continue;
+    out.salesLinks++;
+    if (out.salesLinkPaths.length < 4) out.salesLinkPaths.push(path);
+  }
+  out.exportMentions += p.lines.filter(l => l.length <= 40 && EXPORT_TEXT.test(l)).length;
+  return out;
 }
 
 export function buildInspection(input: {
   salesId: string; steps: Inspection["steps"]; last: PageRead | null; reached: boolean; parsed: ParsedReport | null;
-  stop: Stop | null; nameOnly: number; offSite: number; search?: Inspection["search"];
+  stop: Stop | null; nameOnly: number; offSite: number; search?: Inspection["search"]; salesReportSurvey?: SalesReportSurvey | null;
 }): Inspection {
   const p = input.last;
   const pick = (re: RegExp, n = 8) => (p?.lines ?? []).filter(l => re.test(l)).slice(0, n).map(l => clean(l));
   return {
     reachedReport: input.reached,
-    steps: input.steps.slice(0, 8),
+    steps: input.steps.slice(0, 12),
     pageTitle: p ? clean(p.title, 120) : null,
     headings: (p?.headings ?? []).slice(0, 12).map(h => clean(h, 120)),
     topLines: (p?.lines ?? []).slice(0, 25).map(l => clean(l)),
@@ -656,6 +688,7 @@ export function buildInspection(input: {
     nameOnlyLinksIgnored: input.nameOnly,
     offSiteLinksIgnored: input.offSite,
     search: input.search ?? null,
+    salesReportSurvey: input.salesReportSurvey ?? null,
     parsed: input.parsed ? {
       salesIds: input.parsed.salesIds, storeName: input.parsed.storeName ? clean(input.parsed.storeName, 120) : null,
       status: input.parsed.status, finalizedAt: input.parsed.finalizedAt, fundraisingTotal: input.parsed.fundraisingTotal,

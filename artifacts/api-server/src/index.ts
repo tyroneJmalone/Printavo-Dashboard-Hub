@@ -21,6 +21,7 @@ import { refreshDueShipments } from "./lib/purchasing/carrierTracking";
 import { launchBackgroundWorkers } from "./lib/backgroundWorkers";
 import { startQuoteQueueMonitor } from "./lib/quoteIntake/quoteQueue";
 import { createPgDirectDeps } from "./lib/quoteIntake/pgDirect";
+import { startCloseEmailImportScheduler } from "./lib/chipply/closeEmailAutoImport";
 
 const rawPort = process.env["PORT"];
 
@@ -73,6 +74,8 @@ initializePrintavoConnection().then(() => app.listen(port, (err) => {
     { name: "color-swatch-evidence", start: () => startColorEvidenceWorker(logger) },
     // Email activity tracker — dormant until GOOGLE_SERVICE_ACCOUNT_JSON is set.
     { name: "email-and-missive-sync", start: () => startEmailActivityScheduler(logger) },
+    // Chipply close emails → Sales → Chipply Stores (published Hub only, every 30 min).
+    { name: "chipply-close-email-import", start: () => startCloseEmailImportScheduler(logger) },
     { name: "knowledge-drive-sync", start: () => startKnowledgeDriveScheduler(logger) },
     { name: "shipment-tracking-refresh", start: () => {
       if (process.env.NODE_ENV !== "production") return;

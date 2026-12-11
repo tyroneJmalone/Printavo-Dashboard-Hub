@@ -6,6 +6,15 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 11 — Store creation from close emails built; browser automation can now open the report
+
+**Built (development Hub; reaches the live Hub when republished):**
+- **Automatic store creation.** The Hub reads Chipply "Web Store Closed" emails labeled Merch Payouts in Missive (delivered Oct 1, 2026 or later) and creates a Chipply Stores entry for each one. Matching uses only the exact Sales ID in the email's own Chipply link, never the name. Stores with 0 orders, forwarded copies and emails with no Sales ID or several are skipped and listed for review. The published Hub checks every 30 minutes; development has a "Check now" button on the Chipply Stores page. The first live run should create about 50 stores, including GCCSA Fall '26.
+- **Finding: Chipply often sends several close emails for one store** (for example Rise Dance went 23 → 24 → 25 orders, EK Strong 32 → 59, Pennichuck 56 → 57 → 73). Rule chosen: a store created automatically is refreshed from a newer close email only until someone edits it, imports its Sales Report or archives it. A store staff entered or edited is never changed; the newer figures are only noted in the results list.
+- **Browser automation: opening the report.** The one-time selection permission now has an optional "also open the report" tick. With it, after selecting the store from search and confirming the Sales ID, the browser follows only links carrying that exact Sales ID to the Fundraising page and reads it. Once approved, later reads repeat the same path.
+
+**Still not built: downloading the Sales Report CSV.** Nobody has seen Chipply's Sales report page through the automation yet, so a download step would be guesswork. Each read now counts the Sales report links and Export/Download buttons it sees (without clicking), so the next live test gives the facts needed to design the download.
+
 ### Dec 11 — Could adding a store to Chipply Stores (check step 2) be automated? (feasibility question)
 
 **Context:** GCCSA Fall '26 (Sales ID 643571, Gate City Charter School For the Arts) was chosen as the first real Chipply check in the live Hub. Step 2 of the run sheet is manual: add the store to Sales → Chipply Stores, import its Chipply Sales Report CSV, and type the labeled check lines into Notes. Checked read-only: the live Hub's 101 stores were all entered on Oct 3–4 or earlier. None has a sales report or check notes, and GCCSA (closed Oct 26) isn't there.

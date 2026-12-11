@@ -58,7 +58,8 @@
     "test:printscope-review-history-integration": "node ./test-printscope-review-history-integration.mjs",
     "harness:quote-intake-voice": "node ./run-quote-intake-voice-harness.mjs",
     "test:quote-intake-direct": "node ./test-quote-intake-direct.mjs",
-    "probe:quote-intake-direct": "NODE_ENV=development node ./probe-quote-intake-direct.mjs"
+    "probe:quote-intake-direct": "NODE_ENV=development node ./probe-quote-intake-direct.mjs",
+    "test:chipply-close-emails": "node ./test-chipply-close-emails.mjs"
   },
   "dependencies": {
     "@clerk/express": "^2.1.42",

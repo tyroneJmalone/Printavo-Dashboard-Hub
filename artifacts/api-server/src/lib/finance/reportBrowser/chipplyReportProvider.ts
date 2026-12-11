@@ -116,6 +116,12 @@ export interface FetchRequest {
    * stop for review before the report is opened. False = never click anything.
    */
   allowSelect?: boolean;
+  /**
+   * With allowSelect: after the destination is verified, continue along site
+   * links carrying the exact Sales ID to the Fundraising page instead of
+   * stopping for review. No further clicks or typing.
+   */
+  openAfterSelect?: boolean;
   scenario: SyntheticScenario | null;
 }
 

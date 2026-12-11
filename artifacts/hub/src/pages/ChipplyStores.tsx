@@ -14,6 +14,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { InvoiceCategories } from "@/components/chipply/InvoiceCategories";
 import { DetailedDataImport } from "@/components/chipply/DetailedData";
 import { SummaryImportDialog } from "@/components/chipply/SummaryImport";
+import { CloseEmailImports } from "@/components/chipply/CloseEmailImports";
 import {
   useListChipplyStores,
   getListChipplyStoresQueryKey,
@@ -872,6 +873,8 @@ export default function ChipplyStores() {
         </div>
 
         <div className="flex flex-wrap gap-2"><DetailedDataImport /><Button data-testid="button-import-summary" variant="outline" onClick={() => { setGuideSummary(false); setSummaryOpen(true); }}>Import store summary CSV</Button></div>
+
+        <CloseEmailImports />
 
         {stores.length > 0 && (
           <div className="space-y-1.5">
