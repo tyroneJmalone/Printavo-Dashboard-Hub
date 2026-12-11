@@ -410,17 +410,39 @@ export type DestinationCheck = { kind: "verified" } | { kind: "wait" } | { kind:
  * not be a sign-in or challenge page, must carry exactly this Sales ID in its
  * address, must show it as a whole number, and must not label any other Sales ID.
  */
-export function checkSelectionDestination(p: PageRead, salesId: string): DestinationCheck {
+export function checkSelectionDestination(p: PageRead, salesId: string, fromUrl?: string): DestinationCheck {
   if (!onAllowedHost(p.url)) return { kind: "stop", stop: { code: "unapproved_redirect", message: "The selection led outside manage.chipply.com. Stopped without reading it." } };
   const k = classify(p);
   if (k !== "page") return { kind: "stop", stop: { code: "login_challenge", message: "Chipply asked to sign in or verify after the selection. Stopped; it is never bypassed." } };
   const id = eventIdOf(p.url);
-  if (id === null) return { kind: "wait" };
+  if (id === null) return listDestination(p, salesId, fromUrl);
   if (id !== salesId) return { kind: "stop", stop: { code: "changed_store", message: "The selection opened a page for a different Sales ID. Stopped." } };
   const labeled = [...p.lines.join("\n").matchAll(new RegExp(SALES_ID_LABEL.source, "gi"))].map(m => m[2]);
   if (labeled.some(v => v !== salesId)) return { kind: "stop", stop: { code: "changed_store", message: "The destination page labels a different Sales ID. Stopped." } };
   const whole = new RegExp(`(^|\\D)${salesId}(\\D|$)`);
   if (![p.title, ...p.headings, ...p.lines].some(l => whole.test(l))) return { kind: "wait" };
+  return { kind: "verified" };
+}
+
+/**
+ * Chipply's real selection (live run 2026-12-11) opens its "Online Stores"
+ * list (/ng/store-and-catalog-batch.html) filtered to the one store, with no
+ * eventid in the address. Accept it only when the page actually changed away
+ * from the search page, a line shows "Name (<Sales ID>)", every table row that
+ * starts with a Sales-ID-like number starts with THIS ID, and no "(NNNNNN)" or
+ * labeled Sales ID names another store.
+ */
+const ROW_ID = /^(\d{5,7})\s/;
+const PAREN_ID = /\((\d{5,7})\)/g;
+function listDestination(p: PageRead, salesId: string, fromUrl?: string): DestinationCheck {
+  const path = (u: string) => parse(u)?.pathname.toLowerCase() ?? "";
+  if (!fromUrl || path(p.url) === path(fromUrl)) return { kind: "wait" };
+  const lines = [p.title, ...p.headings, ...p.lines];
+  const labeled = [...p.lines.join("\n").matchAll(new RegExp(SALES_ID_LABEL.source, "gi"))].map(m => m[2]);
+  const parens = lines.flatMap(l => [...l.matchAll(PAREN_ID)].map(m => m[1]));
+  const rows = p.lines.map(l => ROW_ID.exec(l.trim())?.[1]).filter((v): v is string => !!v);
+  if ([...labeled, ...parens, ...rows].some(v => v !== salesId)) return { kind: "stop", stop: { code: "changed_store", message: "The page the selection opened lists another store's Sales ID. Stopped." } };
+  if (!parens.includes(salesId) || !rows.includes(salesId)) return { kind: "wait" };
   return { kind: "verified" };
 }
 
@@ -626,6 +648,8 @@ export interface Inspection {
     label: string; typedSalesId: string | null; otherResultsIgnored: number; diagnostics?: SearchDiagnostics;
     /** Only when the Sales ID showed as text, not as a link: structure of that row (no click was made). */
     resultRow?: ResultRowDiagnostics & { verdict: { candidate: boolean; reason: string } };
+    /** No-click structure check of this store's row on the page the selection opened (when no link carried the ID). */
+    landedRow?: ResultRowDiagnostics | null;
     /** The separately approved selection step, when permitted for this inspection. */
     selection?: {
       attempted: boolean; clicked: boolean; reason: string;

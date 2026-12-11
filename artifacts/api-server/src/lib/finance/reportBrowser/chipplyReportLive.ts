@@ -234,7 +234,7 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
       last = await read(cdp, tab);
       const w = describeUrl(last.url, salesId);
       sel.destination = w;
-      const d = checkSelectionDestination(last, salesId);
+      const d = checkSelectionDestination(last, salesId, fresh.url);
       if (d.kind === "stop") {
         steps.push({ page: w, note: "Destination not accepted" });
         // Off-site, sign-in and challenge pages are never read into the record; keep the last approved page instead.
@@ -328,6 +328,12 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
           continue;
         }
         steps.push({ page: where, note: "No safe next link" });
+        if (search?.selection?.destinationVerified && hop.stop.code === "path_not_verified") {
+          // Read-only: describe the structure of this store's row on the opened page (nothing clicked).
+          const row = sanitizeResultDiagnostics((await cdp.call("Runtime.evaluate", { expression: resultDiagnosticsScript(req.salesId), returnByValue: true }, tab))?.result?.value);
+          search = { ...search, landedRow: row };
+          steps.push({ page: where, note: `This store's row checked without clicking: ${row.rowsWithId} visible row(s), kind ${row.rowKind ?? "unknown"}, ${row.actionableCount} actionable control(s)${row.controlKinds.length ? ` (${row.controlKinds.join(", ")})` : ""}` });
+        }
         return stopWith(hop.stop);
       }
       steps.push({ page: where, note: `Following ${hop.why}` });

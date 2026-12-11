@@ -31,6 +31,7 @@ type Inspection = {
       labelSources: string[]; emptyConfirmed: boolean; focused: boolean;
     };
     resultRow?: ResultRow;
+    landedRow?: ResultRow | null;
     selection?: { attempted: boolean; clicked: boolean; reason: string; destination: string | null; destinationVerified: boolean };
   } | null;
   parsed: { salesIds: string[]; storeName: string | null; status: string | null; finalizedAt: string | null; fundraisingTotal: string | null; notesFound: boolean } | null;
@@ -431,6 +432,12 @@ function InspectionView(p: {
       {r.search?.typedSalesId && <p className="text-[11px] text-slate-400" data-testid="text-pilot-search-used">Used the search step: typed <span className="font-mono">{r.search.typedSalesId}</span> under “{r.search.label}”; {r.search.otherResultsIgnored} result(s) for other Sales IDs ignored. Approving lets later reads repeat this same step.</p>}
       {r.search && !r.search.typedSalesId && r.search.diagnostics && <SearchDiagnosticsView d={r.search.diagnostics} />}
       {r.search?.resultRow && <ResultRowView d={r.search.resultRow} />}
+      {r.search?.landedRow && (
+        <div data-testid="pilot-landed-row">
+          <p className="text-[11px] text-slate-400">On the page the selection opened, no link carried this Sales ID. This store's row there (checked without clicking):</p>
+          <ResultRowView d={{ ...r.search.landedRow, verdict: { candidate: false, reason: "Opening this row would need a separately approved step." } }} />
+        </div>
+      )}
       {r.search?.selection && (
         <p className={`text-[11px] ${r.search.selection.destinationVerified ? "text-[#34d399]" : "text-amber-300"}`} data-testid="text-pilot-selection">
           Selection step: {!r.search.selection.attempted ? `not attempted (${r.search.selection.reason})`

@@ -865,3 +865,56 @@ test("open after selection: an approved path that did not use selection never se
   assert.equal(selectCalls(env).length, 0);
   assert.equal(inputs(env).length, 0);
 });
+
+// ── Real destination seen live (2026-12-11): the Online Stores list, no eventid in the address ──
+const LIST = `${M}/ng/store-and-catalog-batch.html?state=x1&s=y2&v=${V}`;
+const listPage = (over: Partial<PageRead> = {}) => page(LIST, {
+  lines: ["Online Stores", `${STORE} (${SID})`, "Sale Order", "Status", `${SID} Complete 6/16/2026 7/5/2026 7/15/2026 7/21/2026`],
+  links: [{ href: `${M}/ng/store.html?eventid=${SID}`, text: STORE }], ...over,
+});
+const listEnv = (lp: PageRead, row?: Record<string, unknown>) => {
+  const pages = { ...site(), ...dash() };
+  pages[STORE_PAGE] = page(STORE_PAGE, { title: `${SID} ${STORE}`, lines: [`Store ${SID} – ${STORE}`], links: [{ href: `${M}/ng/reports.html?eventid=${SID}`, text: "Reports" }] });
+  pages[LIST] = lp;
+  return setup({ pages, fields: { [ROOT]: OK_FIELD }, results: { [ROOT]: textResult() }, rows: { [ROOT]: OK_ROW, ...(row ? { [LIST]: row } : {}) }, selects: { [ROOT]: { value: { ...OK_ROW, clicked: true }, goTo: LIST } } });
+};
+
+test("list destination: the filtered Online Stores page is verified and the walk follows its exact-ID link to the report", async () => {
+  const env = listEnv(listPage());
+  await signedIn(env);
+  await env.pilot.allowResultSelection(A, { acknowledged: true, openReport: true });
+  const r: any = await env.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  const ins = r.inspection.result;
+  assert.equal(ins.stop, null, JSON.stringify(ins.stop));
+  assert.equal(ins.search.selection.destinationVerified, true);
+  assert.equal(ins.reachedReport, true);
+  assert.equal(selectCalls(env).length, 1);
+  assert.doesNotMatch(JSON.stringify(env.saved()), /SECRETV9/);
+});
+
+test("list destination: another store's row stops; no exact-ID link describes the row without clicking", async () => {
+  const other = listEnv(listPage({ lines: ["Online Stores", `${STORE} (${SID})`, `${SID} Complete`, "5534981 Open"] }));
+  await signedIn(other);
+  await other.pilot.allowResultSelection(A, { acknowledged: true, openReport: true });
+  const r1: any = await other.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  assert.equal(r1.inspection.result.stop.code, "changed_store");
+
+  const nolink = listEnv(listPage({ links: [] }), { ...OK_ROW, rowKind: "table-row", controlKinds: ["role-option"] });
+  await signedIn(nolink);
+  await nolink.pilot.allowResultSelection(A, { acknowledged: true, openReport: true });
+  const r2: any = await nolink.pilot.fetchReport(A, { salesId: SID, mode: "inspect" });
+  const ins = r2.inspection.result;
+  assert.equal(ins.stop.code, "path_not_verified");
+  assert.equal(ins.search.selection.destinationVerified, true);
+  assert.ok(ins.search.landedRow, "row structure recorded");
+  assert.equal(selectCalls(nolink).length, 1, "the landed row is never clicked");
+});
+
+test("list destination: pure rules", () => {
+  const from = `${M}/ng/account-dashboard.html?v=${V}`;
+  assert.equal(checkSelectionDestination(listPage(), SID, from).kind, "verified");
+  assert.equal(checkSelectionDestination(listPage(), SID).kind, "wait", "needs proof the page changed");
+  assert.equal(checkSelectionDestination({ ...listPage(), url: from }, SID, from).kind, "wait", "still the search page");
+  assert.equal(checkSelectionDestination(listPage({ lines: [`${STORE} (${SID})`] }), SID, from).kind, "wait", "no store row yet");
+  assert.equal(checkSelectionDestination(listPage({ lines: [`Other (777777)`, `${SID} Complete`, `${STORE} (${SID})`] }), SID, from).kind, "stop");
+});
