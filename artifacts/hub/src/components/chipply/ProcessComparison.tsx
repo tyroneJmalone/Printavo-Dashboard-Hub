@@ -1,5 +1,6 @@
 import type { ChipplyProcessComparison, ChipplyQuantityCandidate } from "@workspace/api-client-react";
 import { SplitReview, type SplitReviewContext } from "./SplitReview";
+import { downloadProcessComparisonCsv } from "./processComparisonCsv";
 
 function Candidate({ candidate, ambiguous }: { candidate: ChipplyQuantityCandidate; ambiguous: boolean }) {
   const reliable = candidate.state === "matched" || candidate.state === "different";
@@ -33,7 +34,14 @@ function Candidate({ candidate, ambiguous }: { candidate: ChipplyQuantityCandida
 
 export function ProcessComparisons({ comparisons, splitContext }: { comparisons: ChipplyProcessComparison[]; splitContext?: SplitReviewContext }) {
   return <section className="space-y-3" aria-label="Garment quantities by process">
-    <h3 className="font-semibold text-white">Garment quantities by process</h3>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="font-semibold text-white">Garment quantities by process</h3>
+      <button type="button" disabled={!comparisons.length} onClick={() => downloadProcessComparisonCsv(comparisons)}
+        className="rounded border border-slate-600 px-3 py-1.5 text-xs text-emerald-400 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">
+        Download comparison CSV
+      </button>
+    </div>
+    <p className="text-xs text-slate-400">CSV includes all current comparison rows and evidence warnings, including provisional differences. No buyer data; no changes to Printavo.</p>
     <p className="text-xs text-slate-400">Read-only comparison of the complete source process group using normalized style, color and size labels. Equal grand totals do not prove matching garments. Colors are not substituted; generic Other stays distinct unless the existing product-specific one-size rule applies. Quantity matching alone does not verify a production method.</p>
     {comparisons.map(group => <details key={group.processKey} className="rounded-lg border border-slate-700 p-3">
       <summary className="cursor-pointer text-sm text-emerald-400">{group.processNames.join(" / ")} · {group.splitReview ? `Split review: ${group.splitReview.state}` : group.state === "ambiguous" ? "Multiple candidates — explicit review required" : group.state === "unmatched" ? "No supported invoice candidate" : group.candidates[0]?.state === "different" ? "Quantity differences" : group.candidates[0]?.state === "matched" ? "Quantities match" : "Incomplete evidence"}</summary>
