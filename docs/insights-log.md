@@ -6,6 +6,12 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 11 — Chipply store-open test: the store page opened; its menu has no links
+
+- Tyler's inspection (Fuel Summer, Sales ID 553498) got further than ever: the search found the store, the store's row was clicked once, and Chipply opened that store's page (it shows "Sales ID: 553498").
+- It stopped there because the store's side menu (Account Summary, Sales Order Summary, **Fundraising**, Deposits, **Data Export**, Sales Tax Report, Order Summary, Order Details) is made of click-only buttons, not web links. The inspection only follows links that carry the store's Sales ID, so it found nothing safe to follow and stopped without guessing any address.
+- Next possible step (needs Tyler's OK): allow one more click — the menu item by its exact name, only on a page already proven to be this store — then read the page that opens and stop. Nothing is downloaded or changed.
+
 ### Dec 11 — Weekly Chipply check cycle built (how it behaves)
 
 - **When it runs:** every Wednesday at 8 AM Eastern, in the published Hub only. If the Hub is down at 8 AM, that week is skipped (no catch-up), and it never runs twice in one day. If a run fails partway, nothing is moved or emailed and an admin can retry that day's run by hand.
