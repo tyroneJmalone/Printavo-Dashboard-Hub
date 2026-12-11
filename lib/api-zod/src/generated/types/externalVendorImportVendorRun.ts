@@ -6,7 +6,11 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export interface ExternalVendorImportResult {
+export interface ExternalVendorImportVendorRun {
+  vendor: string;
+  /** running | succeeded | partial | failed | interrupted */
+  status: string;
+  dateBasis: string;
   since: string;
   through: string;
   imported: number;

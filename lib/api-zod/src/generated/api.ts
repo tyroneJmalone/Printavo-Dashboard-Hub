@@ -7079,12 +7079,90 @@ export const ListExternalVendorOrdersResponse = zod.array(ListExternalVendorOrde
 
 
 export const ImportExternalVendorOrdersResponse = zod.object({
+  "id": zod.string(),
+  "status": zod.string().describe('running | succeeded | partial | failed | interrupted'),
+  "since": zod.string(),
+  "through": zod.string(),
+  "startedAt": zod.string(),
+  "finishedAt": zod.string().nullable(),
+  "imported": zod.number(),
+  "updated": zod.number(),
+  "skippedHub": zod.number(),
+  "errors": zod.array(zod.string()),
+  "failure": zod.string().nullable(),
+  "vendors": zod.array(zod.object({
+  "vendor": zod.string(),
+  "status": zod.string().describe('running | succeeded | partial | failed | interrupted'),
+  "dateBasis": zod.string(),
   "since": zod.string(),
   "through": zod.string(),
   "imported": zod.number(),
   "updated": zod.number(),
   "skippedHub": zod.number(),
   "errors": zod.array(zod.string())
+}))
+})
+
+
+export const GetExternalVendorImportStatusResponse = zod.object({
+  "running": zod.boolean(),
+  "latest": zod.union([zod.object({
+  "id": zod.string(),
+  "status": zod.string().describe('running | succeeded | partial | failed | interrupted'),
+  "since": zod.string(),
+  "through": zod.string(),
+  "startedAt": zod.string(),
+  "finishedAt": zod.string().nullable(),
+  "imported": zod.number(),
+  "updated": zod.number(),
+  "skippedHub": zod.number(),
+  "errors": zod.array(zod.string()),
+  "failure": zod.string().nullable(),
+  "vendors": zod.array(zod.object({
+  "vendor": zod.string(),
+  "status": zod.string().describe('running | succeeded | partial | failed | interrupted'),
+  "dateBasis": zod.string(),
+  "since": zod.string(),
+  "through": zod.string(),
+  "imported": zod.number(),
+  "updated": zod.number(),
+  "skippedHub": zod.number(),
+  "errors": zod.array(zod.string())
+}))
+}),zod.null()]),
+  "recent": zod.array(zod.object({
+  "id": zod.string(),
+  "status": zod.string().describe('running | succeeded | partial | failed | interrupted'),
+  "since": zod.string(),
+  "through": zod.string(),
+  "startedAt": zod.string(),
+  "finishedAt": zod.string().nullable(),
+  "imported": zod.number(),
+  "updated": zod.number(),
+  "skippedHub": zod.number(),
+  "errors": zod.array(zod.string()),
+  "failure": zod.string().nullable(),
+  "vendors": zod.array(zod.object({
+  "vendor": zod.string(),
+  "status": zod.string().describe('running | succeeded | partial | failed | interrupted'),
+  "dateBasis": zod.string(),
+  "since": zod.string(),
+  "through": zod.string(),
+  "imported": zod.number(),
+  "updated": zod.number(),
+  "skippedHub": zod.number(),
+  "errors": zod.array(zod.string())
+}))
+})),
+  "lastSuccessful": zod.array(zod.object({
+  "vendor": zod.string(),
+  "dateBasis": zod.string(),
+  "since": zod.string().nullable(),
+  "through": zod.string().nullable(),
+  "finishedAt": zod.string().nullable()
+})),
+  "retryNeeded": zod.boolean(),
+  "retryVendors": zod.array(zod.string())
 })
 
 

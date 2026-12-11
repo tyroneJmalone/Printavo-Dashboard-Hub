@@ -197,7 +197,8 @@ import type {
   EmailUnansweredResponse,
   ErrorResponse,
   EvaluateStatusRulesResponse,
-  ExternalVendorImportResult,
+  ExternalVendorImportRun,
+  ExternalVendorImportStatus,
   ExternalVendorOrder,
   FinderOrder,
   GetArtworkReportParams,
@@ -11788,9 +11789,9 @@ export const getImportExternalVendorOrdersUrl = () => {
   return `/api/purchasing/external-vendor-orders/import`
 }
 
-export const importExternalVendorOrders = async ( options?: RequestInit): Promise<ExternalVendorImportResult> => {
+export const importExternalVendorOrders = async ( options?: RequestInit): Promise<ExternalVendorImportRun> => {
 
-  return customFetch<ExternalVendorImportResult>(getImportExternalVendorOrdersUrl(),
+  return customFetch<ExternalVendorImportRun>(getImportExternalVendorOrdersUrl(),
   {
     ...options,
     method: 'POST'
@@ -11843,6 +11844,77 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       > => {
       return useMutation(getImportExternalVendorOrdersMutationOptions(options));
     }
+
+export const getGetExternalVendorImportStatusUrl = () => {
+
+
+
+
+  return `/api/purchasing/external-vendor-orders/import-status`
+}
+
+export const getExternalVendorImportStatus = async ( options?: RequestInit): Promise<ExternalVendorImportStatus> => {
+
+  return customFetch<ExternalVendorImportStatus>(getGetExternalVendorImportStatusUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetExternalVendorImportStatusQueryKey = () => {
+    return [
+    `/api/purchasing/external-vendor-orders/import-status`
+    ] as const;
+    }
+
+
+export const getGetExternalVendorImportStatusQueryOptions = <TData = Awaited<ReturnType<typeof getExternalVendorImportStatus>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getExternalVendorImportStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetExternalVendorImportStatusQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getExternalVendorImportStatus>>> = ({ signal }) => getExternalVendorImportStatus({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getExternalVendorImportStatus>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetExternalVendorImportStatusQueryResult = NonNullable<Awaited<ReturnType<typeof getExternalVendorImportStatus>>>
+export type GetExternalVendorImportStatusQueryError = ErrorType<unknown>
+
+
+
+export function useGetExternalVendorImportStatus<TData = Awaited<ReturnType<typeof getExternalVendorImportStatus>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getExternalVendorImportStatus>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetExternalVendorImportStatusQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getRefreshExternalVendorOrderUrl = (id: string,) => {
 

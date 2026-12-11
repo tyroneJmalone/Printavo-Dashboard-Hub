@@ -2776,11 +2776,22 @@ paths:
       tags: [purchasing]
       responses:
         "200":
-          description: Seven-day import summary
+          description: Seven-day import summary (also persisted as a run)
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ExternalVendorImportResult"
+                $ref: "#/components/schemas/ExternalVendorImportRun"
+  /purchasing/external-vendor-orders/import-status:
+    get:
+      operationId: getExternalVendorImportStatus
+      tags: [purchasing]
+      responses:
+        "200":
+          description: Persisted import run history, last successful windows and retry guidance
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalVendorImportStatus"
   /purchasing/external-vendor-orders/{id}/refresh:
     post:
       operationId: refreshExternalVendorOrder
@@ -12817,16 +12828,64 @@ components:
               carrier: { type: [string, "null"] }
         checkedAt: { type: string }
         terminal: { type: boolean }
-    ExternalVendorImportResult:
+    ExternalVendorImportVendorRun:
       type: object
-      required: [since, through, imported, updated, skippedHub, errors]
+      required: [vendor, status, dateBasis, since, through, imported, updated, skippedHub, errors]
       properties:
+        vendor: { type: string }
+        status: { type: string, description: "running | succeeded | partial | failed | interrupted" }
+        dateBasis: { type: string }
         since: { type: string }
         through: { type: string }
         imported: { type: integer }
         updated: { type: integer }
         skippedHub: { type: integer }
         errors: { type: array, items: { type: string } }
+    ExternalVendorImportRun:
+      type: object
+      required: [id, status, since, through, startedAt, finishedAt, imported, updated, skippedHub, errors, failure, vendors]
+      properties:
+        id: { type: string }
+        status: { type: string, description: "running | succeeded | partial | failed | interrupted" }
+        since: { type: string }
+        through: { type: string }
+        startedAt: { type: string }
+        finishedAt: { type: [string, "null"] }
+        imported: { type: integer }
+        updated: { type: integer }
+        skippedHub: { type: integer }
+        errors: { type: array, items: { type: string } }
+        failure: { type: [string, "null"] }
+        vendors:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExternalVendorImportVendorRun"
+    ExternalVendorImportStatus:
+      type: object
+      required: [running, latest, recent, lastSuccessful, retryNeeded, retryVendors]
+      properties:
+        running: { type: boolean }
+        latest:
+          oneOf:
+            - $ref: "#/components/schemas/ExternalVendorImportRun"
+            - type: "null"
+        recent:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExternalVendorImportRun"
+        lastSuccessful:
+          type: array
+          items:
+            type: object
+            required: [vendor, dateBasis, since, through, finishedAt]
+            properties:
+              vendor: { type: string }
+              dateBasis: { type: string }
+              since: { type: [string, "null"] }
+              through: { type: [string, "null"] }
+              finishedAt: { type: [string, "null"] }
+        retryNeeded: { type: boolean }
+        retryVendors: { type: array, items: { type: string } }
     VendorOrder:
       type: object
       properties:

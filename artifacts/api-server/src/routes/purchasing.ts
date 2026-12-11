@@ -1,4 +1,4 @@
-import { listExternalVendorOrders, importExternalVendorOrders, refreshExternalVendorOrder } from "../lib/purchasing/externalVendorTracking";
+import { listExternalVendorOrders, importExternalVendorOrders, refreshExternalVendorOrder, getExternalVendorImportStatus, ImportAlreadyRunningError } from "../lib/purchasing/externalVendorTracking";
 import { Router, type IRouter, type Response } from "express";
 import { requireValidAdminPin } from "../lib/auth/adminPin";
 import vendorShippingTermsRouter from "./vendorShippingTerms";
@@ -806,9 +806,16 @@ router.get("/purchasing/external-vendor-orders", async (req, res) => {
   try { res.json(await listExternalVendorOrders()); }
   catch (err) { req.log.error({err}, "external tracking list failed"); res.status(500).json({error:"Could not load external orders"}); }
 });
+router.get("/purchasing/external-vendor-orders/import-status", async (req, res) => {
+  try { res.json(await getExternalVendorImportStatus()); }
+  catch (err) { req.log.error({err}, "external import status failed"); res.status(500).json({error:"Could not load import history"}); }
+});
 router.post("/purchasing/external-vendor-orders/import", async (req, res) => {
   try { res.json(await importExternalVendorOrders()); }
-  catch (err) { req.log.error({err}, "external history import failed"); res.status(409).json({error:"External import is already running or unavailable"}); }
+  catch (err) {
+    if (err instanceof ImportAlreadyRunningError) { res.status(409).json({error:"An external import is already running. Its results will appear here when it finishes."}); return; }
+    req.log.error({err}, "external history import failed"); res.status(500).json({error:"External import is unavailable"});
+  }
 });
 router.post("/purchasing/external-vendor-orders/:id/refresh", async (req, res) => {
   if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) { res.status(400).json({error:"Invalid tracking ID"}); return; }

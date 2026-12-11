@@ -4974,13 +4974,55 @@ export interface ExternalVendorOrder {
   terminal: boolean;
 }
 
-export interface ExternalVendorImportResult {
+export interface ExternalVendorImportVendorRun {
+  vendor: string;
+  /** running | succeeded | partial | failed | interrupted */
+  status: string;
+  dateBasis: string;
   since: string;
   through: string;
   imported: number;
   updated: number;
   skippedHub: number;
   errors: string[];
+}
+
+export interface ExternalVendorImportRun {
+  id: string;
+  /** running | succeeded | partial | failed | interrupted */
+  status: string;
+  since: string;
+  through: string;
+  startedAt: string;
+  /** @nullable */
+  finishedAt: string | null;
+  imported: number;
+  updated: number;
+  skippedHub: number;
+  errors: string[];
+  /** @nullable */
+  failure: string | null;
+  vendors: ExternalVendorImportVendorRun[];
+}
+
+export type ExternalVendorImportStatusLastSuccessfulItem = {
+  vendor: string;
+  dateBasis: string;
+  /** @nullable */
+  since: string | null;
+  /** @nullable */
+  through: string | null;
+  /** @nullable */
+  finishedAt: string | null;
+};
+
+export interface ExternalVendorImportStatus {
+  running: boolean;
+  latest: ExternalVendorImportRun | null;
+  recent: ExternalVendorImportRun[];
+  lastSuccessful: ExternalVendorImportStatusLastSuccessfulItem[];
+  retryNeeded: boolean;
+  retryVendors: string[];
 }
 
 export interface VendorOrder {
