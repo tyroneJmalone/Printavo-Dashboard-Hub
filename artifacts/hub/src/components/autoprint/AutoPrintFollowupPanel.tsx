@@ -6,9 +6,12 @@ import {
   usePreviewAutoPrintFollowup,
   useConfirmAutoPrintFollowup,
   useReviewAutoPrintFollowup,
+  useVerifyAutoPrintFollowup,
   type AutoPrintFollowupInvoice,
   type AutoPrintFollowupPreview,
+  type AutoPrintFollowupVerification,
 } from "@workspace/api-client-react";
+import { AutoPrintFollowupVerifyPanel } from "./AutoPrintFollowupVerifyPanel";
 import { useStaff } from "@/components/auth/StaffGate";
 import { AlertTriangle, ChevronDown, Loader2, ShieldCheck } from "lucide-react";
 
@@ -25,6 +28,7 @@ const STATE_STYLES: Record<string, string> = {
   preview: "bg-slate-500/15 text-slate-300",
   applying: "bg-sky-500/15 text-sky-300",
   complete: "bg-emerald-500/15 text-emerald-300",
+  resolved: "bg-slate-500/15 text-slate-300",
 };
 
 const STATE_LABELS: Record<string, string> = {
@@ -33,6 +37,7 @@ const STATE_LABELS: Record<string, string> = {
   noop: "no change",
   status_queued: "status queued",
   review_required: "review required",
+  resolved: "hold released after verification",
 };
 
 function errInfo(err: unknown): { status?: number; message?: string } {
@@ -107,13 +112,24 @@ function FollowupBody({ runId }: { runId: string }) {
   const previewMut = usePreviewAutoPrintFollowup();
   const confirmMut = useConfirmAutoPrintFollowup();
   const reviewMut = useReviewAutoPrintFollowup();
+  const verifyMut = useVerifyAutoPrintFollowup();
+  const [verification, setVerification] = useState<AutoPrintFollowupVerification | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const candidates = (list.data?.invoices ?? []).filter((i) => i.state === "candidate");
   const history = list.data?.history ?? [];
   const readyCount = preview?.invoices.filter((i) => i.eligible && i.state === "ready").length ?? 0;
-  const busy = previewMut.isPending || confirmMut.isPending || reviewMut.isPending;
+  const busy = previewMut.isPending || confirmMut.isPending || reviewMut.isPending || verifyMut.isPending;
+  const runVerify = (previewId: string, jobId: string) => {
+    setError(null); setResult(null); setPreview(null); setVerification(null); setNotice(null);
+    verifyMut.mutate({ previewId, data: { jobId } }, {
+      onSuccess: setVerification,
+      onError: e => setError(errInfo(e).message ?? "Could not verify the held correction. Nothing was changed."),
+      onSettled: invalidate,
+    });
+  };
   const runRecoveryReview = (previewId: string, jobId: string) => {
-    setError(null); setResult(null); setPreview(null);
+    setError(null); setResult(null); setPreview(null); setVerification(null); setNotice(null);
     reviewMut.mutate({ previewId, data: { jobIds: [jobId] } }, {
       onSuccess: setPreview,
       onError: e => setError(errInfo(e).message ?? "Could not verify the held correction. No changes applied."),
@@ -161,6 +177,16 @@ function FollowupBody({ runId }: { runId: string }) {
 
       {error && <div role="alert" className="flex gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-2.5 py-2 text-red-200" data-testid="text-followup-error"><AlertTriangle size={14} className="mt-0.5 shrink-0" />{error}</div>}
 
+      {notice && <div role="status" className="flex gap-2 rounded-md border border-slate-600 bg-slate-800/30 px-2.5 py-2 text-slate-200" data-testid="text-followup-notice"><ShieldCheck size={14} className="mt-0.5 shrink-0" />{notice}</div>}
+
+      {verification && (
+        <AutoPrintFollowupVerifyPanel key={verification.verificationId} verification={verification}
+          onClose={() => setVerification(null)}
+          onStaged={(p) => { setVerification(null); setPreview(p); }}
+          onReleased={(m) => { setVerification(null); setNotice(m); }}
+          onSettled={invalidate} />
+      )}
+
       {result && (
         <div className="rounded-md border border-slate-600 bg-slate-800/30 p-2.5" data-testid="panel-followup-result">
           <div className="flex items-center gap-2 text-slate-200">{result.state === "complete" ? <ShieldCheck size={14} /> : <AlertTriangle size={14} />} Correction results <StateBadge state={result.state} /></div>
@@ -168,7 +194,7 @@ function FollowupBody({ runId }: { runId: string }) {
         </div>
       )}
 
-      {!preview && (
+      {!preview && !verification && (
         candidates.length === 0 ? (
           <p className="rounded-md border border-dashed border-slate-700 px-3 py-3 text-slate-500" data-testid="text-followup-empty">No accepted printed MERCH invoices in this run are available for correction.</p>
         ) : (
@@ -223,12 +249,20 @@ function FollowupBody({ runId }: { runId: string }) {
                 </div>
                 <div className="mt-1.5 space-y-1.5">{h.invoices.map((i) => <div key={i.jobId}>
                   <ul><InvoiceRow inv={i} /></ul>
-                  {i.state === "review_required" && <button type="button" disabled={busy}
-                    onClick={() => runRecoveryReview(h.previewId, i.jobId)}
-                    className="my-2 inline-flex items-center gap-1.5 rounded border border-amber-500/40 px-3 py-1.5 text-amber-200 disabled:opacity-40"
-                    data-testid={`button-followup-resolve-${i.jobId}`}>
-                    {reviewMut.isPending && <Loader2 size={13} className="animate-spin" />} Review &amp; Resolve #{i.visualId}
-                  </button>}
+                  {i.state === "review_required" && <div className="my-2 flex flex-wrap gap-2">
+                    <button type="button" disabled={busy}
+                      onClick={() => runVerify(h.previewId, i.jobId)}
+                      className="inline-flex items-center gap-1.5 rounded border border-sky-500/40 px-3 py-1.5 text-sky-200 disabled:opacity-40"
+                      data-testid={`button-followup-verify-${i.jobId}`}>
+                      {verifyMut.isPending && <Loader2 size={13} className="animate-spin" />} Verify live state #{i.visualId}
+                    </button>
+                    <button type="button" disabled={busy}
+                      onClick={() => runRecoveryReview(h.previewId, i.jobId)}
+                      className="inline-flex items-center gap-1.5 rounded border border-amber-500/40 px-3 py-1.5 text-amber-200 disabled:opacity-40"
+                      data-testid={`button-followup-resolve-${i.jobId}`}>
+                      {reviewMut.isPending && <Loader2 size={13} className="animate-spin" />} Review &amp; Resolve #{i.visualId}
+                    </button>
+                  </div>}
                 </div>)}</div>
               </li>
             ))}

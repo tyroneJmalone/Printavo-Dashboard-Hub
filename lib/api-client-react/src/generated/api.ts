@@ -58,7 +58,11 @@ import type {
   AutoPrintConfig,
   AutoPrintFollowupList,
   AutoPrintFollowupPreview,
+  AutoPrintFollowupResolution,
+  AutoPrintFollowupResolveRequest,
   AutoPrintFollowupSelection,
+  AutoPrintFollowupVerification,
+  AutoPrintFollowupVerifyRequest,
   AutoPrintInvoiceSearchResponse,
   AutoPrintJobsResponse,
   AutoPrintPrintersResponse,
@@ -1405,6 +1409,136 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getReviewAutoPrintFollowupMutationOptions(options));
+    }
+
+export const getVerifyAutoPrintFollowupUrl = (previewId: string,) => {
+
+
+
+
+  return `/api/print-queue/auto-print/followup/${previewId}/verify`
+}
+
+export const verifyAutoPrintFollowup = async (previewId: string,
+    autoPrintFollowupVerifyRequest: AutoPrintFollowupVerifyRequest, options?: RequestInit): Promise<AutoPrintFollowupVerification> => {
+
+  return customFetch<AutoPrintFollowupVerification>(getVerifyAutoPrintFollowupUrl(previewId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(autoPrintFollowupVerifyRequest)
+  }
+);}
+
+
+
+
+export const getVerifyAutoPrintFollowupMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyAutoPrintFollowup>>, TError,{previewId: string;data: BodyType<AutoPrintFollowupVerifyRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof verifyAutoPrintFollowup>>, TError,{previewId: string;data: BodyType<AutoPrintFollowupVerifyRequest>}, TContext> => {
+
+const mutationKey = ['verifyAutoPrintFollowup'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof verifyAutoPrintFollowup>>, {previewId: string;data: BodyType<AutoPrintFollowupVerifyRequest>}> = (props) => {
+          const {previewId,data} = props ?? {};
+
+          return  verifyAutoPrintFollowup(previewId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type VerifyAutoPrintFollowupMutationResult = NonNullable<Awaited<ReturnType<typeof verifyAutoPrintFollowup>>>
+    export type VerifyAutoPrintFollowupMutationBody = BodyType<AutoPrintFollowupVerifyRequest>
+    export type VerifyAutoPrintFollowupMutationError = ErrorType<unknown>
+
+    export const useVerifyAutoPrintFollowup = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyAutoPrintFollowup>>, TError,{previewId: string;data: BodyType<AutoPrintFollowupVerifyRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof verifyAutoPrintFollowup>>,
+        TError,
+        {previewId: string;data: BodyType<AutoPrintFollowupVerifyRequest>},
+        TContext
+      > => {
+      return useMutation(getVerifyAutoPrintFollowupMutationOptions(options));
+    }
+
+export const getResolveAutoPrintFollowupUrl = (verificationId: string,) => {
+
+
+
+
+  return `/api/print-queue/auto-print/followup/verifications/${verificationId}/resolve`
+}
+
+export const resolveAutoPrintFollowup = async (verificationId: string,
+    autoPrintFollowupResolveRequest: AutoPrintFollowupResolveRequest, options?: RequestInit): Promise<AutoPrintFollowupResolution> => {
+
+  return customFetch<AutoPrintFollowupResolution>(getResolveAutoPrintFollowupUrl(verificationId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(autoPrintFollowupResolveRequest)
+  }
+);}
+
+
+
+
+export const getResolveAutoPrintFollowupMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resolveAutoPrintFollowup>>, TError,{verificationId: string;data: BodyType<AutoPrintFollowupResolveRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof resolveAutoPrintFollowup>>, TError,{verificationId: string;data: BodyType<AutoPrintFollowupResolveRequest>}, TContext> => {
+
+const mutationKey = ['resolveAutoPrintFollowup'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resolveAutoPrintFollowup>>, {verificationId: string;data: BodyType<AutoPrintFollowupResolveRequest>}> = (props) => {
+          const {verificationId,data} = props ?? {};
+
+          return  resolveAutoPrintFollowup(verificationId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ResolveAutoPrintFollowupMutationResult = NonNullable<Awaited<ReturnType<typeof resolveAutoPrintFollowup>>>
+    export type ResolveAutoPrintFollowupMutationBody = BodyType<AutoPrintFollowupResolveRequest>
+    export type ResolveAutoPrintFollowupMutationError = ErrorType<unknown>
+
+    export const useResolveAutoPrintFollowup = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resolveAutoPrintFollowup>>, TError,{verificationId: string;data: BodyType<AutoPrintFollowupResolveRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof resolveAutoPrintFollowup>>,
+        TError,
+        {verificationId: string;data: BodyType<AutoPrintFollowupResolveRequest>},
+        TContext
+      > => {
+      return useMutation(getResolveAutoPrintFollowupMutationOptions(options));
     }
 
 export const getPreviewChipplySummaryUrl = () => {

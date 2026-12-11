@@ -247,6 +247,44 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AutoPrintFollowupPreview"
+  /print-queue/auto-print/followup/{previewId}/verify:
+    post:
+      operationId: verifyAutoPrintFollowup
+      tags: [printQueue]
+      parameters:
+        - { name: previewId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AutoPrintFollowupVerifyRequest"
+      responses:
+        "200":
+          description: Read-only live verification of a held correction (no Printavo writes)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutoPrintFollowupVerification"
+  /print-queue/auto-print/followup/verifications/{verificationId}/resolve:
+    post:
+      operationId: resolveAutoPrintFollowup
+      tags: [printQueue]
+      parameters:
+        - { name: verificationId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AutoPrintFollowupResolveRequest"
+      responses:
+        "200":
+          description: Hold released without Printavo writes, or a new correction staged for separate confirmation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AutoPrintFollowupResolution"
   /chipply/summary/preview:
     $ref: './chipply-summary.openapi.yaml#/paths/~1chipply~1summary~1preview'
   /chipply/summary/confirm:
@@ -9608,6 +9646,59 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AutoPrintFollowupInvoice"
+    AutoPrintFollowupVerifyRequest:
+      type: object
+      required: [jobId]
+      properties:
+        jobId: { type: string }
+    AutoPrintFollowupVerificationItem:
+      type: object
+      required: [key, kind, label, outcome, detail]
+      properties:
+        key: { type: string }
+        kind: { type: string, enum: [status, category] }
+        label: { type: string }
+        outcome: { type: string, enum: [confirmed, remaining, unknown, conflict] }
+        detail: { type: string }
+    AutoPrintFollowupVerification:
+      type: object
+      required: [verificationId, previewId, jobId, visualId, actor, expiresAt, checkedAt, state, items, blockers, canRelease, canStage]
+      properties:
+        verificationId: { type: string }
+        previewId: { type: string }
+        jobId: { type: string }
+        visualId: { type: string }
+        actor: { type: string }
+        expiresAt: { type: string }
+        checkedAt: { type: string }
+        state: { type: string }
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AutoPrintFollowupVerificationItem"
+        blockers:
+          type: array
+          items: { type: string }
+        canRelease: { type: boolean }
+        canStage: { type: boolean }
+        stagedPreviewId: { type: string }
+    AutoPrintFollowupResolveRequest:
+      type: object
+      required: [action, acknowledged]
+      properties:
+        action: { type: string, enum: [release, stage] }
+        acknowledged:
+          type: array
+          items: { type: string }
+        note: { type: ["string", "null"] }
+    AutoPrintFollowupResolution:
+      type: object
+      required: [verification]
+      properties:
+        verification:
+          $ref: "#/components/schemas/AutoPrintFollowupVerification"
+        preview:
+          $ref: "#/components/schemas/AutoPrintFollowupPreview"
     AutoPrintFollowupList:
       type: object
       required: [invoices, history]

@@ -405,6 +405,90 @@ export const ReviewAutoPrintFollowupResponse = zod.object({
 })
 
 
+export const VerifyAutoPrintFollowupParams = zod.object({
+  "previewId": zod.coerce.string()
+})
+
+export const VerifyAutoPrintFollowupBody = zod.object({
+  "jobId": zod.string()
+})
+
+export const VerifyAutoPrintFollowupResponse = zod.object({
+  "verificationId": zod.string(),
+  "previewId": zod.string(),
+  "jobId": zod.string(),
+  "visualId": zod.string(),
+  "actor": zod.string(),
+  "expiresAt": zod.string(),
+  "checkedAt": zod.string(),
+  "state": zod.string(),
+  "items": zod.array(zod.object({
+  "key": zod.string(),
+  "kind": zod.enum(['status', 'category']),
+  "label": zod.string(),
+  "outcome": zod.enum(['confirmed', 'remaining', 'unknown', 'conflict']),
+  "detail": zod.string()
+})),
+  "blockers": zod.array(zod.string()),
+  "canRelease": zod.boolean(),
+  "canStage": zod.boolean(),
+  "stagedPreviewId": zod.string().optional()
+})
+
+
+export const ResolveAutoPrintFollowupParams = zod.object({
+  "verificationId": zod.coerce.string()
+})
+
+export const ResolveAutoPrintFollowupBody = zod.object({
+  "action": zod.enum(['release', 'stage']),
+  "acknowledged": zod.array(zod.string()),
+  "note": zod.string().nullish()
+})
+
+export const ResolveAutoPrintFollowupResponse = zod.object({
+  "verification": zod.object({
+  "verificationId": zod.string(),
+  "previewId": zod.string(),
+  "jobId": zod.string(),
+  "visualId": zod.string(),
+  "actor": zod.string(),
+  "expiresAt": zod.string(),
+  "checkedAt": zod.string(),
+  "state": zod.string(),
+  "items": zod.array(zod.object({
+  "key": zod.string(),
+  "kind": zod.enum(['status', 'category']),
+  "label": zod.string(),
+  "outcome": zod.enum(['confirmed', 'remaining', 'unknown', 'conflict']),
+  "detail": zod.string()
+})),
+  "blockers": zod.array(zod.string()),
+  "canRelease": zod.boolean(),
+  "canStage": zod.boolean(),
+  "stagedPreviewId": zod.string().optional()
+}),
+  "preview": zod.object({
+  "previewId": zod.string(),
+  "state": zod.string(),
+  "expiresAt": zod.string(),
+  "actor": zod.string(),
+  "invoices": zod.array(zod.object({
+  "jobId": zod.string(),
+  "visualId": zod.string(),
+  "nickname": zod.string(),
+  "currentStatus": zod.string(),
+  "targetStatus": zod.string(),
+  "categories": zod.array(zod.string()),
+  "eligible": zod.boolean(),
+  "message": zod.string(),
+  "state": zod.string(),
+  "statusJobId": zod.string().optional()
+}))
+}).optional()
+})
+
+
 export const PreviewChipplySummaryBody = zod.object({
   "file": zod.instanceof(File),
   "expectedStoreId": zod.string().uuid().optional()

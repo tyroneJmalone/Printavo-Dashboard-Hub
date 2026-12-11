@@ -2,7 +2,8 @@ export const state: any = {};
 export function reset() {
   state.settings = new Map(); state.categoryCalls = 0; state.statusCalls = 0;
   state.reviews = new Map(); state.claims = new Map(); state.nextReview = 0;
-  state.unknown = false; state.active = false; state.dryRun = false; state.latest = null;
+  state.unknown = false; state.outcomes = {}; state.statusLost = false; state.statusJob = null; state.statusJobRows = [];
+  state.commitGate = null; state.active = false; state.dryRun = false; state.latest = null;
   state.job = { id: "job", runId: "run", printavoOrderId: "invoice", visualId: "22251", nickname: "123456 Shop PRINT: Front",
     docType: "workorder", status: "printed", printnodeJobId: "123", sourceStatusId: "source", sourceStatusName: "MERCH - Ordered" };
   state.live = { orderId: "invoice", visualId: 22251, statusId: "source", statusName: "MERCH - Ordered" };
@@ -23,6 +24,13 @@ export const pool = { query: async (q: string, p: any[]) => {
   if(q.startsWith("SELECT line_item_id,review_id,state"))return {rows:p[0].map((id:string)=>state.claims.get(id)).filter(Boolean)};
   if(q.startsWith("SELECT review_id,state"))return {rows:state.claims.has(p[0])?[copy(state.claims.get(p[0]))]:[]};
   if(q.startsWith("UPDATE chipply_category_claims")){state.claims.get(p[0]).state=p[1];return {rowCount:1,rows:[]};}
+  if(q.startsWith("SELECT id FROM pq_status_jobs"))return {rows:state.statusJobRows.map((id:string)=>({id}))};
+  if(q.includes("value->>'state'='verified'")){
+    const v=state.settings.get(p[0]);
+    if(!v||v.state!=="verified"||v.actor!==p[2])return {rowCount:0,rows:[]};
+    v.state=JSON.parse(p[1]);return {rowCount:1,rows:[{value:copy(v)}]};
+  }
+  if(q.includes("IN ('releasing','staging')")){const v=state.settings.get(p[0]);if(v&&["releasing","staging"].includes(v.state))v.state="verified";return {rowCount:1,rows:[]};}
   if(q.startsWith("SELECT state FROM pq_status_jobs"))return {rows:state.priorStatus?[{state:state.priorStatus}]:[]};
   const found = state.settings.get(p[0]);
   if(q.startsWith("SELECT value FROM app_settings WHERE key="))return {rows:found?[{value:copy(found)}]:[]};
@@ -41,12 +49,12 @@ export const pool = { query: async (q: string, p: any[]) => {
     state.settings.set(p[0],JSON.parse(p[1])); return {rowCount:1,rows:[{key:p[0]}]};
   }
   if (q.startsWith("DELETE")) {
-    if (found?.previewId===p[1]) state.settings.delete(p[0]);
-    return {rowCount:1,rows:[]};
+    if (found?.previewId===p[1]) { state.settings.delete(p[0]); return {rowCount:1,rows:[{key:p[0]}]}; }
+    return {rowCount:0,rows:[]};
   }
   if (q.startsWith("UPDATE") && q.includes("RETURNING value")) {
     if (!found || found.actor!==p[1] || found.state!=="preview" || found.configHash!==p[2] || Date.parse(found.expiresAt)<=Date.now()) return {rowCount:0,rows:[]};
-    found.state="applying"; return {rowCount:1,rows:[{value:copy(found)}]};
+    found.state="applying"; found.worker=p[3]; return {rowCount:1,rows:[{value:copy(found)}]};
   }
   if (q.startsWith("UPDATE")) {state.settings.set(p[0],JSON.parse(p[1]));return {rowCount:1,rows:[]};}
   if(q.startsWith("SELECT value")) return {rows:[...state.settings.values()].filter((v:any)=>v.runId===p[1]).map(value=>({value:copy(value)}))};
@@ -63,21 +71,32 @@ export const getAutoPrintConfig = async()=>copy(state.config);
 export const getPrintavoClient = ()=>({query:async()=>({invoice:copy(state.node)})});
 export const fetchLiveOrderStatus = async()=>copy(state.live);
 export const liveCategories = async()=>[{id:"cat",name:"Screen Printing"}];
-export const previewReview = async()=>{
+export const previewReview = async(_actor:string,selections:any[])=>{
   const id=`review-${state.nextReview++}`;
-  state.reviews.set(id,{id,state:"preview",snapshot:{lines:[{orderId:"invoice",lineItemId:"line",eligible:true,recommendedCategoryId:"cat",recommendedCategoryName:"Screen Printing"}]},results:[]});
-  return {previewId:id,lines:[{eligible:true,statusId:state.live.statusId}]};
+  state.reviews.set(id,{id,state:"preview",snapshot:{lines:selections.map(s=>({orderId:s.orderId,lineItemId:s.lineItemId,eligible:true,recommendedCategoryId:"cat",recommendedCategoryName:"Screen Printing"}))},results:[]});
+  state.lastReviewLines=selections.map(s=>s.lineItemId);
+  return {previewId:id,lines:selections.map(()=>({eligible:true,statusId:state.live.statusId}))};
 };
 export const commitReview = async(_actor:string,id:string)=>{
   state.categoryCalls++;
-  const results=[{orderId:"invoice",lineItemId:"line",outcome:state.unknown?"unknown":"updated",message:"fixture"}];
-  state.reviews.get(id).state="complete";state.reviews.get(id).results=results;
-  state.claims.set("line",{line_item_id:"line",review_id:id,state:state.unknown?"unknown":"updated"});
-  if(!state.unknown)state.node.lineItemGroups.nodes[0].lineItems.nodes[0].category={id:"cat",name:"Screen Printing"};
+  const review=state.reviews.get(id); review.state="committing";
+  const results:any[]=[];
+  for(const line of review.snapshot.lines){
+    const outcome=state.outcomes[line.lineItemId]??(state.unknown?"unknown":"updated");
+    state.categoryWrites=[...(state.categoryWrites??[]),line.lineItemId];
+    state.claims.set(line.lineItemId,{line_item_id:line.lineItemId,review_id:id,state:"in_flight"});
+    if(state.commitGate)await state.commitGate; // simulated restart: never resolves past here
+    state.claims.get(line.lineItemId).state=outcome==="updated"?"updated":"unknown";
+    if(outcome==="updated")state.node.lineItemGroups.nodes[0].lineItems.nodes.find((l:any)=>l.id===line.lineItemId).category={id:"cat",name:"Screen Printing"};
+    results.push({orderId:"invoice",lineItemId:line.lineItemId,outcome,message:"fixture"});
+  }
+  review.state="complete";review.results=results;
   return {results};
 };
 export const startPqStatusJob = async(trigger:any,inputs:any)=>{
-  state.statusCalls++;state.statusInputs=inputs;state.live.statusId="target";
+  state.statusCalls++;state.statusInputs=inputs;
+  if(state.statusLost)throw Error("connection reset while starting status job");
+  state.live.statusId="target";
   return {status:"started",job:{id:"status-job"}};
 };
-export const getPqStatusJob = async()=>({id:"status-job",status:"success",lines:[{orderId:"invoice",status:"done"}]});
+export const getPqStatusJob = async()=>state.statusJob??({id:"status-job",status:"success",lines:[{orderId:"invoice",status:"done"}]});

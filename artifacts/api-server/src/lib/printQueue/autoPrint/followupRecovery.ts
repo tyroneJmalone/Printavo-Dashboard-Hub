@@ -2,6 +2,7 @@ import { pool } from "@workspace/db";
 import type { PvOrderDetailNode } from "@workspace/printavo";
 import type { ReviewLine, LineResult } from "../../chipply/categoryReview";
 import { followupHash } from "./followupPolicy";
+import { activeAttestation, type ReconcileAttestation } from "./followupReconcile";
 
 export type RecoveryCategory = {
   lineId: string; targetId: string; targetName: string; currentId: string | null;
@@ -11,7 +12,7 @@ export type Recovery = { parentId: string; parentHash: string; reviewIds: string
 type PriorEntry = {
   jobId: string; orderId: string; state: string; targetStatusId?: string; statusJobId?: string;
   reviews?: string[]; recovery?: Recovery; message: string;
-  statusDispatchState?: string;
+  statusDispatchState?: string; reconciled?: ReconcileAttestation;
 };
 const prefix = "autoprint.followup.preview:";
 const lockKey = (id: string) => `autoprint.followup.invoice:${id}`;
@@ -29,26 +30,29 @@ export async function readRecoveryParent(parentId: string, jobId: string) {
 }
 
 export async function inspectRecovery(parentId: string, jobId: string, node: PvOrderDetailNode,
-  currentStatusId: string, targetStatusId: string, assignments: { lineItemId: string; categoryName: string }[]): Promise<Recovery> {
+  currentStatusId: string, targetStatusId: string, assignments: { lineItemId: string; categoryName: string }[], actor: string): Promise<Recovery> {
   const { entry } = await readRecoveryParent(parentId, jobId);
   if (entry.targetStatusId !== targetStatusId) throw new Error("The destination rule changed. Resolve the old correction manually rather than changing its intended destination.");
   const reviewIds = [...new Set([...(entry.recovery?.reviewIds ?? []), ...(entry.reviews ?? [])])];
   const reviews = reviewIds.length ? (await pool.query(
     "SELECT id,state,snapshot,results FROM chipply_category_reviews WHERE id=ANY($1::text[])", [reviewIds])).rows : [];
-  if (reviews.length !== reviewIds.length || reviews.some(r => !["complete", "preview"].includes(r.state))) {
+  // Explicit human verification (Verify live state → Stage) is the only way past interrupted evidence.
+  const attested = activeAttestation(entry.reconciled, actor);
+  if (reviews.length !== reviewIds.length || reviews.some(r => !["complete", "preview"].includes(r.state) &&
+    !(r.state === "committing" && attested?.interruptedReviews.includes(r.id)))) {
     throw new Error("A category review is missing or interrupted. Its worker outcome must be verified before retry.");
   }
   if (entry.statusJobId) {
     const status = (await pool.query("SELECT state FROM pq_status_jobs WHERE id=$1", [entry.statusJobId])).rows[0]?.state;
-    if (!status || status.status === "running") throw new Error("Previous status update is active or unconfirmed; no replay allowed.");
-    if (currentStatusId !== targetStatusId) throw new Error("A previous status submission exists but is not confirmed at the destination. Manual status verification is required.");
+    if (!attested?.statusCleared && (!status || status.status === "running")) throw new Error("Previous status update is active or unconfirmed; no replay allowed.");
+    if (currentStatusId !== targetStatusId && !attested?.statusCleared) throw new Error("A previous status submission exists but is not confirmed at the destination. Manual status verification is required.");
   } else if (currentStatusId !== targetStatusId) {
     const categoryStoppedStatus = !entry.statusDispatchState && reviews.filter(r => (entry.reviews ?? []).includes(r.id)).some(r => (r.results as LineResult[] | null)?.some(l =>
       l.orderId === entry.orderId && !["updated", "skipped"].includes(l.outcome)));
     const definitelyNotQueued = ["not_started", "not_submitted"].includes(entry.statusDispatchState ?? "") ||
       (!entry.statusDispatchState && (entry.message === "Status worker could not accept the batch. Review completed categories before any further action." ||
       entry.message === "Rules changed during category processing; status batch withheld."));
-    if (!categoryStoppedStatus && !definitelyNotQueued) throw new Error("Cannot prove the previous status change was not submitted. Manual verification is required.");
+    if (!categoryStoppedStatus && !definitelyNotQueued && !attested?.statusCleared) throw new Error("Cannot prove the previous status change was not submitted. Manual verification is required.");
   }
   const requirements = new Map<string, ReviewLine>();
   for (const review of reviews) for (const line of review.snapshot.lines as ReviewLine[]) {

@@ -54,3 +54,19 @@ Only proven remaining changes can execute. Active/interrupted or ambiguous
 status submissions stay blocked unless completion at the intended destination
 is verified and the old worker is no longer active. Never silently drop a hold
 after an uncertain database COMMIT response.
+
+Held corrections that Review & Resolve cannot prove (interrupted category
+writes, lost status-job acknowledgements, restart-interrupted confirms) go
+through "Verify live state": a read-only live check that sorts every item into
+confirmed / remaining / cannot-be-established / conflict. Only after the admin
+ticks every unconfirmed item can they release the hold (no Printavo writes,
+history kept) or stage a NEW recovery preview that still needs its own confirm.
+
+**Why:** fail-closed holds had no safe exit when evidence was ambiguous; the
+human attestation replaces proof, never an automatic replay.
+
+**How to apply:** staging attestations expire (~15 min) and are honored only by
+recovery inspection; conflicts can only be released, never staged or
+overwritten. An "applying" correction is treated as interrupted only when no
+worker in the current server process owns it (single-instance assumption,
+same as the status-job sweeper).

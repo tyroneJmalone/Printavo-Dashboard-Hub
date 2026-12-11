@@ -23,7 +23,9 @@ export function followupDisplayState(state: string, invoices: { state: string }[
   if (invoices.some(i => ["review_required", "blocked"].includes(i.state))) return "review_required";
   if (invoices.some(i => i.state === "status_queued")) return "status_queued";
   if (invoices.some(i => i.state === "recovery_started")) return "recovery_started";
-  return invoices.length && invoices.every(i => ["updated", "noop"].includes(i.state)) ? "complete" : "review_required";
+  if (invoices.length && invoices.every(i => ["updated", "noop"].includes(i.state))) return "complete";
+  // A human-released hold is closed but not proof that every change was applied.
+  return invoices.length && invoices.every(i => ["updated", "noop", "resolved"].includes(i.state)) ? "resolved" : "review_required";
 }
 
 /** Canonical fingerprints ignore object-key order, never array membership/order. */

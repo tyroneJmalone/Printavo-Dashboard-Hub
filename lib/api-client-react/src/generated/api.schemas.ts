@@ -517,6 +517,72 @@ export interface AutoPrintFollowupPreview {
   invoices: AutoPrintFollowupInvoice[];
 }
 
+export interface AutoPrintFollowupVerifyRequest {
+  jobId: string;
+}
+
+export type AutoPrintFollowupVerificationItemKind = typeof AutoPrintFollowupVerificationItemKind[keyof typeof AutoPrintFollowupVerificationItemKind];
+
+
+export const AutoPrintFollowupVerificationItemKind = {
+  status: 'status',
+  category: 'category',
+} as const;
+
+export type AutoPrintFollowupVerificationItemOutcome = typeof AutoPrintFollowupVerificationItemOutcome[keyof typeof AutoPrintFollowupVerificationItemOutcome];
+
+
+export const AutoPrintFollowupVerificationItemOutcome = {
+  confirmed: 'confirmed',
+  remaining: 'remaining',
+  unknown: 'unknown',
+  conflict: 'conflict',
+} as const;
+
+export interface AutoPrintFollowupVerificationItem {
+  key: string;
+  kind: AutoPrintFollowupVerificationItemKind;
+  label: string;
+  outcome: AutoPrintFollowupVerificationItemOutcome;
+  detail: string;
+}
+
+export interface AutoPrintFollowupVerification {
+  verificationId: string;
+  previewId: string;
+  jobId: string;
+  visualId: string;
+  actor: string;
+  expiresAt: string;
+  checkedAt: string;
+  state: string;
+  items: AutoPrintFollowupVerificationItem[];
+  blockers: string[];
+  canRelease: boolean;
+  canStage: boolean;
+  stagedPreviewId?: string;
+}
+
+export type AutoPrintFollowupResolveRequestAction = typeof AutoPrintFollowupResolveRequestAction[keyof typeof AutoPrintFollowupResolveRequestAction];
+
+
+export const AutoPrintFollowupResolveRequestAction = {
+  release: 'release',
+  stage: 'stage',
+} as const;
+
+export interface AutoPrintFollowupResolveRequest {
+  action: AutoPrintFollowupResolveRequestAction;
+  acknowledged: string[];
+  /** @nullable */
+  note?: string | null;
+}
+
+export interface AutoPrintFollowupResolution {
+  verification: AutoPrintFollowupVerification;
+  preview?: AutoPrintFollowupPreview;
+}
+
 export interface AutoPrintFollowupList {
   invoices: AutoPrintFollowupInvoice[];
   history: AutoPrintFollowupPreview[];

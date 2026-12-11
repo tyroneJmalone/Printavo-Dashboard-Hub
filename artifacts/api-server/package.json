@@ -15,6 +15,7 @@
     "test:order-activity-log": "node ./test-order-activity-log.mjs",
     "test:auto-print-live-discovery": "node ./test-auto-print-live-discovery.mjs",
     "test:auto-print-retry": "node ./test-auto-print-retry.mjs",
+    "test:auto-print-followup": "node ./test-auto-print-followup.mjs",
     "test:quickbooks-sandbox": "node ./test-quickbooks-sandbox.mjs",
     "test:chipply-checks": "node ./test-chipply-checks.mjs",
     "test:background-workers": "node ./test-background-workers.mjs",
