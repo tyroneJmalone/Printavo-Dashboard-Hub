@@ -6,6 +6,18 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 11 — Can the Chipply Checks page be simplified for day-to-day use? (feasibility question → proposal)
+
+- **Question (Tyler):** can the page be simplified or made collapsible, showing only what's needed to confirm status, check date and amount? The target state: everything runs automatically each week, an admin approves the batch, and the checks are queued to print in QuickBooks.
+- **Answer:** yes. Today the page shows setup, diagnostics and history all at once. Proposed default view:
+  - a one-line status (next run, number ready, total, all-systems-OK);
+  - a single "This week" table (store, payee, amount, status, check date, QuickBooks check #);
+  - collapsed "Needs attention" and "Recently queued" lists;
+  - a side drawer for one store's details;
+  - everything else under a collapsed "Admin & setup".
+- **The bigger step** is one-click approval. Today each check takes approve → vendor → check, each with its own confirmation. Proposed: one confirmation per weekly batch, showing every payee and amount and flagging any new vendor. Every guard stays: changed drafts are skipped, holds and over-limit stores can't be selected, uncertain writes are never retried, and checks stay Print Later.
+- **Status:** proposed as two drafts (layout first, then one-click approval). Not approved yet.
+
 ### Dec 11 — Chipply check testing switches to GCCSA Fall '26 (decision)
 
 - From here on, testing for the first real Chipply check uses **GCCSA Fall '26 (Sales ID 643571)** instead of Fuel Summer.
