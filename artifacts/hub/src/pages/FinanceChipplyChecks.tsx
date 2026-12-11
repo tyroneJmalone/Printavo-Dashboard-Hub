@@ -14,6 +14,7 @@ import { AlertTriangle, CheckCircle2, ExternalLink, FlaskConical, Inbox, Landmar
 import { fmtMoney } from "./ChipplyStores";
 import { ReportBrowserPanel } from "./finance/ReportBrowserPanel";
 import { ChipplyCheckBatches } from "./finance/ChipplyCheckBatches";
+import { ChipplyCheckWeeklyCycle } from "./finance/ChipplyCheckWeeklyCycle";
 import { ChipplyChecksSettings } from "./finance/ChipplyChecksSettings";
 import {
   DraftEditForm, DraftEditsSummary, FIELD_LABEL, InternalNotesPanel, useDraftEdit,
@@ -213,6 +214,13 @@ function ChecksBody() {
           </div>
         </div>
       )}
+
+      <ChipplyCheckWeeklyCycle onOpenFinal={(id) => {
+        if (!data?.candidates.some(c => c.storeId === id)) return false;
+        setSelected(id);
+        setTimeout(() => document.querySelector('[data-testid="panel-check-review"]')?.scrollIntoView({ behavior: "smooth" }), 50);
+        return true;
+      }} />
 
       <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
         {overview.isLoading ? (

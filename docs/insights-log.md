@@ -6,6 +6,17 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 11 — Weekly Chipply check cycle built (how it behaves)
+
+- **When it runs:** every Wednesday at 8 AM Eastern, in the published Hub only. If the Hub is down at 8 AM, that week is skipped (no catch-up), and it never runs twice in one day. If a run fails partway, nothing is moved or emailed and an admin can retry that day's run by hand.
+- **Which stores:** closed stores dated on or after a start date (default **Dec 1, 2026**, changeable on the Chipply Checks page) so old history doesn't flood the first email.
+- **Sorting:** a store whose draft has a problem goes to **Held for error** with the plain reasons. A clean store starts a **1-week pause**. On the next Wednesday it becomes **Final (ready for approval)** only if no newer close email arrived and the amount, payee and mailing address still match what was recorded at intake; otherwise the pause restarts and the email says why. Stores with a check already, or a QuickBooks write in progress, are reported and never moved.
+- **"Not labeled ready" is still a hold.** The existing rule that a store needs the "Status: Ready" line in its Notes was kept, so unlabeled stores show as Held for error with that reason. Tyler can ask to relax this if it is too noisy.
+- **Account choice is a note, not an error:** until the bank and expense accounts are chosen, the email adds one note instead of holding every store.
+- **Reopened stores:** each store page now shows its close-email history and a "Reopened" badge. If a newer close email has different figures for a store staff already edited, the figures wait on the store page for "Accept newer figures" or "Keep current"; nothing is applied silently. A store with an imported Sales Report cannot take close-email figures (import the newer report instead).
+- **Email:** one per run to info@mintprintworks.com, no cc/bcc, sections Held / Pending / Final with Store, Organization, Date Closed, Payee and draft Amount. It is recorded before sending and never re-sent automatically if delivery is unclear. Real sending needs the published Hub **and** the switch `CHIPPLY_CHECKS_WEEKLY_EMAIL=true` (off until Tyler sets it); otherwise the email is stored as a preview in the Hub.
+- **Never:** approves, creates vendors or checks, or touches QuickBooks.
+
 ### Dec 11 — Weekly check cycle decisions (approved)
 - "Final" means ready for Tyler's approval in the Hub. Checks are never created automatically.
 - The weekly run is Wednesdays at 8 AM Eastern, and stores are finalized the following Wednesday.

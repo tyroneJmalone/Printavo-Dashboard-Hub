@@ -3,6 +3,7 @@ import { Link, useParams } from "wouter";
 import { AppShell } from "@/components/layout/AppShell";
 import { DetailedStoreData } from "@/components/chipply/DetailedData";
 import { SummaryPanel, summaryStoreKey } from "@/components/chipply/SummaryImport";
+import { StoreCheckCycle } from "@/components/chipply/StoreCheckCycle";
 import { ThreadLinks } from "@/components/merchPipeline/ThreadLinks";
 import {
   useGetChipplyStore,
@@ -437,6 +438,7 @@ export default function ChipplyStoreDetail() {
           </div>
         </div>
 
+        <StoreCheckCycle storeId={id} invalidateKey={getGetChipplyStoreQueryKey(id)} />
         <SummaryPanel storeId={id} readOnly compact />
         <DetailedStoreData storeId={id} />
 

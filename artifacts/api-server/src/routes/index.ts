@@ -14,6 +14,7 @@ import { createQuickBooksSandboxRouter } from "./quickbooksSandbox";
 import { createQuickBooksProductionRouter } from "./quickbooksProduction";
 import { createLegalDraftsRouter, shouldMountLegalDraftPreview } from "./legalDrafts";
 import { createFinanceChipplyChecksRouter } from "./financeChipplyChecks";
+import { createChipplyCheckCycleRouter } from "./chipplyCheckCycle";
 import { createFinanceReportBrowserRouter } from "./financeReportBrowser";
 import adminUpdatesRouter from "./adminUpdates";
 import reportsRouter from "./reports";
@@ -118,6 +119,8 @@ if (shouldMountLegalDraftPreview()) router.use(createLegalDraftsRouter());
 // sandbox (writes need CHIPPLY_CHECKS_SANDBOX_WRITES=true). Published Hub: real Hub stores + the
 // connected live company; writes need CHIPPLY_CHECKS_PRODUCTION_WRITES=true (off by default).
 router.use(createFinanceChipplyChecksRouter());
+// Weekly Wednesday cycle (admin-only; Hub bookkeeping only, never QuickBooks).
+router.use(createChipplyCheckCycleRouter());
 // Development-only Browserbase report-browser pilot (admin-only per route; isolated
 // from QuickBooks). Never mounted in a published deployment.
 if (process.env.REPLIT_DEPLOYMENT !== "1") router.use(createFinanceReportBrowserRouter());

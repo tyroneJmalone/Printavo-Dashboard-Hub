@@ -353,6 +353,24 @@ export const pgRunDeps: Omit<RunDeps, "start"> = {
           const why = !s ? "" : s.touched ? " Staff entered or edited this store." : s.has_report ? " Its Sales Report is already imported." : s.archived ? " The store is archived." : !newer ? " This email is older than the one already used." : "";
           detail = `A store with this Sales ID is already in the Hub and was left unchanged.${why}` +
             (differs ? ` This email shows ${d.numOrders ?? "?"} orders and $${d.fundraising ?? "?"} fundraising; the Hub has ${s!.num_orders ?? "?"} and $${s!.fundraising ?? "?"}.` : "");
+          // A newer email with different figures for a store staff entered or edited is kept
+          // as a pending update on the store page — never applied silently.
+          if (s && differs && !s.archived) {
+            const latest = await client.query<{ at: Date | null }>(
+              `SELECT max(delivered_at) AS at FROM chipply_close_email_imports WHERE store_id = $1`, [s.id]);
+            const prevAt = latest.rows[0]?.at ?? null;
+            if (!prevAt || email.deliveredAt > new Date(prevAt)) {
+              await client.query(
+                `INSERT INTO chipply_store_pending_updates (store_id, message_id, delivered_at, figures)
+                 VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT (message_id) DO NOTHING`,
+                [s.id, email.messageId, email.deliveredAt, JSON.stringify({
+                  storeName: d.storeName, orgContact: d.orgContact, storeAdmin: d.storeAdmin, closedAt: d.closedAt,
+                  numOrders: d.numOrders, numProducts: d.numProducts, totalDollars: d.totalDollars, fundraising: d.fundraising,
+                  previous: { numOrders: s.num_orders, fundraising: s.fundraising },
+                })]);
+              detail += " The new figures are waiting for review on the store page.";
+            }
+          }
         }
       }
       await pgRecord(client, email, { outcome: result, salesId: d.eventId, detail, storeId });

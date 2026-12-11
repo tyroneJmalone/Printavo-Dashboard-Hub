@@ -37,3 +37,9 @@ Tyler authorized real-file Chipply checks (admins only, $2,500 per-check ceiling
 **Update 2026-12-11:** Tyler said to consider the Intuit app answers corrected for check writes. The production writes switch and the batch switch remain his to flip; never set them yourself.
 
 **Weekly cycle decisions (Tyler, 2026-12-11):** the batch runs Wednesdays at 8 AM Eastern, and stores are finalized the following Wednesday. "Final" means ready for his approval; checks are never created automatically. Each run emails info@ with Store, Organization, Date Closed, Payee and Amount, in three sections: Held for error, Pending 1-week pause, Final. Payee source is the Account Summary's "PROFIT CHECK:" notes, otherwise an earlier QuickBooks check.
+
+## Weekly Chipply check cycle (Dec 11, 2026)
+- Runs only in the published Hub (Wed 8 AM Eastern, no catch-up, once per day); real email needs CHIPPLY_CHECKS_WEEKLY_EMAIL=true — Tyler flips it, never the agent.
+- Final requires an unchanged fingerprint (amount + payee + print-on name + address + latest close-email id) across a full 7-day pause; any change restarts the pause. "accounts_missing" is a run-level notice, not a per-store hold.
+- **Why:** Tyler: "Final means ready for approval"; reopened stores must never slip through on old figures.
+- **How to apply:** any new field that affects payout or payee must be added to the fingerprint, or a change to it won't restart the pause.

@@ -264,6 +264,28 @@ export function createChecksService(deps: ChecksDeps) {
       };
     },
 
+    /**
+     * Weekly cycle input (reads only, no provider calls): each candidate's draft with any
+     * staff edits applied, its holds, and whether a check or an unresolved write exists.
+     */
+    async cycleCandidates(): Promise<CycleCandidate[]> {
+      const [candidates, reviews] = await Promise.all([deps.source.listCandidates(), deps.store.listReviews()]);
+      const byStore = new Map(reviews.map(r => [r.storeId, r]));
+      return Promise.all(candidates.map(async c => {
+        const review = byStore.get(c.storeId) ?? null;
+        const ev = await evaluateSource(c, candidates, review?.overrides);
+        const open = (await deps.store.listIntentsForStore(c.storeId)).some(i => i.state === "claimed" || i.state === "uncertain");
+        return {
+          storeId: c.storeId, eventId: c.eventId, storeName: c.storeName, organizationName: c.organizationName, closedAt: c.closedAt,
+          amount: ev.draft?.amount ?? null, payeeName: ev.draft?.payeeName ?? c.notes?.payeeName ?? null,
+          printOnCheckName: ev.draft?.printOnCheckName ?? null, mailingAddress: ev.draft?.mailingAddress ?? null,
+          holds: ev.holds, checkId: review?.check?.id ?? null,
+          writeInProgress: open || review?.state === "uncertain" || review?.state === "vendor_created",
+          reviewState: review?.state ?? null,
+        };
+      }));
+    },
+
     async getReview(storeId: string) {
       const review = await deps.store.getReview(storeId);
       if (!review) throw new ChecksError(404, "not_staged", "No review has been staged for this store");
@@ -753,6 +775,12 @@ export function createChecksService(deps: ChecksDeps) {
   }
 }
 export type ChecksService = ReturnType<typeof createChecksService>;
+
+export interface CycleCandidate {
+  storeId: string; eventId: string | null; storeName: string; organizationName: string; closedAt: string | null;
+  amount: string | null; payeeName: string | null; printOnCheckName: string | null; mailingAddress: Address | null;
+  holds: Hold[]; checkId: string | null; writeInProgress: boolean; reviewState: Review["state"] | null;
+}
 
 export interface EditInput {
   expectedRevision?: unknown;
