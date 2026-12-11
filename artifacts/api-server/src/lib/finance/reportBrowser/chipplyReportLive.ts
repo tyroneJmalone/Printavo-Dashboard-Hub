@@ -1,7 +1,7 @@
 import { createBrowserbaseClient, ReportBrowserError, scrub, type CdpSocket, type OpenSocket } from "./browserbase";
 import type { Stop } from "./chipplyReportCheck";
 import {
-  buildInspection, checkSelectionDestination, checkStorePageDestination, sanitizeStoreOpen, storeOpenScript, checkFundraisingDestination, hasMoney, fundraisingMenuScript, sanitizeMenuOpen, surveyStoreMenu, classify, countNameOnlyLinks, describeUrl, eventIdOf, FOCUS_SEARCH_SCRIPT, onAllowedHost, parseReport, planHop, planSearchResult,
+  buildInspection, checkSelectionDestination, checkStorePageDestination, sanitizeStoreOpen, storeOpenScript, checkFundraisingDestination, reportFilled, fundraisingMenuScript, sanitizeMenuOpen, surveyStoreMenu, classify, countNameOnlyLinks, describeUrl, eventIdOf, FOCUS_SEARCH_SCRIPT, onAllowedHost, parseReport, planHop, planSearchResult,
   READ_PAGE_SCRIPT, READY_SCRIPT, REPORT_PATH, surveySalesReport, type SalesReportSurvey, resultDiagnosticsScript, resultSelectScript, resultSelectionVerdict, sanitizeSelectResult, selectionAllowedVerdict, sanitizeResultDiagnostics, sanitizeSearchDiagnostics, SEARCH_CONTROL_LABEL, SEARCH_FIELD_LABEL, searchBlocker, toSnapshot, type Inspection, type PageRead, type ParsedReport,
 } from "./chipplyReportPage";
 import {
@@ -317,8 +317,8 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
       }
       if (d.kind === "verified") {
         info.destinationVerified = true; info.reason = "fundraising page reached";
-        // Read-only: give the page a few seconds to fill in its amounts before it is read.
-        for (let j = 0; j < 6 && !hasMoney(last); j++) {
+        // Read-only: wait (up to ~20s) for Chipply to fill in the page; an unfilled page is still read and then fails the checks.
+        for (let j = 0; j < 20 && !reportFilled(last, salesId); j++) {
           await sleep(1000);
           const again = await read(cdp, tab);
           if (checkFundraisingDestination(again, salesId, from.url).kind !== "verified") break;

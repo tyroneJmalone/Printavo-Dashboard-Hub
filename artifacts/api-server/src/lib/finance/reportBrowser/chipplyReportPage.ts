@@ -583,7 +583,13 @@ export function countNameOnlyLinks(p: PageRead, storeName: string, salesId: stri
 }
 
 const SALES_ID_LABEL = /(sales\s*id|sale\s*id|event\s*id|store\s*id|sales\s*#|event\s*#)\s*[:#]?\s*(\d{5,7})\b/gi;
-export const hasMoney = (p: PageRead) => p.lines.some(l => MONEY.test(l));
+/**
+ * Chipply first draws the Fundraising page empty ($0.00 placeholders, no store
+ * number), then fills it in. It counts as filled once "Sale Order" is followed
+ * by this exact Sales ID (live runs, 2026-12-11).
+ */
+export const reportFilled = (p: PageRead, salesId: string) =>
+  p.lines.some((l, i) => l.replace(/\s+/g, " ").trim().toLowerCase() === "sale order" && (p.lines[i + 1] ?? "").trim() === salesId);
 const MONEY = /\$\s?(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})\b/;
 
 export interface ParsedReport {

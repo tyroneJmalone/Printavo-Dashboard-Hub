@@ -519,7 +519,7 @@ function InspectionView(p: {
             Approve inspection
           </Button>
         </div>
-      ) : !approvable ? <p className="text-[11px] text-amber-300">This inspection cannot be approved. Nothing was staged.</p> : null}
+      ) : !approvable ? <p className="text-[11px] text-amber-300" data-testid="text-pilot-not-approvable">This inspection cannot be approved. Nothing was staged. Reason: {!r.reachedReport ? "the Fundraising page was not reached" : r.stop ? "the inspection stopped" : !r.parsed || r.parsed.salesIds.length === 0 ? "the page did not show this store's number (Chipply may not have finished loading it)" : r.parsed.salesIds.length > 1 ? "the page showed more than one store number" : "the page showed a different store number"}.</p> : null}
     </div>
   );
 }

@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { CdpSocket } from "../src/lib/finance/reportBrowser/browserbase";
 import { createLiveChipplyReportProvider } from "../src/lib/finance/reportBrowser/chipplyReportLive";
-import { parseReport, toSnapshot, checkSelectionDestination, checkStorePageDestination, isStoreOpenScript, storeOpenScript, isMenuOpenScript, fundraisingMenuScript, checkFundraisingDestination, surveyStoreMenu, isResultSelectScript, SELECTABLE_RESULT_CONTROLS, resultSelectScript, selectionAllowedVerdict } from "../src/lib/finance/reportBrowser/chipplyReportPage";
+import { parseReport, toSnapshot, reportFilled, checkSelectionDestination, checkStorePageDestination, isStoreOpenScript, storeOpenScript, isMenuOpenScript, fundraisingMenuScript, checkFundraisingDestination, surveyStoreMenu, isResultSelectScript, SELECTABLE_RESULT_CONTROLS, resultSelectScript, selectionAllowedVerdict } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { describeUrl, FOCUS_SEARCH_SCRIPT, isResultDiagnosticsScript, planHop, resultDiagnosticsScript, resultSelectionVerdict, sanitizeResultDiagnostics, READ_PAGE_SCRIPT, READY_SCRIPT, sanitizeSearchDiagnostics, searchBlocker, type PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { createChipplyReportPilot, type PilotRecord } from "../src/lib/finance/reportBrowser/chipplyReportPilot";
 import { createSyntheticPilotProvider } from "../src/lib/finance/reportBrowser/chipplyReportProvider";
@@ -1165,4 +1165,12 @@ test("parseReport: reads Chipply's separate-line layout and cross-checks the fee
   assert.equal(bad.fundraisingTotal, null, "figures that do not add up are not trusted");
   const two = parseReport(page(LIVE_FUND, { title: "", headings: [], lines: [...lines, "Sale Order", "777777"], links: [] }), null, { storeName: "Fuel Summer", accountMarker: null });
   assert.equal(two.salesIds.length, 2, "a second store number is kept so the check stops as ambiguous");
+});
+
+test("reportFilled: the empty first draw ($0.00 placeholders, no store number) does not count", () => {
+  const empty = page(LIVE_FUND, { title: "", headings: [], lines: ["Fundraising Report for", "Sale Order", "Organization", "Fundraising", "$0.00"], links: [] });
+  assert.equal(reportFilled(empty, "553498"), false);
+  const filled = page(LIVE_FUND, { title: "", headings: [], lines: ["Fundraising Report for", "Fuel Summer", "Sale Order", "553498", "Fundraising", "$668.85"], links: [] });
+  assert.equal(reportFilled(filled, "553498"), true);
+  assert.equal(reportFilled(filled, "777777"), false);
 });
