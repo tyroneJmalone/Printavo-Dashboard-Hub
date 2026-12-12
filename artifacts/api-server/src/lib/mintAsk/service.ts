@@ -1,4 +1,4 @@
-import { db, mintAskRequestsTable, mintAskAnswersTable, mintAskRepliesTable } from "@workspace/db";
+import { db, mintAskRequestsTable, mintAskAnswersTable, mintAskRepliesTable, mintAskNotificationsTable } from "@workspace/db";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { LINK_TTL_DAYS, QUESTION_KEYS, hashToken, newToken, plausibleToken, syntheticSample, type QuestionKey, type SampleOrder } from "./questions";
 
@@ -105,6 +105,7 @@ export interface AdminRecord {
   answers: Array<{ questionKey: string; value: string; confirmedAt: string; current: boolean; source: string }>;
   replies: Array<{ id: string; fromAddress: string | null; receivedAt: string; excerpt: string; state: string; detail: string | null; extraction: unknown }>;
   repliesCheckedAt: string | null;
+  notifications: Array<{ round: number; audience: string; state: string; subject: string; detail: string | null; createdAt: string }>;
 }
 
 export async function listForAdmin(limit = 25): Promise<AdminRecord[]> {
@@ -116,6 +117,9 @@ export async function listForAdmin(limit = 25): Promise<AdminRecord[]> {
   const replies = await db.select().from(mintAskRepliesTable)
     .where(inArray(mintAskRepliesTable.requestId, requests.map((r) => r.id)))
     .orderBy(desc(mintAskRepliesTable.receivedAt));
+  const notes = await db.select().from(mintAskNotificationsTable)
+    .where(inArray(mintAskNotificationsTable.requestId, requests.map((r) => r.id)))
+    .orderBy(desc(mintAskNotificationsTable.createdAt));
   return requests.map((r) => ({
     id: r.id, reference: r.reference, createdBy: r.createdBy, createdAt: r.createdAt.toISOString(), expiresAt: r.expiresAt.toISOString(),
     expired: r.expiresAt.getTime() <= Date.now(),
@@ -124,6 +128,7 @@ export async function listForAdmin(limit = 25): Promise<AdminRecord[]> {
     answers: answers.filter((a) => a.requestId === r.id).map((a) => ({ questionKey: a.questionKey, value: a.value, confirmedAt: a.confirmedAt.toISOString(), current: !a.supersededAt, source: a.source })),
     replies: replies.filter((x) => x.requestId === r.id).map((x) => ({ id: x.id, fromAddress: x.fromAddress, receivedAt: x.receivedAt.toISOString(), excerpt: x.excerpt, state: x.state, detail: x.detail, extraction: x.extraction })),
     repliesCheckedAt: r.repliesCheckedAt?.toISOString() ?? null,
+    notifications: notes.filter((n) => n.requestId === r.id).map((n) => ({ round: n.round, audience: n.audience, state: n.state, subject: n.subject, detail: n.detail, createdAt: n.createdAt.toISOString() })),
   }));
 }
 

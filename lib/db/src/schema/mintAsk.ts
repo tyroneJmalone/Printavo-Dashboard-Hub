@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp, jsonb, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, timestamp, jsonb, integer, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 /**
@@ -32,6 +32,9 @@ export const mintAskRequestsTable = pgTable(
     /** Missive conversation of the sent test email — where customer replies arrive. */
     missiveConversationId: text("missive_conversation_id"),
     repliesCheckedAt: timestamp("replies_checked_at", { withTimezone: true }),
+    /** Latest answer recorded_at already covered by a confirmation round (see mint_ask_notifications). */
+    notifiedThrough: timestamp("notified_through", { withTimezone: true }),
+    notifyRound: integer("notify_round").notNull().default(0),
   },
   (t) => [uniqueIndex("mint_ask_requests_token_hash_uq").on(t.tokenHash), index("mint_ask_requests_created_idx").on(t.createdAt)],
 );
@@ -51,6 +54,8 @@ export const mintAskAnswersTable = pgTable(
     supersededAt: timestamp("superseded_at", { withTimezone: true }),
     /** 'page' (review + confirm), 'tap' (one-tap email button), 'reply' (read from an email reply), 'reply_reviewed' (staff accepted). */
     source: text("source").notNull().default("page"),
+    /** When the Hub stored this row (confirmed_at may be earlier for email replies). */
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("mint_ask_answers_current_uq").on(t.requestId, t.questionKey).where(sql`superseded_at IS NULL`),
@@ -80,4 +85,28 @@ export const mintAskRepliesTable = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("mint_ask_replies_message_uq").on(t.missiveMessageId), index("mint_ask_replies_request_idx").on(t.requestId)],
+);
+
+/**
+ * Confirmation emails after answers arrive: one round per settled batch of
+ * answers, one row per audience ('responder' = the customer, in-thread;
+ * 'requester' = the staff member who asked). Each row is claimed before the
+ * provider call and never retried automatically.
+ */
+export const mintAskNotificationsTable = pgTable(
+  "mint_ask_notifications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    requestId: uuid("request_id").notNull().references(() => mintAskRequestsTable.id, { onDelete: "cascade" }),
+    round: integer("round").notNull(),
+    audience: text("audience").notNull(),
+    /** 'claimed' | 'sent' | 'failed' | 'unconfirmed' */
+    state: text("state").notNull(),
+    sendTo: text("send_to").notNull(),
+    subject: text("subject").notNull(),
+    detail: text("detail"),
+    missiveDraftId: text("missive_draft_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("mint_ask_notifications_round_uq").on(t.requestId, t.round, t.audience), index("mint_ask_notifications_request_idx").on(t.requestId)],
 );

@@ -24,11 +24,15 @@ let inFlight = false;
 export interface ExtractedAnswer { value: string | null; clear: boolean; quote: string; outcome: "applied" | "unchanged" | "older" | "needs_review" | "accepted" | "dismissed" | "none"; note?: string }
 export type Extraction = Partial<Record<QuestionKey, ExtractedAnswer>>;
 
-interface MissiveMessage { id: string; type?: string; delivered_at?: number; created_at?: number; from_field?: { address?: string; name?: string } | null; body?: string; preview?: string }
+interface MissiveMessage { id: string; type?: string; subject?: string | null; to_fields?: Array<{ address?: string }> | null; cc_fields?: Array<{ address?: string }> | null; delivered_at?: number; created_at?: number; from_field?: { address?: string; name?: string } | null; body?: string; preview?: string }
 
 /** Keep only what the customer wrote: drop quoted lines and everything after a reply header. */
 export function newReplyText(html: string): string {
-  const text = htmlToText(html);
+  // Drop email signatures that clients mark up (Missive, Gmail) before converting.
+  const cleaned = html
+    .replace(/<div class="(?:missive_signature|gmail_signature)"[\s\S]*$/i, "")
+    .replace(/<blockquote[\s\S]*$/i, "");
+  const text = htmlToText(cleaned);
   const lines: string[] = [];
   for (const line of text.split("\n")) {
     const t = line.trim();
@@ -126,7 +130,11 @@ export async function checkRepliesFor(requestId: string, conversationId: string)
   const res = await missiveGet<{ messages: MissiveMessage[] }>(`/v1/conversations/${encodeURIComponent(conversationId)}/messages?limit=10`);
   const sender = TEST_SENDER.address.toLowerCase();
   const inbound = (res.messages ?? [])
-    .filter((m) => m.type === "email" && (m.from_field?.address ?? "").toLowerCase() !== sender)
+    // A reply is a message sent TO the asking address. Forwards and other
+    // messages in the thread (e.g. forwarding the email elsewhere) are not answers.
+    .filter((m) => m.type === "email" && (m.from_field?.address ?? "").toLowerCase() !== sender
+      && [...(m.to_fields ?? []), ...(m.cc_fields ?? [])].some((f) => (f.address ?? "").toLowerCase() === sender)
+      && !/^\s*(fwd?|fw):/i.test(m.subject ?? ""))
     .sort((a, b) => (a.delivered_at ?? 0) - (b.delivered_at ?? 0));
   for (const m of inbound) await processMessage(requestId, m);
 }

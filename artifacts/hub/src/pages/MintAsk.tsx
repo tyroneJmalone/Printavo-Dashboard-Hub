@@ -25,6 +25,7 @@ interface AdminRecord {
   answers: Array<{ questionKey: string; value: string; confirmedAt: string; current: boolean; source: string }>;
   replies: Array<{ id: string; fromAddress: string | null; receivedAt: string; excerpt: string; state: string; detail: string | null; extraction: Record<string, ExtractedAnswer | undefined> }>;
   repliesCheckedAt: string | null;
+  notifications: Array<{ round: number; audience: string; state: string; subject: string; detail: string | null; createdAt: string }>;
 }
 interface ExtractedAnswer { value: string | null; clear: boolean; quote: string; outcome: string; note?: string }
 const SOURCE_LABEL: Record<string, string> = { page: "on the page", tap: "one tap from email", reply: "from email reply", reply_reviewed: "from reply, staff-accepted" };
@@ -211,6 +212,20 @@ export default function MintAsk() {
                   </div>
                 )}
                 {r.send.state === "sent" && <p className="text-[11px] text-slate-500">Replies checked {r.repliesCheckedAt ? when(r.repliesCheckedAt) : "not yet"} (automatically about once a minute while this page is open).</p>}
+
+                {r.notifications.length > 0 && (
+                  <details className="text-xs text-slate-400">
+                    <summary className="cursor-pointer text-slate-300">Confirmation emails ({r.notifications.length})</summary>
+                    <ul className="mt-1.5 space-y-1">{r.notifications.map((n, i) => (
+                      <li key={i}>
+                        <span className={n.state === "sent" ? "text-emerald-300" : n.state === "unconfirmed" ? "text-amber-300" : n.state === "failed" ? "text-red-300" : "text-slate-300"}>{n.state}</span>
+                        {" · "}{n.audience === "responder" ? "To customer (in thread)" : "To requester (staff)"} · round {n.round} · {when(n.createdAt)}
+                        <p className="text-slate-500">“{n.subject}”{n.state !== "sent" && n.detail ? ` · ${n.detail}` : ""}</p>
+                      </li>
+                    ))}</ul>
+                  </details>
+                )}
+                {r.send.state === "sent" && <p className="text-[11px] text-slate-500">After answers stop changing for 2 minutes, the customer gets a confirmation in the same email thread and the requester gets a staff copy.</p>}
 
                 {sendLabel && (
                   <div className="text-xs space-y-0.5">

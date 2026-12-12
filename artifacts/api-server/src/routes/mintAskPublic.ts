@@ -1,6 +1,7 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { MintAskError, confirmAnswers, currentAnswers, findByToken } from "../lib/mintAsk/service";
 import { formPage, messagePage, readSelection, tapPage } from "../lib/mintAsk/responsePage";
+import { ensureMintAskWatcher } from "../lib/mintAsk/notify";
 import { QUESTION_KEYS, dateProblem, type QuestionKey, type SampleOrder } from "../lib/mintAsk/questions";
 
 /**
@@ -108,6 +109,7 @@ router.post("/mint-ask/r/:token/answer", async (req, res) => {
     }
     const { saved } = await confirmAnswers(token, selection, source);
     req.log.info({ saved, source }, "mint ask answer saved");
+    ensureMintAskWatcher();
     res.redirect(303, `${action}?saved=${saved.join(",")}${source === "tap" ? "&via=tap" : ""}`);
   } catch (err) {
     return failure(res, err, req);

@@ -5,6 +5,7 @@ import { TEST_RECIPIENT, TEST_SENDER, responseUrl, sendTestEmail } from "../lib/
 import { buildEmail } from "../lib/mintAsk/emailHtml";
 import { QUESTION_KEYS, type QuestionKey, type SampleOrder } from "../lib/mintAsk/questions";
 import { checkDueReplies, reviewReplyAnswer } from "../lib/mintAsk/replies";
+import { ensureMintAskWatcher } from "../lib/mintAsk/notify";
 
 /**
  * Mint Ask admin (development only, admin only, synthetic data only).
@@ -32,6 +33,7 @@ router.get("/mint-ask/admin/requests", async (req, res) => {
   try {
     // Throttled (≤ once a minute per record) read of customer replies in Missive.
     await checkDueReplies(req.query.checkReplies === "1").catch((err) => req.log.warn({ err }, "mint ask reply check failed"));
+    ensureMintAskWatcher();
     res.json({ records: await listForAdmin(), sender: TEST_SENDER.address, recipient: TEST_RECIPIENT });
   } catch (err) { fail(res, err, req.log.error.bind(req.log)); }
 });
@@ -67,6 +69,7 @@ router.post("/mint-ask/admin/requests/:id/send", async (req, res) => {
   if (!UUID_RE.test(req.params.id)) { res.status(404).json({ error: "Not found" }); return; }
   try {
     const result = await sendTestEmail(req.params.id);
+    ensureMintAskWatcher();
     req.log.info({ id: req.params.id, state: result.state }, "mint ask test email");
     res.status(result.state === "sent" ? 200 : 502).json(result);
   } catch (err) { fail(res, err, req.log.error.bind(req.log)); }
