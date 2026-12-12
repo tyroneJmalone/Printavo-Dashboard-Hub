@@ -6,7 +6,7 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
-### Dec 12 — Could Mint Ask answers stay entirely inside the email? (feasibility question → proposal, not yet approved)
+### Dec 12 — Could Mint Ask answers stay entirely inside the email? (feasibility question → Tyler chose one-tap + reply; built as pilot v2)
 
 - **Question (Tyler):** every answer button in the test email opens a browser window, and the email doesn't highlight the choice afterward. Could the whole thing stay inside the email, so clients don't click around and get confused?
 - **Short answer:** not reliably for all customers. Most email apps (Outlook, Apple Mail, Gmail, Missive, phone mail apps) treat an email as a fixed picture once it's sent. They block or strip the code that would let buttons stay highlighted or save an answer in place.
@@ -16,6 +16,7 @@ A curated, dated log of explanations, insights, and decisions from our build cha
   - **"Highlight" tricks with styling only.** A few apps can make a button look selected, but nothing gets saved, which would mislead customers. Rejected.
   - **One-tap answers (recommended).** Tapping an answer in the email saves it straight away and shows a short "Got it ✓ Navy" page. No review step, no extra buttons, and the page closes back to the email. Link scanners can't trigger it, because the page saves through a small automatic step that real browsers run and scanners don't. Customers can still change an answer by tapping a different button.
   - **Answer by reply (recommended add-on).** Customers just reply "Navy, yes, May 3". The Hub reads the reply and records it, and staff confirm anything unclear. This keeps everything in the email thread, which suits how Mint already works in Missive.
+- **Decision (Tyler):** build both, one-tap answers and answer-by-reply. Version 2 was built and sent as one new internal test email. It also includes quick date buttons (three suggested dates plus "pick a different date"). The test email is now moved into the Missive Inbox automatically. Replies are read from the email thread about once a minute while the admin page is open. Clear answers are recorded automatically, and unclear ones wait for staff to accept or dismiss them. If a reply arrives late, it never overwrites a newer tapped answer.
 - **Caveat:** whatever we choose, the email itself can't change after it's sent. Showing the current answers is only possible on the page, or in a follow-up "here's what you told us" email.
 
 ### Dec 12 — Mint Ask: can a customer answer order questions straight from an email? (pilot built and tested)

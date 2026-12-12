@@ -1,4 +1,4 @@
-import { db, mintAskRequestsTable, mintAskAnswersTable } from "@workspace/db";
+import { db, mintAskRequestsTable, mintAskAnswersTable, mintAskRepliesTable } from "@workspace/db";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { LINK_TTL_DAYS, QUESTION_KEYS, hashToken, newToken, plausibleToken, syntheticSample, type QuestionKey, type SampleOrder } from "./questions";
 
@@ -56,39 +56,55 @@ export async function currentAnswers(requestId: string): Promise<Partial<Record<
   return out;
 }
 
+export type AnswerSource = "page" | "tap" | "reply" | "reply_reviewed";
+export type ApplyOutcome = "saved" | "unchanged" | "older";
+
 /**
- * Store explicitly confirmed answers. Each question is its own row; an
- * unchanged answer is left alone, a changed one supersedes the previous row.
- * Returns the keys that were actually saved.
+ * Store answers. Each question is its own row; an unchanged answer is left
+ * alone, a changed one supersedes the previous row. With `at` (e.g. when an
+ * email reply was written), an answer older than the current one is skipped
+ * so a slowly-processed reply never overwrites a newer tap.
  */
-export async function confirmAnswers(token: string, answers: Partial<Record<QuestionKey, string>>): Promise<{ request: MintAskRequest; saved: QuestionKey[] }> {
-  const request = await findByToken(token);
+export async function applyAnswers(requestId: string, answers: Partial<Record<QuestionKey, string>>, opts: { source: AnswerSource; at?: Date }): Promise<Partial<Record<QuestionKey, ApplyOutcome>>> {
   const keys = QUESTION_KEYS.filter((k) => answers[k]);
-  if (!keys.length) throw new MintAskError("invalid", "Choose at least one answer before confirming.");
-  const saved: QuestionKey[] = [];
+  const out: Partial<Record<QuestionKey, ApplyOutcome>> = {};
+  if (!keys.length) return out;
   await db.transaction(async (tx) => {
-    // Serialize confirmations for one record so the "current answer" index never races.
-    await tx.execute(sql`SELECT id FROM mint_ask_requests WHERE id = ${request.id} FOR UPDATE`);
+    // Serialize writes for one record so the "current answer" index never races.
+    await tx.execute(sql`SELECT id FROM mint_ask_requests WHERE id = ${requestId} FOR UPDATE`);
     const existing = await tx.select().from(mintAskAnswersTable)
-      .where(and(eq(mintAskAnswersTable.requestId, request.id), isNull(mintAskAnswersTable.supersededAt), inArray(mintAskAnswersTable.questionKey, keys)));
+      .where(and(eq(mintAskAnswersTable.requestId, requestId), isNull(mintAskAnswersTable.supersededAt), inArray(mintAskAnswersTable.questionKey, keys)));
     const now = new Date();
+    const at = opts.at ?? now;
     for (const key of keys) {
       const value = answers[key]!;
       const prev = existing.find((e) => e.questionKey === key);
-      if (prev?.value === value) continue;
+      if (prev?.value === value) { out[key] = "unchanged"; continue; }
+      if (prev && opts.at && prev.confirmedAt.getTime() > opts.at.getTime()) { out[key] = "older"; continue; }
       if (prev) await tx.update(mintAskAnswersTable).set({ supersededAt: now }).where(eq(mintAskAnswersTable.id, prev.id));
-      await tx.insert(mintAskAnswersTable).values({ requestId: request.id, questionKey: key, value, confirmedAt: now });
-      saved.push(key);
+      await tx.insert(mintAskAnswersTable).values({ requestId, questionKey: key, value, confirmedAt: at, source: opts.source });
+      out[key] = "saved";
     }
   });
-  return { request, saved };
+  return out;
+}
+
+/** Customer-confirmed answers from the response page or a one-tap email button. */
+export async function confirmAnswers(token: string, answers: Partial<Record<QuestionKey, string>>, source: "page" | "tap"): Promise<{ request: MintAskRequest; saved: QuestionKey[] }> {
+  const request = await findByToken(token);
+  if (!QUESTION_KEYS.some((k) => answers[k])) throw new MintAskError("invalid", "Choose an answer first.");
+  const result = await applyAnswers(request.id, answers, { source });
+  // "unchanged" still counts as confirmed for the customer's thank-you message.
+  return { request, saved: QUESTION_KEYS.filter((k) => result[k]) };
 }
 
 export interface AdminRecord {
   id: string; reference: string; createdBy: string; createdAt: string; expiresAt: string; expired: boolean;
   sample: SampleOrder;
   send: { state: string | null; to: string | null; subject: string | null; detail: string | null; sentAt: string | null };
-  answers: Array<{ questionKey: string; value: string; confirmedAt: string; current: boolean }>;
+  answers: Array<{ questionKey: string; value: string; confirmedAt: string; current: boolean; source: string }>;
+  replies: Array<{ id: string; fromAddress: string | null; receivedAt: string; excerpt: string; state: string; detail: string | null; extraction: unknown }>;
+  repliesCheckedAt: string | null;
 }
 
 export async function listForAdmin(limit = 25): Promise<AdminRecord[]> {
@@ -97,12 +113,17 @@ export async function listForAdmin(limit = 25): Promise<AdminRecord[]> {
   const answers = await db.select().from(mintAskAnswersTable)
     .where(inArray(mintAskAnswersTable.requestId, requests.map((r) => r.id)))
     .orderBy(desc(mintAskAnswersTable.confirmedAt));
+  const replies = await db.select().from(mintAskRepliesTable)
+    .where(inArray(mintAskRepliesTable.requestId, requests.map((r) => r.id)))
+    .orderBy(desc(mintAskRepliesTable.receivedAt));
   return requests.map((r) => ({
     id: r.id, reference: r.reference, createdBy: r.createdBy, createdAt: r.createdAt.toISOString(), expiresAt: r.expiresAt.toISOString(),
     expired: r.expiresAt.getTime() <= Date.now(),
     sample: r.sample as SampleOrder,
     send: { state: r.sendState, to: r.sendTo, subject: r.sendSubject, detail: r.sendDetail, sentAt: r.sentAt?.toISOString() ?? null },
-    answers: answers.filter((a) => a.requestId === r.id).map((a) => ({ questionKey: a.questionKey, value: a.value, confirmedAt: a.confirmedAt.toISOString(), current: !a.supersededAt })),
+    answers: answers.filter((a) => a.requestId === r.id).map((a) => ({ questionKey: a.questionKey, value: a.value, confirmedAt: a.confirmedAt.toISOString(), current: !a.supersededAt, source: a.source })),
+    replies: replies.filter((x) => x.requestId === r.id).map((x) => ({ id: x.id, fromAddress: x.fromAddress, receivedAt: x.receivedAt.toISOString(), excerpt: x.excerpt, state: x.state, detail: x.detail, extraction: x.extraction })),
+    repliesCheckedAt: r.repliesCheckedAt?.toISOString() ?? null,
   }));
 }
 

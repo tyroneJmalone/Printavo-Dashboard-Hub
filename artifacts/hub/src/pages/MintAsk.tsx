@@ -22,8 +22,20 @@ interface AdminRecord {
   id: string; reference: string; createdBy: string; createdAt: string; expiresAt: string; expired: boolean;
   sample: { contactName: string; organization: string; orderTitle: string; quantity: number; garment: string };
   send: { state: "claimed" | "sent" | "failed" | "unconfirmed" | null; to: string | null; subject: string | null; detail: string | null; sentAt: string | null };
-  answers: Array<{ questionKey: string; value: string; confirmedAt: string; current: boolean }>;
+  answers: Array<{ questionKey: string; value: string; confirmedAt: string; current: boolean; source: string }>;
+  replies: Array<{ id: string; fromAddress: string | null; receivedAt: string; excerpt: string; state: string; detail: string | null; extraction: Record<string, ExtractedAnswer | undefined> }>;
+  repliesCheckedAt: string | null;
 }
+interface ExtractedAnswer { value: string | null; clear: boolean; quote: string; outcome: string; note?: string }
+const SOURCE_LABEL: Record<string, string> = { page: "on the page", tap: "one tap from email", reply: "from email reply", reply_reviewed: "from reply, staff-accepted" };
+const OUTCOME_LABEL: Record<string, { text: string; cls: string }> = {
+  applied: { text: "Recorded", cls: "text-emerald-300" },
+  accepted: { text: "Accepted by staff", cls: "text-emerald-300" },
+  unchanged: { text: "Same as saved answer", cls: "text-slate-400" },
+  older: { text: "Not applied: newer answer exists", cls: "text-slate-400" },
+  needs_review: { text: "Unclear: needs review", cls: "text-amber-300" },
+  dismissed: { text: "Dismissed", cls: "text-slate-500" },
+};
 interface SendResult { state: "sent" | "failed" | "unconfirmed"; subject: string; to: string; from: string; responseUrl: string; detail: string }
 
 const base = `${import.meta.env.BASE_URL}api/mint-ask/admin`;
@@ -75,6 +87,17 @@ export default function MintAsk() {
     onSuccess: setPreview,
     onError: (e) => toast({ title: "Preview failed", description: errText(e), variant: "destructive" }),
   });
+  const checkReplies = useMutation({
+    mutationFn: () => customFetch<{ records: AdminRecord[] }>(`${base}/requests?checkReplies=1`),
+    onSuccess: (d) => { cache.setQueryData(KEY, (old: { records: AdminRecord[]; sender: string; recipient: string } | undefined) => old ? { ...old, records: d.records } : old); toast({ title: "Checked for replies" }); },
+    onError: (e) => toast({ title: "Reply check failed", description: errText(e), variant: "destructive" }),
+  });
+  const review = useMutation({
+    mutationFn: (v: { replyId: string; questionKey: string; action: "accept" | "dismiss" }) =>
+      customFetch(`${base}/replies/${v.replyId}/review`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ questionKey: v.questionKey, action: v.action }) }),
+    onSuccess: () => cache.invalidateQueries({ queryKey: KEY }),
+    onError: (e) => toast({ title: "Not saved", description: errText(e), variant: "destructive" }),
+  });
   const send = useMutation({
     mutationFn: (id: string) => customFetch<SendResult>(`${base}/requests/${id}/send`, { method: "POST" }),
     onSuccess: (r, id) => { setLinks((l) => ({ ...l, [id]: r.responseUrl })); toast({ title: "Test email sent", description: `“${r.subject}” to ${r.to}` }); },
@@ -97,7 +120,9 @@ export default function MintAsk() {
             </p>
           </div>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => q.refetch()} className="border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white"><RefreshCcw size={14} className="mr-1.5" /> Refresh</Button>
+            <Button variant="outline" onClick={() => checkReplies.mutate()} disabled={checkReplies.isPending} className="border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white">
+              {checkReplies.isPending ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <RefreshCcw size={14} className="mr-1.5" />} Check replies now
+            </Button>
             <Button onClick={() => create.mutate()} disabled={create.isPending} className="bg-emerald-600 hover:bg-emerald-700 text-white" data-testid="button-create-mint-ask">
               {create.isPending ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <Plus size={14} className="mr-1.5" />} Create test record
             </Button>
@@ -138,7 +163,7 @@ export default function MintAsk() {
                         <p className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold">{x.label}</p>
                         {a ? <>
                           <p className="text-sm font-semibold text-white flex items-center gap-1.5"><CheckCircle2 size={13} className="text-emerald-400" /> {label(x.key, a.value)}</p>
-                          <p className="text-[11px] text-slate-500">Confirmed {when(a.confirmedAt)}</p>
+                          <p className="text-[11px] text-slate-500">{when(a.confirmedAt)} · {SOURCE_LABEL[a.source] ?? a.source}</p>
                         </> : <p className="text-sm text-slate-500 flex items-center gap-1.5"><Clock size={13} /> Waiting</p>}
                       </div>
                     );
@@ -151,6 +176,41 @@ export default function MintAsk() {
                     <ul className="mt-1.5 space-y-0.5">{history.map((h, i) => <li key={i}>{QUESTIONS.find((x) => x.key === h.questionKey)?.label}: {label(h.questionKey, h.value)} · confirmed {when(h.confirmedAt)}, later changed</li>)}</ul>
                   </details>
                 )}
+
+                {r.replies.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-slate-300">Email replies</p>
+                    {r.replies.map((rep) => (
+                      <div key={rep.id} className={`rounded-lg border px-3 py-2 text-xs ${rep.state === "needs_review" ? "border-amber-500/40 bg-amber-500/5" : "border-slate-800"}`}>
+                        <p className="text-slate-400">{rep.fromAddress ?? "unknown sender"} · {when(rep.receivedAt)}{rep.state === "no_answers" ? " · no answers found" : rep.state === "error" ? ` · could not read: ${rep.detail ?? ""}` : ""}</p>
+                        <p className="text-slate-200 whitespace-pre-wrap mt-1 line-clamp-4">{rep.excerpt}</p>
+                        <div className="mt-2 space-y-1">
+                          {QUESTIONS.map((x) => {
+                            const it = rep.extraction?.[x.key];
+                            if (!it || it.outcome === "none") return null;
+                            const o = OUTCOME_LABEL[it.outcome] ?? { text: it.outcome, cls: "text-slate-400" };
+                            return (
+                              <div key={x.key} className="flex items-center gap-2 flex-wrap">
+                                <span className="text-slate-500 w-28">{x.label}</span>
+                                <span className="text-white font-semibold">{it.value ? label(x.key, it.value) : "—"}</span>
+                                {it.quote && <span className="text-slate-500 italic">“{it.quote}”</span>}
+                                <span className={o.cls}>{o.text}</span>
+                                {it.note && <span className="text-slate-500">{it.note}</span>}
+                                {it.outcome === "needs_review" && (
+                                  <span className="flex gap-1.5 ml-auto">
+                                    {it.value && <Button size="sm" className="h-6 px-2 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white" disabled={review.isPending} onClick={() => review.mutate({ replyId: rep.id, questionKey: x.key, action: "accept" })}>Accept {label(x.key, it.value)}</Button>}
+                                    <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] border-slate-700 text-slate-300" disabled={review.isPending} onClick={() => review.mutate({ replyId: rep.id, questionKey: x.key, action: "dismiss" })}>Dismiss</Button>
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {r.send.state === "sent" && <p className="text-[11px] text-slate-500">Replies checked {r.repliesCheckedAt ? when(r.repliesCheckedAt) : "not yet"} (automatically about once a minute while this page is open).</p>}
 
                 {sendLabel && (
                   <div className="text-xs space-y-0.5">

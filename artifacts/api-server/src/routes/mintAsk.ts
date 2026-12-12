@@ -3,7 +3,8 @@ import { requireAdmin } from "../middlewares/requireStaff";
 import { MintAskError, createTestRequest, getRequest, listForAdmin, rotateLink } from "../lib/mintAsk/service";
 import { TEST_RECIPIENT, TEST_SENDER, responseUrl, sendTestEmail } from "../lib/mintAsk/send";
 import { buildEmail } from "../lib/mintAsk/emailHtml";
-import type { SampleOrder } from "../lib/mintAsk/questions";
+import { QUESTION_KEYS, type QuestionKey, type SampleOrder } from "../lib/mintAsk/questions";
+import { checkDueReplies, reviewReplyAnswer } from "../lib/mintAsk/replies";
 
 /**
  * Mint Ask admin (development only, admin only, synthetic data only).
@@ -29,6 +30,8 @@ function fail(res: Response, err: unknown, log: (o: object, m: string) => void) 
 
 router.get("/mint-ask/admin/requests", async (req, res) => {
   try {
+    // Throttled (≤ once a minute per record) read of customer replies in Missive.
+    await checkDueReplies(req.query.checkReplies === "1").catch((err) => req.log.warn({ err }, "mint ask reply check failed"));
     res.json({ records: await listForAdmin(), sender: TEST_SENDER.address, recipient: TEST_RECIPIENT });
   } catch (err) { fail(res, err, req.log.error.bind(req.log)); }
 });
@@ -67,6 +70,22 @@ router.post("/mint-ask/admin/requests/:id/send", async (req, res) => {
     req.log.info({ id: req.params.id, state: result.state }, "mint ask test email");
     res.status(result.state === "sent" ? 200 : 502).json(result);
   } catch (err) { fail(res, err, req.log.error.bind(req.log)); }
+});
+
+router.post("/mint-ask/admin/replies/:id/review", async (req, res) => {
+  if (!UUID_RE.test(req.params.id)) { res.status(404).json({ error: "Not found" }); return; }
+  const body = (req.body ?? {}) as { questionKey?: string; action?: string; value?: string };
+  const key = body.questionKey as QuestionKey;
+  if (!(QUESTION_KEYS as string[]).includes(key) || (body.action !== "accept" && body.action !== "dismiss")) { res.status(400).json({ error: "Invalid review" }); return; }
+  try {
+    res.json(await reviewReplyAnswer(req.params.id, key, body.action, typeof body.value === "string" ? body.value : undefined));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (msg === "not_found") { res.status(404).json({ error: "Reply not found" }); return; }
+    if (msg === "not_reviewable") { res.status(409).json({ error: "This answer was already reviewed." }); return; }
+    if (msg.startsWith("invalid_value")) { res.status(400).json({ error: "Choose a valid answer before accepting." }); return; }
+    fail(res, err, req.log.error.bind(req.log));
+  }
 });
 
 export default router;

@@ -29,6 +29,9 @@ export const mintAskRequestsTable = pgTable(
     sendDetail: text("send_detail"),
     sentAt: timestamp("sent_at", { withTimezone: true }),
     missiveDraftId: text("missive_draft_id"),
+    /** Missive conversation of the sent test email — where customer replies arrive. */
+    missiveConversationId: text("missive_conversation_id"),
+    repliesCheckedAt: timestamp("replies_checked_at", { withTimezone: true }),
   },
   (t) => [uniqueIndex("mint_ask_requests_token_hash_uq").on(t.tokenHash), index("mint_ask_requests_created_idx").on(t.createdAt)],
 );
@@ -46,9 +49,35 @@ export const mintAskAnswersTable = pgTable(
     value: text("value").notNull(),
     confirmedAt: timestamp("confirmed_at", { withTimezone: true }).notNull().defaultNow(),
     supersededAt: timestamp("superseded_at", { withTimezone: true }),
+    /** 'page' (review + confirm), 'tap' (one-tap email button), 'reply' (read from an email reply), 'reply_reviewed' (staff accepted). */
+    source: text("source").notNull().default("page"),
   },
   (t) => [
     uniqueIndex("mint_ask_answers_current_uq").on(t.requestId, t.questionKey).where(sql`superseded_at IS NULL`),
     index("mint_ask_answers_request_idx").on(t.requestId),
   ],
+);
+
+/**
+ * Customer email replies read from the Missive conversation. Each Missive
+ * message is processed once. Clear answers are applied automatically; unclear
+ * ones wait for an admin to accept or dismiss them.
+ */
+export const mintAskRepliesTable = pgTable(
+  "mint_ask_replies",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    requestId: uuid("request_id").notNull().references(() => mintAskRequestsTable.id, { onDelete: "cascade" }),
+    missiveMessageId: text("missive_message_id").notNull(),
+    fromAddress: text("from_address"),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull(),
+    excerpt: text("excerpt").notNull(),
+    /** { [questionKey]: { value, clear, quote, outcome: 'applied'|'needs_review'|'accepted'|'dismissed'|'older'|'unchanged' } } */
+    extraction: jsonb("extraction").notNull(),
+    /** 'applied' | 'needs_review' | 'no_answers' | 'reviewed' | 'error' */
+    state: text("state").notNull(),
+    detail: text("detail"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("mint_ask_replies_message_uq").on(t.missiveMessageId), index("mint_ask_replies_request_idx").on(t.requestId)],
 );

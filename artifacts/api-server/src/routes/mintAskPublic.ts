@@ -1,7 +1,7 @@
 import { Router, type IRouter, type Request, type Response } from "express";
 import { MintAskError, confirmAnswers, currentAnswers, findByToken } from "../lib/mintAsk/service";
-import { formPage, messagePage, readSelection, reviewPage } from "../lib/mintAsk/responsePage";
-import { QUESTION_KEYS, type QuestionKey, type SampleOrder } from "../lib/mintAsk/questions";
+import { formPage, messagePage, readSelection, tapPage } from "../lib/mintAsk/responsePage";
+import { QUESTION_KEYS, dateProblem, type QuestionKey, type SampleOrder } from "../lib/mintAsk/questions";
 
 /**
  * PUBLIC Mint Ask response page (no login; the unguessable link is the
@@ -57,37 +57,66 @@ router.get("/mint-ask/r/:token", async (req, res) => {
     const request = await findByToken(token);
     const current = asCurrent(await currentAnswers(request.id));
     const q = req.query as Record<string, unknown>;
-    const { selection, rawDate } = readSelection(q);
     const action = `${req.baseUrl}/mint-ask/r/${token}`;
-    const sample = request.sample as SampleOrder;
-    if (q.step === "review") {
-      return html(res, 200, reviewPage({ action, confirmAction: `${action}/confirm`, reference: request.reference, sample, current, selection, rawDate }));
-    }
     const saved = typeof q.saved === "string"
       ? q.saved.split(",").filter((k): k is QuestionKey => (QUESTION_KEYS as string[]).includes(k))
       : undefined;
-    return html(res, 200, formPage({ action, reference: request.reference, sample, current, selection, rawDate, saved, focus: typeof q.focus === "string" ? q.focus : null }));
+    const rawDate = typeof q.d === "string" ? q.d.slice(0, 20) : null;
+    return html(res, 200, formPage({
+      action, answerAction: `${action}/answer`, reference: request.reference, sample: request.sample as SampleOrder, current,
+      saved, via: typeof q.via === "string" ? q.via : null,
+      dateError: q.err === "date" ? dateProblem(rawDate || "x") ?? "Please choose a valid date." : null, rawDate,
+    }));
   } catch (err) {
     return failure(res, err, req);
   }
 });
 
-router.post("/mint-ask/r/:token/confirm", async (req, res) => {
-  if (!allow(`p:${req.ip}`, 20)) return html(res, 429, messagePage("Too many requests", "Please wait a minute and try again. Your answers were not saved."));
+/** One-tap email link: shows a page that saves via POST (GET itself never writes). */
+router.get("/mint-ask/r/:token/tap", async (req, res) => {
+  if (!allow(`g:${req.ip}`, 90)) return html(res, 429, messagePage("Too many requests", "Please wait a minute and try again."));
+  try {
+    const token = req.params.token;
+    const request = await findByToken(token);
+    const action = `${req.baseUrl}/mint-ask/r/${token}`;
+    const { selection } = readSelection(req.query as Record<string, unknown>);
+    const key = QUESTION_KEYS.find((k) => selection[k]);
+    if (!key) {
+      // e.g. a date button in an older email that's now earlier than we can promise.
+      const rawDate = typeof req.query.date === "string" ? req.query.date.slice(0, 20) : null;
+      res.redirect(303, rawDate ? `${action}?err=date&d=${encodeURIComponent(rawDate)}#date` : action);
+      return;
+    }
+    return html(res, 200, tapPage({ answerAction: `${action}/answer`, reference: request.reference, key, value: selection[key]! }));
+  } catch (err) {
+    return failure(res, err, req);
+  }
+});
+
+router.post("/mint-ask/r/:token/answer", async (req, res) => {
+  if (!allow(`p:${req.ip}`, 30)) return html(res, 429, messagePage("Too many requests", "Please wait a minute and try again. Your answer was not saved."));
   const body = (req.body ?? {}) as Record<string, unknown>;
   const token = req.params.token;
   const action = `${req.baseUrl}/mint-ask/r/${token}`;
-  // Explicit confirmation only: the review step's button sends confirm=yes.
   if (body.confirm !== "yes") { res.redirect(303, action); return; }
+  const source = body.source === "tap" ? "tap" : "page";
   try {
-    const { selection } = readSelection(body);
-    const { saved } = await confirmAnswers(token, selection);
-    req.log.info({ saved }, "mint ask answers confirmed");
-    res.redirect(303, `${action}?saved=${saved.join(",")}`);
+    const { selection, rawDate } = readSelection(body);
+    if (!Object.keys(selection).length) {
+      if (rawDate !== undefined) { res.redirect(303, `${action}?err=date&d=${encodeURIComponent(rawDate.slice(0, 20))}#date`); return; }
+      res.redirect(303, action); return;
+    }
+    const { saved } = await confirmAnswers(token, selection, source);
+    req.log.info({ saved, source }, "mint ask answer saved");
+    res.redirect(303, `${action}?saved=${saved.join(",")}${source === "tap" ? "&via=tap" : ""}`);
   } catch (err) {
-    if (err instanceof MintAskError && err.code === "invalid") { res.redirect(303, `${action}?step=review`); return; }
     return failure(res, err, req);
   }
+});
+
+/** Links/forms from the first pilot email version: send them to the page. */
+router.post("/mint-ask/r/:token/confirm", (req, res) => {
+  res.redirect(303, `${req.baseUrl}/mint-ask/r/${req.params.token}`);
 });
 
 export default router;

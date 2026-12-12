@@ -1,6 +1,7 @@
 import { db, mintAskRequestsTable } from "@workspace/db";
 import { and, eq, isNull } from "drizzle-orm";
-import { MissiveApiError, missivePost } from "../missive/client";
+import { MissiveApiError, missiveGet, missivePost } from "../missive/client";
+import { logger } from "../logger";
 import { publicBaseUrl } from "../publicUrl";
 import { buildEmail } from "./emailHtml";
 import { MintAskError, getRequest } from "./service";
@@ -53,12 +54,42 @@ export async function sendTestEmail(id: string): Promise<SendResult> {
         send: true,
       },
     });
-    return await finish("sent", "Missive accepted the message for sending.", res?.drafts?.id ?? null);
+    const draftId = res?.drafts?.id ?? null;
+    const result = await finish("sent", "Missive accepted the message for sending.", draftId);
+    await afterSend(id, draftId);
+    return result;
   } catch (err) {
     // A 4xx validation error means Missive refused it: nothing was sent.
     if (err instanceof MissiveApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
       return finish("failed", err.message, null);
     }
     return finish("unconfirmed", err instanceof Error ? err.message : String(err), null);
+  }
+}
+
+/**
+ * Best effort after a confirmed send: remember the Missive conversation (where
+ * replies arrive) and put it in the recipient's Missive inbox. Sending from
+ * the recipient's own Missive connection otherwise files it straight into the
+ * archive as "sent by me". Failures here never affect the send result.
+ */
+async function afterSend(id: string, messageId: string | null): Promise<void> {
+  if (!messageId) return;
+  try {
+    const m = await missiveGet<{ messages: { conversation?: { id?: string } } }>(`/v1/messages/${encodeURIComponent(messageId)}`);
+    const conversationId = m.messages?.conversation?.id;
+    if (!conversationId) return;
+    await db.update(mintAskRequestsTable).set({ missiveConversationId: conversationId }).where(eq(mintAskRequestsTable.id, id));
+    await missivePost("/v1/posts", {
+      posts: {
+        conversation: conversationId,
+        username: "Mint Ask (test)",
+        markdown: "Internal Mint Ask test email. Moved to the Inbox so it shows up like a customer email. Replies in this thread are read by the Hub.",
+        notification: { title: "Mint Ask test", body: "Internal test email moved to Inbox" },
+        add_to_inbox: true,
+      },
+    });
+  } catch (err) {
+    logger.warn({ err, id }, "mint ask after-send step failed (email itself was sent)");
   }
 }

@@ -1,4 +1,4 @@
-import { COLOR_OPTIONS, NAMES_OPTIONS, dateBounds, escapeHtml as e, formatDate, type SampleOrder } from "./questions";
+import { COLOR_OPTIONS, NAMES_OPTIONS, addDays, dateBounds, escapeHtml as e, formatDate, type SampleOrder } from "./questions";
 
 /**
  * Email-safe HTML for the Mint Ask test email: table layout, inline styles,
@@ -50,15 +50,18 @@ function questionCard(num: number, title: string, help: string, body: string): s
 
 export function buildEmail(params: { link: string; sample: SampleOrder; reference: string; expiresAt: Date; now?: Date }): { subject: string; html: string; preheader: string } {
   const { link, sample: s, reference } = params;
-  const at = (q: string, hash: string) => `${link}?${q}#${hash}`;
+  const tap = (q: string) => `${link}/tap?${q}`;
   const { min } = dateBounds(params.now);
+  const chipDates = [0, 14, 28].map((d) => addDays(min, d));
+  const shortDate = (ymd: string) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
   const expires = formatDate(params.expiresAt.toLocaleDateString("en-CA", { timeZone: "America/New_York" }));
   const subject = `[INTERNAL TEST] 3 quick decisions for your ${s.orderTitle} order`;
-  const preheader = "Pick a garment color, confirm names, and set your in-hand date. About a minute.";
+  const preheader = "Tap an answer to save it. Or just reply to this email. About a minute.";
 
-  const colors = optionRow(COLOR_OPTIONS.map((o) => button(at(`color=${o.value}`, "color"), `${swatch(o.swatch!, o.swatchBorder)}${e(o.label)}`)));
-  const names = optionRow(NAMES_OPTIONS.map((o) => button(at(`names=${o.value}`, "names"), e(o.label))));
-  const date = button(at("focus=date", "date"), "Choose an in-hand date");
+  const colors = optionRow(COLOR_OPTIONS.map((o) => button(tap(`color=${o.value}`), `${swatch(o.swatch!, o.swatchBorder)}${e(o.label)}`)));
+  const names = optionRow(NAMES_OPTIONS.map((o) => button(tap(`names=${o.value}`), e(o.label))));
+  const date = `${optionRow(chipDates.map((d) => button(tap(`date=${d}`), e(shortDate(d)))))}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr><td style="padding-top:10px;">${button(`${link}#date`, "Pick a different date")}</td></tr></table>`;
 
   const html = `<!DOCTYPE html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
@@ -98,7 +101,7 @@ export function buildEmail(params: { link: string; sample: SampleOrder; referenc
 
 <tr><td style="padding:28px 28px 8px 28px;font-family:${FONT};" class="px">
 <div class="h1" style="font-size:24px;line-height:30px;font-weight:800;color:${INK};">Hi ${e(s.contactFirstName)}, we just need three decisions</div>
-<div style="font-size:15px;line-height:23px;color:#33443d;margin-top:10px;">Your <strong>${e(s.orderTitle)}</strong> are almost ready for production. Tap an answer below. It opens a secure page with your choice filled in, where you can answer the rest, change anything, and confirm. Nothing is saved until you press <strong>Confirm</strong>.</div>
+<div style="font-size:15px;line-height:23px;color:#33443d;margin-top:10px;">Your <strong>${e(s.orderTitle)}</strong> are almost ready for production. <strong>Tap an answer below and it's saved</strong>. You'll see a quick "Got it" page, then you can come right back to this email. Changed your mind? Just tap a different answer.</div>
 </td></tr>
 
 <tr><td style="padding:14px 28px 20px 28px;" class="px">
@@ -115,11 +118,17 @@ ${questionCard(1, "Garment color", "Which color should we order for all 48 shirt
 ${questionCard(2, "Individual names on the back?", "Personalized names are printed below the back design.", names)}
 ${questionCard(3, "Required in-hand date", `When do you need the shirts in hand? The earliest date we can promise is <strong>${e(formatDate(min))}</strong>.`, date)}
 
-<tr><td style="padding:6px 28px 8px 28px;" class="px">
-${button(link, "Answer all three questions &rarr;", { primary: true })}
+<tr><td style="padding:0 28px 18px 28px;" class="px">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" bgcolor="#effaf5" style="background:#effaf5;border:1px solid #b5e6d1;border-radius:12px;">
+<tr><td style="padding:16px 18px;font-family:${FONT};font-size:14px;line-height:21px;color:#33443d;">
+<div style="font-size:16px;font-weight:700;color:${INK};">Rather just reply?</div>
+Hit reply and tell us in your own words, for example:<br>
+<span style="display:inline-block;margin-top:6px;padding:8px 12px;background:#ffffff;border:1px solid #dfe6e2;border-radius:8px;color:${INK};font-style:italic;">&ldquo;Navy, yes to names, we need them by ${e(shortDate(chipDates[1]!))}.&rdquo;</span><br>
+<span style="font-size:13px;color:${MUTED};">We'll record your answers and check with you if anything is unclear.</span>
+</td></tr></table>
 </td></tr>
-<tr><td style="padding:10px 28px 26px 28px;font-family:${FONT};font-size:13px;line-height:19px;color:${MUTED};text-align:center;" class="px">
-Not sure yet? You can answer one question now and come back to the rest.<br>Questions? Just reply to this email.
+<tr><td style="padding:0 28px 26px 28px;font-family:${FONT};font-size:13px;line-height:19px;color:${MUTED};text-align:center;" class="px">
+Not sure yet? Answer one now and the rest later. <a href="${e(link)}" target="_blank" style="color:${MINT_DARK};font-weight:600;text-decoration:underline;">See all your answers</a>
 </td></tr>
 
 <tr><td bgcolor="${PAPER}" style="background:${PAPER};padding:18px 28px;font-family:${FONT};font-size:12px;line-height:18px;color:${MUTED};border-top:1px solid ${LINE};" class="px">
