@@ -6,6 +6,21 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 12 — Mint Ask: confirmation emails to both people, and the Mint brand book applied
+
+- **Request (Tyler):** "Update the branding according to the attached guidelines. Also a response should generate an email to both parties, requester and responder."
+- **Emails to both people (built):** when the customer answers, the Hub waits until they've been quiet for about 2 minutes, so several quick taps produce one pair of emails, not one per tap. Then it sends:
+  - **The customer (responder)** gets a "Thanks, we got your answers" reply in the original email thread. It lists all three questions, marks what's new, and says what is still needed.
+  - **The staff member who asked (requester)** gets a separate summary. It shows each answer and how it came in (tap, page or email reply), flags any unclear email replies that need review, and has an "Open in the Hub" button.
+  - During the pilot, both emails go to Tyler only. Each email is sent once and is never retried if the result is uncertain.
+- **Branding (from the April 2026 Mint Brand Book):**
+  - Colors: Mint green #7CC24D, black and purple #9E4A95 as the main colors, with lavender #D5C3DF as an accent. Text on green is black, because white text on that green is hard to read.
+  - Logo: the 15th-anniversary lockup (Mint logo plus the "Celebrating 15 years" badge), which the book says to use from April 2026 through April 2027. It's the same hosted image used in the staff email signature. After April 2027, switch to the primary logo. If an email app blocks images, the email still reads correctly and shows the name in text.
+  - Style details: a dashed purple "stitch" line echoes the stitched outline of the logo. The footer shows the "Look fresh. Be happy." tagline, the phone number and info@mintprintworks.com.
+  - Fonts: the book's fonts (KG Happy for big playful headlines, Mollen for body text) aren't installed on customers' computers and most email apps can't load custom fonts. The emails ask for Mollen first and otherwise fall back to similar clean, rounded fonts. KG Happy isn't used: the book says to use it sparingly, and a handwritten font would show up in a random substitute font in most inboxes. If it ever matters, a headline could be sent as an image.
+  - The answer pages customers land on use the same look.
+- **Problem found and fixed during testing:** the first live test sent the same pair of confirmation emails three times for one answer, about every 30 seconds. The cause was a rounding mismatch in the "already sent up to this time" marker. It's now fixed and verified: the next answer produced exactly one pair. A hard limit of 12 confirmation rounds per record was also added as a safety stop.
+
 ### Dec 12 — Could Mint Ask answers stay entirely inside the email? (feasibility question → Tyler chose one-tap + reply; built as pilot v2)
 
 - **Question (Tyler):** every answer button in the test email opens a browser window, and the email doesn't highlight the choice afterward. Could the whole thing stay inside the email, so clients don't click around and get confused?

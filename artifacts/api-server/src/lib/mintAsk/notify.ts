@@ -26,6 +26,8 @@ import { checkDueReplies } from "./replies";
  */
 export const QUIET_MS = 2 * 60_000;
 const TICK_MS = 30_000;
+/** Hard cap on confirmation rounds per record (a safety stop, not a normal limit). */
+const MAX_ROUNDS = 12;
 let timer: NodeJS.Timeout | null = null;
 let ticking = false;
 
@@ -52,25 +54,30 @@ async function tick(): Promise<void> {
 }
 
 async function sendDueConfirmations(): Promise<void> {
-  const due = await db.execute<{ id: string; notified_through: Date | null; latest: Date }>(sql`
-    SELECT r.id, r.notified_through, max(a.recorded_at) AS latest
+  const due = await db.execute<{ id: string; notified_through: Date | null; notify_round: number }>(sql`
+    SELECT r.id, r.notified_through, r.notify_round
     FROM mint_ask_requests r JOIN mint_ask_answers a ON a.request_id = r.id
-    WHERE r.send_state = 'sent' AND r.expires_at > now()
+    WHERE r.send_state = 'sent' AND r.expires_at > now() AND r.notify_round < ${MAX_ROUNDS}
     GROUP BY r.id
     HAVING max(a.recorded_at) > coalesce(r.notified_through, 'epoch'::timestamptz)
        AND max(a.recorded_at) < now() - ${`${QUIET_MS} milliseconds`}::interval`);
   for (const row of due.rows) {
-    try { await sendRound(row.id, row.notified_through ? new Date(row.notified_through) : null, new Date(row.latest)); }
+    try { await sendRound(row.id, row.notified_through ? new Date(row.notified_through) : null, Number(row.notify_round)); }
     catch (err) { logger.error({ err, id: row.id }, "mint ask confirmation round failed"); }
   }
 }
 
-async function sendRound(requestId: string, prevThrough: Date | null, latest: Date): Promise<void> {
-  // Claim this round atomically; a concurrent tick loses the compare-and-set.
+async function sendRound(requestId: string, prevThrough: Date | null, prevRound: number): Promise<void> {
+  // Claim this round atomically (compare-and-set on the round number; a
+  // concurrent tick loses). notified_through is copied inside the database so
+  // it keeps full microsecond precision — round-tripping it through a JS Date
+  // truncates to milliseconds and made the same answers look new every tick.
   const [claimed] = await db.update(mintAskRequestsTable)
-    .set({ notifiedThrough: latest, notifyRound: sql`${mintAskRequestsTable.notifyRound} + 1` })
-    .where(and(eq(mintAskRequestsTable.id, requestId),
-      prevThrough ? eq(mintAskRequestsTable.notifiedThrough, prevThrough) : isNull(mintAskRequestsTable.notifiedThrough)))
+    .set({
+      notifiedThrough: sql`(SELECT max(recorded_at) FROM mint_ask_answers WHERE request_id = ${requestId})`,
+      notifyRound: sql`${mintAskRequestsTable.notifyRound} + 1`,
+    })
+    .where(and(eq(mintAskRequestsTable.id, requestId), eq(mintAskRequestsTable.notifyRound, prevRound)))
     .returning();
   if (!claimed) return;
 

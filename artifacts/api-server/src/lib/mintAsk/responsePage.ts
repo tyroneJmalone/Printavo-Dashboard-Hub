@@ -1,3 +1,4 @@
+import { BRAND } from "./brand";
 import {
   COLOR_OPTIONS, FIELD, NAMES_OPTIONS, QUESTION_KEYS, QUESTION_TITLE, answerLabel, dateBounds, escapeHtml as e, formatDate,
   parseAnswer, type ChoiceOption, type QuestionKey, type SampleOrder,
@@ -12,66 +13,72 @@ import {
 
 type Current = Partial<Record<QuestionKey, { value: string; confirmedAt: Date }>>;
 
+const B = BRAND;
 const CSS = `
 *{box-sizing:border-box}
-body{margin:0;background:#f3f6f4;color:#0f1f1a;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%}
-.wrap{max-width:640px;margin:0 auto;padding:0 0 40px}
-.test{background:#fff7d6;color:#6b5300;font-size:13px;padding:9px 18px;border-bottom:1px solid #f0e2a8}
-.top{background:#0f1f1a;color:#fff;padding:18px 20px;display:flex;justify-content:space-between;align-items:center}
-.brand{font-weight:800;font-size:19px;letter-spacing:.02em}.brand span{color:#5fe0ad}
-.ref{font-size:12px;color:#a8c2b8}
-.bar{height:4px;background:#0e9f6e}
-main{padding:22px 18px 0}
-h1{font-size:24px;line-height:1.25;margin:0 0 6px}
-.lead{color:#33443d;margin:0 0 18px}
-.order{background:#fff;border:1px solid #dfe6e2;border-radius:12px;padding:12px 16px;font-size:14px;color:#33443d;margin-bottom:18px}
-.order b{color:#0f1f1a}
-.progress{margin:0 0 18px}.progress .lbl{display:flex;justify-content:space-between;font-size:13px;color:#5b6b64;margin-bottom:6px}
-.track{height:8px;background:#dfe6e2;border-radius:4px;overflow:hidden}.fill{height:100%;background:#0e9f6e;border-radius:4px}
-.got{background:#0e9f6e;color:#fff;border-radius:16px;padding:22px 20px;margin-bottom:18px;text-align:center}
-.got .tick{width:52px;height:52px;border-radius:50%;background:#fff;color:#0e9f6e;font-size:30px;line-height:52px;margin:0 auto 10px;font-weight:800}
-.got h2{margin:0;font-size:22px}.got p{margin:6px 0 0;color:#dff7ec;font-size:15px}
-.card{background:#fff;border:1px solid #dfe6e2;border-radius:14px;padding:16px;margin-bottom:14px;scroll-margin-top:12px}
-.card.done{border-color:#b5e6d1}
-.q{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#0b7a55}
-.qt{font-size:18px;font-weight:700;margin:2px 0 4px}
-.help{font-size:14px;color:#5b6b64;margin:0 0 12px}
-.chip{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:2px 9px;margin-left:6px;vertical-align:2px}
-.chip.ok{background:#e3f6ee;color:#0b7a55}.chip.none{background:#eef1ef;color:#5b6b64}
+body{margin:0;background:${B.paper};color:${B.black};font:16px/1.5 ${B.font};-webkit-text-size-adjust:100%}
+.wrap{max-width:640px;margin:0 auto;padding:0 0 0;background:#fff;min-height:100vh;display:flex;flex-direction:column}
+.test{background:${B.lavender};color:${B.black};font-size:13px;padding:8px 18px}
+.top{background:#fff;padding:16px 18px 12px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.top img{display:block;width:190px;height:auto}
+.ref{font-size:12px;color:${B.muted};text-align:right;line-height:1.3}.ref b{display:block;color:${B.black};font-size:14px}
+.stitch{margin:0 18px;border-top:2px dashed ${B.purple}}
+main{padding:22px 18px 8px;flex:1}
+h1{font-size:26px;line-height:1.2;margin:0 0 8px;font-weight:800}
+.lead{color:${B.body};margin:0 0 18px}
+.order{background:${B.greenTint};border-left:5px solid ${B.green};border-radius:14px;padding:12px 16px;font-size:14px;color:${B.body};margin-bottom:18px}
+.order b{color:${B.black}}
+.progress{margin:0 0 18px}.progress .lbl{display:flex;justify-content:space-between;font-size:13px;font-weight:600;color:${B.muted};margin-bottom:6px}
+.track{height:10px;background:${B.line};border-radius:5px;overflow:hidden}.fill{height:100%;background:${B.green};border-radius:5px}
+.got{background:${B.green};color:${B.black};border-radius:18px;padding:22px 20px;margin-bottom:18px;text-align:center}
+.got .tick{width:54px;height:54px;border-radius:50%;background:#fff;color:${B.black};font-size:30px;line-height:54px;margin:0 auto 10px;font-weight:800;border:2px dashed ${B.purple}}
+.got h2{margin:0;font-size:24px;font-weight:800}.got p{margin:6px 0 0;color:${B.black};font-size:15px}
+.card{background:#fff;border:1px solid ${B.line};border-radius:16px;padding:16px;margin-bottom:14px;scroll-margin-top:12px}
+.card.done{border-color:${B.green};box-shadow:inset 4px 0 0 ${B.green}}
+.q{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${B.purple}}
+.qt{font-size:19px;font-weight:800;margin:2px 0 4px}
+.help{font-size:14px;color:${B.muted};margin:0 0 12px}
+.chip{display:inline-block;font-size:12px;font-weight:700;border-radius:999px;padding:2px 9px;margin-left:6px;vertical-align:2px}
+.chip.ok{background:${B.green};color:${B.black}}.chip.none{background:${B.lavenderTint};color:${B.muted}}
 .opts{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 @media (max-width:480px){.opts{grid-template-columns:1fr}}
-.opt{display:flex;align-items:center;gap:9px;width:100%;min-height:54px;border:1.5px solid #c9d4ce;border-radius:10px;padding:10px 12px;font:inherit;font-weight:600;background:#fff;color:#0f1f1a;text-align:left;cursor:pointer}
-.opt:hover{border-color:#0e9f6e}
-.opt:focus-visible{outline:3px solid rgba(14,159,110,.35);outline-offset:2px}
-.opt small{display:block;font-weight:400;color:#5b6b64;font-size:12px}
-.opt.sel{border-color:#0e9f6e;background:#effaf5;box-shadow:inset 0 0 0 1px #0e9f6e}
-.opt .ck{margin-left:auto;color:#0e9f6e;font-weight:800}
+.opt{display:flex;align-items:center;gap:9px;width:100%;min-height:54px;border:2px solid ${B.black};border-radius:12px;padding:10px 12px;font:inherit;font-weight:700;background:#fff;color:${B.black};text-align:left;cursor:pointer}
+.opt:hover{background:${B.greenTint}}
+.opt:focus-visible{outline:3px solid ${B.purple};outline-offset:2px}
+.opt small{display:block;font-weight:400;color:${B.muted};font-size:12px}
+.opt.sel{border-color:${B.black};background:${B.green}}
+.opt.sel small{color:${B.black}}
+.opt .ck{margin-left:auto;color:${B.black};font-weight:800}
 .sw{width:18px;height:18px;border-radius:50%;flex:none;border:1px solid}
 .daterow{display:flex;gap:10px}@media (max-width:480px){.daterow{flex-direction:column}}
-input[type=date]{flex:1;width:100%;font:inherit;font-size:17px;padding:12px;border:1.5px solid #c9d4ce;border-radius:10px;background:#fff;color:#0f1f1a;min-height:54px}
+input[type=date]{flex:1;width:100%;font:inherit;font-size:17px;padding:12px;border:2px solid ${B.black};border-radius:12px;background:#fff;color:${B.black};min-height:54px}
 .err{color:#b42318;font-size:14px;margin:8px 0 0}
-.btn{display:block;width:100%;text-align:center;font:inherit;font-weight:700;font-size:16px;border-radius:12px;padding:15px;border:0;cursor:pointer;text-decoration:none}
+.btn{display:block;width:100%;text-align:center;font:inherit;font-weight:800;font-size:16px;border-radius:12px;padding:15px;border:2px solid ${B.black};cursor:pointer;text-decoration:none}
 .daterow .btn{width:auto;padding:0 22px;min-height:54px}
-.primary{background:#0e9f6e;color:#fff}.primary:hover{background:#0b7a55}
-.note{font-size:13px;color:#5b6b64;text-align:center;margin:12px 0 0}
+.primary{background:${B.green};color:${B.black}}.primary:hover{background:#6db33f}
+.note{font-size:13px;color:${B.muted};text-align:center;margin:12px 0 0}
 .rev{list-style:none;margin:0 0 16px;padding:0}
-.rev li{background:#fff;border:1px solid #b5e6d1;border-radius:12px;padding:12px 16px;margin-bottom:10px}
-.rev .k{font-size:13px;color:#5b6b64}.rev .v{font-weight:700;font-size:17px}
-details{margin-top:6px}summary{cursor:pointer;font-weight:600;color:#0b7a55;padding:8px 0}
-footer{color:#5b6b64;font-size:12px;text-align:center;padding:24px 18px 0}
+.rev li{background:#fff;border:1px solid ${B.green};border-radius:12px;padding:12px 16px;margin-bottom:10px}
+.rev .k{font-size:13px;color:${B.muted}}.rev .v{font-weight:700;font-size:17px}
+details{margin-top:6px}summary{cursor:pointer;font-weight:700;color:${B.black};padding:8px 0}
+footer{background:${B.black};color:#e9e6ec;font-size:13px;padding:22px 18px;margin-top:24px}
+footer .tag{color:${B.green};font-weight:800;font-size:18px;margin-bottom:6px}
+footer a{color:#fff;text-decoration:underline}
+footer .fine{color:#b9b4bf;font-size:12px;margin-top:8px}
 .saving{text-align:center;padding:30px 0}
-.spin{width:34px;height:34px;border:4px solid #dfe6e2;border-top-color:#0e9f6e;border-radius:50%;margin:0 auto 14px;animation:s 0.8s linear infinite}@keyframes s{to{transform:rotate(360deg)}}
+.spin{width:38px;height:38px;border:4px solid ${B.line};border-top-color:${B.green};border-radius:50%;margin:0 auto 14px;animation:s 0.8s linear infinite}@keyframes s{to{transform:rotate(360deg)}}
 `;
 
 function shell(title: string, reference: string | null, body: string, extraHead = ""): string {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
-<title>${e(title)}</title><style>${CSS}</style>${extraHead}</head><body><div class="wrap">
-<div class="test"><b>INTERNAL TEST</b> · Mint Ask pilot · synthetic sample data only</div>
-<div class="top"><div class="brand">Mint<span> Printworks</span></div>${reference ? `<div class="ref">Order ${e(reference)}</div>` : ""}</div><div class="bar"></div>
+<meta name="theme-color" content="#ffffff">
+<title>${e(title)} · Mint Printworks</title><style>${CSS}</style>${extraHead}</head><body><div class="wrap">
+<div class="test"><b>INTERNAL TEST</b> · Mint Ask pilot · sample data only</div>
+<div class="top"><img src="${B.logoUrl}" alt="Mint Printworks · Celebrating 15 years" width="190" height="${Math.round(190 * B.logoAspect)}">${reference ? `<div class="ref">Order<b>${e(reference)}</b></div>` : ""}</div><div class="stitch"></div>
 <main>${body}</main>
-<footer>Mint Printworks · Custom apparel &amp; decoration<br>Prefer email? Just reply to our message with your answers.<br>This page is personal to you. Please don't share the link.</footer>
+<footer><div class="tag">${e(B.tagline)}</div>Prefer email? Just reply to our message with your answers. Questions? Call <a href="${B.phoneHref}">${B.phone}</a> or email <a href="mailto:${B.email}">${B.email}</a>.<div class="fine">This page is personal to you. Please don't share the link. · Mint Printworks · <a href="${B.siteUrl}" target="_blank" rel="noopener">${B.site}</a></div></footer>
 </div></body></html>`;
 }
 

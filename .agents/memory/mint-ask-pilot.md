@@ -11,3 +11,5 @@ description: Safety rules for the dev-only customer-question email pilot (one-sh
 - Reply answers apply with the reply's delivery time and never overwrite a newer answer.
 **Why:** Tyler asked for a real, high-quality test with no risk to customers; the pilot is synthetic, dev-only (404 when published), recipient fixed to tyler@.
 **How to apply:** any move toward real customers needs the page on the published site, real-order linking, and its own approval.
+- Confirmation rounds: never round-trip Postgres timestamptz cursors through JS Date (µs→ms truncation made old answers look new; sent duplicate pairs every tick). Claim on the round number and copy the timestamp in SQL.
+- Branding follows the Apr 2026 Mint Brand Book (tokens in one brand file); 15th-anniversary logo is only valid through April 2027, so swap to the primary logo after that.
