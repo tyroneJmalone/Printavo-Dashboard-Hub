@@ -4,6 +4,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { DetailedStoreData } from "@/components/chipply/DetailedData";
 import { SummaryPanel, summaryStoreKey } from "@/components/chipply/SummaryImport";
 import { StoreCheckCycle } from "@/components/chipply/StoreCheckCycle";
+import { StoreCheckHolds } from "@/components/chipply/StoreCheckHolds";
 import { ThreadLinks } from "@/components/merchPipeline/ThreadLinks";
 import {
   useGetChipplyStore,
@@ -474,6 +475,7 @@ export default function ChipplyStoreDetail() {
                 <p className="text-slate-200 whitespace-pre-wrap">{store.notes ?? "—"}</p>
               </div>
             </div>
+            <StoreCheckHolds storeId={id} notesVersion={store.notes ?? null} />
 
             {store.orderTotal !== null && (
               <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3">
@@ -608,6 +610,9 @@ export default function ChipplyStoreDetail() {
                     value={fields.notes}
                     onChange={(e) => setField("notes", e.target.value)}
                   />
+                </div>
+                <div className="col-span-2 md:col-span-3">
+                  <StoreCheckHolds storeId={id} notesVersion={store.notes ?? null} />
                 </div>
               </div>
               <div className="flex gap-2 justify-end">

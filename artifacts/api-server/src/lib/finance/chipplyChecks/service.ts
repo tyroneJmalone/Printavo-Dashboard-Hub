@@ -315,6 +315,25 @@ export function createChecksService(deps: ChecksDeps) {
       return review;
     },
 
+    /**
+     * Store page (read-only): why this Hub store's check is held right now. Matches the
+     * candidate by its exact Hub store link, never by name. Source holds are re-evaluated
+     * from the current store data with any staff edits layered on; review holds are the
+     * ones recorded when the draft was last staged. Nothing is saved or sent.
+     */
+    async storeHolds(hubStoreId: string) {
+      const [candidates, reviews] = await Promise.all([deps.source.listCandidates(), deps.store.listReviews()]);
+      const c = candidates.find(x => x.chipplyStoreId === hubStoreId) ?? null;
+      if (!c) return { inSource: false as const, storeId: null, eligible: false, reviewState: null, reviewHolds: [], sourceHolds: [], hasCheck: false };
+      const review = reviews.find(r => r.storeId === c.storeId) ?? null;
+      const ev = await evaluateSource(c, candidates, review?.overrides);
+      return {
+        inSource: true as const, storeId: c.storeId, eligible: c.label === "check_ready",
+        reviewState: review?.state ?? null, reviewHolds: review?.holds ?? [], sourceHolds: ev.holds,
+        hasCheck: !!review?.check,
+      };
+    },
+
     /** Draft → review. Reads only; sandbox lookups run when a sandbox company is connected. */
     async stage(storeId: string, by: string) {
       return deps.store.withStoreLock(storeId, async () => {

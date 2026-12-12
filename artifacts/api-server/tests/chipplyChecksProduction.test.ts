@@ -622,3 +622,26 @@ test("one-click approval (live): off unless batches are switched on; the batch c
   const review = on.store.reviews.get(ROW.id)!;
   assert.deepEqual(review.writeLog!.map(w => [w.stage, w.outcome, w.confirmedBy]), [["vendor", "created", "admin@x"], ["check", "created", "admin@x"]]);
 });
+
+test("store page holds: read-only, matched by exact Hub store id, current source holds plus staged review holds", async () => {
+  const noPayee = { ...ROW, notes: ROW.notes!.split("\n").filter(l => !l.startsWith("Check payee")).join("\n") };
+  const prev = await prodService({ rows: [noPayee] });
+  const { svc, q, store } = prev;
+  const unknown = await svc.storeHolds("8b1e2c1a-0000-4000-8000-0000000000ff");
+  assert.equal(unknown.inSource, false);
+  const before = await svc.storeHolds(ROW.id);
+  assert.equal(before.inSource, true);
+  assert.equal(before.reviewState, null);
+  assert.ok(before.sourceHolds.length > 0);
+  assert.equal(store.reviews.size, 0, "reading holds never stages a review");
+  const staged = await svc.stage(ROW.id, "a");
+  const after = await svc.storeHolds(ROW.id);
+  assert.equal(after.reviewState, "held");
+  assert.deepEqual(after.reviewHolds.map(h => h.code), staged.holds.map(h => h.code));
+  // Fixing the Notes clears the current source holds right away; the staged review keeps its record until re-staged.
+  const fixed = await restarted(prev, [ROW]);
+  const now = await fixed.svc.storeHolds(ROW.id);
+  assert.deepEqual(now.sourceHolds, []);
+  assert.ok(now.reviewHolds.length > 0);
+  assert.equal(q.posts.length, 0);
+});

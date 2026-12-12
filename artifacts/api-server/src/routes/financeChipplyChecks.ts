@@ -211,6 +211,12 @@ export function createFinanceChipplyChecksRouter(
   router.put(`${base}/settings`, requireCheckPermission("approval"), async (req, res) => {
     try { res.json(await settingsApi().save(body(req), by(req))); } catch (e) { fail(res, e); }
   });
+  // Store page: current hold reasons for one Hub store (read-only; never stages or saves).
+  router.get(`${base}/hub-stores/:hubStoreId/holds`, review, async (req, res) => {
+    const id = String(req.params.hubStoreId ?? "");
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) { res.status(404).json({ error: "Store not found" }); return; }
+    try { res.json({ ...(await (await makeService()).storeHolds(id)), notesFormat: CHECK_NOTES_FORMAT }); } catch (e) { fail(res, e); }
+  });
   router.get(`${base}/:storeId`, review, async (req, res) => {
     try { res.json(await (await makeService()).getReview(storeId(req))); } catch (e) { fail(res, e); }
   });
