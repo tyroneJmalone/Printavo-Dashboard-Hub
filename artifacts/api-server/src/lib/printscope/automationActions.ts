@@ -27,7 +27,7 @@ export async function actionPreview(orderId: string, checkDropbox = true) {
         WHERE i.environment=$1 AND i.order_id=$2 AND i.file_id=$3 AND i.revision=$4 ORDER BY i.created_at DESC LIMIT 1`,
         [environment,orderId,f.id,sha])).rows[0];
       const local=row?.result?.ctx?.local_underbase;
-      files.push({id:f.id,name:f.name,sha,jobId:row?.job_id??null,inspectedAt:row?.completed_at ? new Date(row.completed_at).toISOString() : null,state:row?.state??"not_inspected",verdict:row?.result?.verdict??null,inspectionComplete:row?.result?.completeness?.complete===true && local?.version===1 && !local.error && !local.failCount && !local.flagCount,resultHash:row?digest(JSON.stringify(row.result)):null,ruleVersion:row?.rule_version_id??null});
+      files.push({id:f.id,name:f.name,sha,jobId:row?.job_id??null,inspectedAt:row?.completed_at ? new Date(row.completed_at).toISOString() : null,state:row?.state??"not_inspected",verdict:row?.result?.verdict??null,inspectionComplete:row?.result?.completeness?.complete===true && Number.isInteger(local?.version) && local.version>=1 && !local.error && !local.failCount && !local.flagCount,resultHash:row?digest(JSON.stringify(row.result)):null,ruleVersion:row?.rule_version_id??null});
     } catch(e:any) {files.push({id:f.id,name:f.name,state:"unavailable",verdict:null,error:String(e.message)});}
   }
   const unsettled=inv.files.some((f:any)=>{

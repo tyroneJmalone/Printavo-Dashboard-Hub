@@ -6,6 +6,11 @@ import detect as DT
 import os
 from unittest.mock import patch
 import raster as RS
+import hashlib, json, tarfile, tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ARCHIVE = HERE.parents[3] / "attached_assets" / "printscope-fixtures.tar_1790107096105.gz"
 
 
 class LocalCoverageTests(unittest.TestCase):
@@ -45,6 +50,44 @@ class LocalCoverageTests(unittest.TestCase):
         m = np.zeros((80, 80), bool)
         m[30:34, 30:35] = True
         self.assertEqual(L.measure(m, np.zeros_like(m))[0]["status"], "flag")
+
+    def test_diagonal_hairline_taper_belongs_to_its_shape(self):
+        # #22541 B REVISED Pink: a 2px diagonal taper touching its petal only
+        # at a corner. 4-connectivity made it a separate, wholly unbased
+        # "component"; physically it is the tip of a based shape inside trap.
+        m = np.zeros((80, 80), bool)
+        m[10:40, 10:40] = True
+        for k in range(14):
+            m[40+k, 40+k:42+k] = True
+        b = m.copy()
+        b[40:, :] = False
+        self.assertEqual(L.measure(m, b), [])
+        # A separate small object (not touching the based shape) is still
+        # judged as its own wholly unbased artwork.
+        d = m.copy()
+        d[40, 40] = False
+        self.assertEqual(L.measure(d, b)[0]["status"], "flag")
+
+    def test_single_pixel_core_is_quantization_not_interior(self):
+        # -22906 LC "A": one pixel at EDT sqrt(10) exceeded the 3.08px
+        # allowance; at 800 dpi the stroke is <=0.69pt deep from its edge.
+        m = np.zeros((120, 140), bool)
+        m[20:100, 5:45] = True
+        m[50:56, 45:120] = True  # thin stroke, base fully choked away
+        b = m.copy()
+        b[:, 45:] = False
+        self.assertEqual(L.measure(m, b), [])
+        bump = m.copy()
+        bump[56, 80] = True
+        self.assertEqual(L.measure(bump, b), [])
+        # A real widening (multi-pixel core) is still reported.
+        bulge = m.copy()
+        bulge[56:58, 78:84] = True
+        self.assertEqual(L.measure(bulge, b)[0]["status"], "flag")
+        # A fully unbased stroke wider than twice the allowance fails.
+        wide = m.copy()
+        wide[50:62, 45:120] = True
+        self.assertEqual(L.measure(wide, b)[0]["status"], "fail")
 
     def test_shape_mismatch(self):
         with self.assertRaises(ValueError):
@@ -94,6 +137,28 @@ class LocalCoverageTests(unittest.TestCase):
             xs=slice(max(0,round(x*w)-5),min(w,round((x+bw)*w)+5))
             base[ys,xs] |= colour[ys,xs]
         self.assertEqual(L.measure(colour,base),[])
+
+    @unittest.skipUnless(ARCHIVE.exists(), "SHA-pinned fixture archive is not installed")
+    def test_reviewed_corpus_files(self):
+        """No hard failures on the 13-file corpus; the three reviewed files'
+        trap-edge regions (docs/sepscope-local-underbase-review.md) are clear."""
+        import extract as EX
+        reviewed = {"-22906 LC OUTPUT 1.ai", "-22906 LC OUTPUT 2.ai", "#22541 B REVISED OUTPUT.ai"}
+        manifest = json.loads((HERE / "golden" / "MANIFEST.json").read_text())
+        with tempfile.TemporaryDirectory(prefix="sepscope-local-") as tmp, tarfile.open(ARCHIVE) as archive:
+            members = {Path(m.name).name: m for m in archive.getmembers() if m.isfile()}
+            for fixture in manifest["fixtures"]:
+                payload = archive.extractfile(members[fixture["filename"]]).read()
+                self.assertEqual(hashlib.sha256(payload).hexdigest(), fixture["sha256"])
+                path = Path(tmp) / fixture["filename"]
+                path.write_bytes(payload)
+                r = L.inspect(str(path), EX.extract(str(path)), RS)
+                if not r["applicable"]:
+                    continue
+                self.assertIsNone(r["error"], fixture["filename"])
+                self.assertEqual(r["failCount"], 0, fixture["filename"])
+                if fixture["filename"] in reviewed:
+                    self.assertEqual(r["flagCount"], 0, fixture["filename"])
 
 
 if __name__ == "__main__":

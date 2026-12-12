@@ -2,12 +2,24 @@
 
 No inferred text/object identity. Regions are raster components, not Illustrator
 objects. The edge allowance is 0.75pt plus one measurement pixel.
+
+Raster quantization rules (see docs/sepscope-local-underbase-review.md):
+- Artwork components use 8-connectivity. A diagonal hairline taper is one
+  physical piece of ink with its parent shape; 4-connectivity detached such
+  tapers into tiny "wholly missing" components (#22541 B REVISED Pink).
+- Interior ("core") evidence must be at least a raster speck (4 px), the same
+  floor used for regions. A single pixel one EDT step past the allowance is
+  distance-transform quantization; at 800 dpi the -22906 LC "A" hairlines are
+  no deeper than 0.69pt from the colour edge, inside the 0.75pt trap allowance.
+Missing letters remain "mostly missing" components and are unaffected.
 """
 import numpy as np
 from scipy import ndimage as ndi
 
-VERSION = 1
+VERSION = 2
 EDGE_PT = 0.75
+SPECK_PX = 4  # isolated raster specks, not a region-level judgement
+CONNECTIVITY = np.ones((3, 3), bool)
 
 
 def measure(colour, base, dpi=200):
@@ -20,12 +32,12 @@ def measure(colour, base, dpi=200):
         distance[:] = np.inf
     missing = colour & (distance > tolerance)
     # A full artwork component with a missing base can be narrow (small type).
-    labels, _ = ndi.label(colour)
+    labels, _ = ndi.label(colour, structure=CONNECTIVITY)
     sizes = np.bincount(labels.ravel())
     missing_sizes = np.bincount(labels[missing], minlength=len(sizes))
     ratios = missing_sizes / np.maximum(sizes, 1)
     interior = ndi.distance_transform_edt(np.pad(colour, 1))[1:-1, 1:-1] > tolerance
-    gaps, _ = ndi.label(missing)
+    gaps, _ = ndi.label(missing, structure=CONNECTIVITY)
     regions = []
     h, w = colour.shape
     for n, sl in enumerate(ndi.find_objects(gaps), 1):
@@ -33,12 +45,12 @@ def measure(colour, base, dpi=200):
             continue
         patch = gaps[sl] == n
         area = int(patch.sum())
-        if area < 4:  # isolated raster specks, not a region-level judgement
+        if area < SPECK_PX:
             continue
         ids = labels[sl][patch]
         mostly_missing = bool(np.any(ratios[ids] >= .5))
         core = int((patch & interior[sl]).sum())
-        if not mostly_missing and core == 0:
+        if not mostly_missing and core < SPECK_PX:
             continue  # edge-only raster/stroke differences, not missing artwork
         if area / scale**2 < 2:
             continue
@@ -58,7 +70,8 @@ def inspect(src, facts, raster):
     colours = [p for p in facts["artboards"] if not p["is_underbase"] and p["inks"]]
     result = {"version": VERSION, "regions": [], "notes": [], "edgeAllowancePt": EDGE_PT,
               "dpi": raster.DPI, "minimumRegionAreaPt2": 2, "failureAreaPt2": 4,
-              "rasterAllowancePx": 1, "error": None}
+              "rasterAllowancePx": 1, "coreSpeckPx": SPECK_PX,
+              "connectivity": 8, "error": None}
     if not unders or not colours:
         result["applicable"] = False
         return result
