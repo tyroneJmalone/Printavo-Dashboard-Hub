@@ -23,7 +23,9 @@ export function ChipplyCheckDrawer({ row, onClose, isProd, canWrite, staging, on
 }) {
   return (
     <Sheet open={!!row} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <SheetContent side="right" className="w-full sm:max-w-2xl overflow-y-auto bg-slate-950 border-slate-800 text-slate-100 p-4 sm:p-6" data-testid="panel-check-review">
+      <SheetContent side="right" className="w-full sm:max-w-2xl overflow-y-auto bg-slate-950 border-slate-800 text-slate-100 p-4 sm:p-6" data-testid="panel-check-review"
+        // The confirmation dialogs render outside this panel; clicking their buttons must not close the drawer underneath.
+        onInteractOutside={(e) => { if (e.target instanceof Element && e.target.closest('[role="alertdialog"]')) e.preventDefault(); }}>
         {row && <DrawerBody key={row.key} row={row} isProd={isProd} canWrite={canWrite} staging={staging} onStage={onStage} onAction={onAction} />}
       </SheetContent>
     </Sheet>

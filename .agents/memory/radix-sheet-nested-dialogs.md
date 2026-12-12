@@ -1,0 +1,10 @@
+---
+name: Radix Sheet + sibling AlertDialog dismissal
+description: Why a drawer (Sheet) closes when its confirmation dialog's buttons are clicked, and the fix pattern.
+---
+
+A Radix Sheet/Dialog closes when the user clicks a button in an AlertDialog that is rendered as a React *sibling* (not inside the SheetContent), even though the AlertDialog is the top layer. Observed in Hub (Chipply Checks drawer): Cancel closed both the dialog and the drawer.
+
+**Why:** the Sheet receives a pointerDownOutside for clicks in the sibling dialog; layer stacking did not suppress it in practice.
+
+**How to apply:** when a drawer's actions open page-level confirmation dialogs, give the SheetContent `onInteractOutside` that `preventDefault()`s when the target is inside `[role="alertdialog"]`, and browser-test that Cancel/Escape leave the drawer open. Note Radix toasts are dismissable layers too: Escape closes an open toast before the drawer.

@@ -9,7 +9,8 @@
     "serve": "vite preview --config vite.config.ts --host 0.0.0.0",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:notifications": "playwright test --config tests/notifications/playwright.config.ts",
-    "test:followup": "playwright test --config tests/followup/playwright.config.ts"
+    "test:followup": "playwright test --config tests/followup/playwright.config.ts",
+    "test:chipply-checks": "playwright test --config tests/chipply-checks/playwright.config.ts"
   },
   "devDependencies": {
     "@hookform/resolvers": "^3.10.0",
