@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { PrintavoHandoffPanel } from "@/components/quoteIntake/PrintavoHandoffPanel";
 import { VoiceQuoteQueuePanel } from "@/components/quoteIntake/VoiceQuoteQueuePanel";
+import { CustomerLookupResult, isCustomerLookup } from "@/components/quoteIntake/CustomerLookupResult";
 
 /**
  * Quote intake review — development only, admin only, synthetic data only.
@@ -39,6 +40,7 @@ interface IntakeRecord {
     dueDate: string | null;
     reorder: { isReorder: boolean; priorJobRef: string | null };
     referenceNotes: Array<{ ref: string; text: string }>;
+    customerLookup?: unknown;
   };
   missing: MissingItem[];
   reorder: {
@@ -319,6 +321,7 @@ const EVENT_LABEL: Record<string, string> = {
   printavo_mock_created: "Mock Printavo write recorded (nothing sent)",
   printavo_mock_rejected: "Mock Printavo write rejected (nothing created)",
   printavo_mock_unknown: "Mock Printavo write uncertain (locked)",
+  customer_email_lookup: "Customer looked up by email",
 };
 
 export function QuoteIntakeDetail() {
@@ -390,6 +393,12 @@ export function QuoteIntakeDetail() {
             </dl>
           </Section>
         </div>
+
+        {isCustomerLookup(req.customerLookup) && (
+          <Section title="Customer email lookup (read-only)">
+            <CustomerLookupResult lookup={req.customerLookup} />
+          </Section>
+        )}
 
         {r.missing.length > 0 && (
           <Section title="Still missing">

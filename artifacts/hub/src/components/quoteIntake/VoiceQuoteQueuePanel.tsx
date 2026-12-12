@@ -5,6 +5,7 @@ import { formatDistanceToNow } from "date-fns";
 import { Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
+import { CustomerLookupInline, isCustomerLookup } from "@/components/quoteIntake/CustomerLookupResult";
 
 /**
  * Quote Queues: Tyler's comments on the pinned Missive queue conversations
@@ -23,7 +24,7 @@ interface QueueRow {
   intakeReference: string | null;
   visualId: number | null;
   total: string | null;
-  detail: { readBy?: "rules" | "ai"; accepted?: boolean; canonical?: string } | null;
+  detail: { readBy?: "rules" | "ai"; accepted?: boolean; canonical?: string; customerLookup?: unknown } | null;
 }
 interface QueueState { startedAt: string; lastCheckAt: string | null; lastResult: string | null }
 interface QueueOverview {
@@ -129,6 +130,7 @@ export function VoiceQuoteQueuePanel() {
                           </span>
                         )}
                         {r.reason && <span className="text-slate-400">{r.reason}</span>}
+                        {isCustomerLookup(r.detail?.customerLookup) && <CustomerLookupInline lookup={r.detail.customerLookup} />}
                         {r.detail?.canonical && (
                           <details>
                             <summary className="cursor-pointer text-slate-500">How the Hub read it</summary>
