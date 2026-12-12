@@ -17,6 +17,7 @@
     "test:auto-print-retry": "node ./test-auto-print-retry.mjs",
     "test:auto-print-followup": "node ./test-auto-print-followup.mjs",
     "test:auto-print-followup-db": "node ./test-auto-print-followup-db.mjs",
+    "test:printnode-monitor-db": "node ./test-printnode-monitor-db.mjs",
     "test:quickbooks-sandbox": "node ./test-quickbooks-sandbox.mjs",
     "test:chipply-checks": "node ./test-chipply-checks.mjs",
     "test:background-workers": "node ./test-background-workers.mjs",
