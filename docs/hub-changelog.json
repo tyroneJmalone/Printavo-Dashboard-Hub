@@ -1,5 +1,25 @@
 [
   {
+    "id": "chipply-checks-simplified",
+    "title": "Simpler Chipply Checks page",
+    "status": "prepared",
+    "date": null,
+    "notes": [
+      {
+        "category": "Improvements",
+        "text": "Finance → Chipply Checks now opens with one status line (next weekly run, number ready and total, and an all-systems check) and a This week table showing each store's payee, amount, plain status, check date and QuickBooks check number. Ready rows can be ticked to see a running total."
+      },
+      {
+        "category": "Improvements",
+        "text": "Held stores are listed under Needs attention with one plain reason and a link to fix them on the store page, and Recently queued shows the last four weeks of checks written to QuickBooks with links to open them."
+      },
+      {
+        "category": "Improvements",
+        "text": "Clicking a store opens a side panel with the full draft, edit, internal notes, audit and activity, and the same approve, vendor, check and reconcile actions and confirmations as before. Connection, weekly-run, account, batch and close-email settings moved into a collapsed Admin & setup section that remembers whether it was open. Approval rules, holds and QuickBooks safeguards are unchanged."
+      }
+    ]
+  },
+  {
     "id": "autoprint-manual-batch",
     "title": "AutoPrint manual batch printing",
     "status": "prepared",

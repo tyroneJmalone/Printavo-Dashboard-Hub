@@ -12,16 +12,16 @@ import { fmtMoney } from "../ChipplyStores";
  * (ready for approval). Hub bookkeeping only — nothing here approves a check
  * or talks to QuickBooks.
  */
-type Entry = {
+export type Entry = {
   storeId: string; eventId: string | null; storeName: string; organizationName: string; closedAt: string | null;
   payeeName: string | null; amount: string | null; reopened: boolean; closeEmails: number;
   reasons?: string[]; intakeCycle?: string | null; finalOn?: string | null; restartReason?: string | null;
   notMovedReason?: "has_check" | "write_in_progress"; checkId?: string | null;
 };
-type Result = { cycleDate: string; includeFrom: string; held: Entry[]; pending: Entry[]; final: Entry[]; notMoved: Entry[]; notices: string[] };
+export type Result = { cycleDate: string; includeFrom: string; held: Entry[]; pending: Entry[]; final: Entry[]; notMoved: Entry[]; notices: string[] };
 type Email = { state: string; mode: "preview" | "live"; message: { to: string; subject: string; text: string }; finishedAt: string | null; error?: string };
 type Cycle = { cycleDate: string; trigger: string; runBy: string | null; state: "running" | "complete" | "failed"; completedAt: string | null; result: Result | null; email: Email | null };
-type Overview = {
+export type WeeklyOverview = {
   schedule: string; scheduled: boolean; nextRun: string; manualRunAvailable: boolean; emailMode: "preview" | "live"; emailNote: string | null;
   settings: { includeClosedOnOrAfter: string; setBy: string | null; setAt: string | null };
   latest: Cycle | null;
@@ -29,19 +29,27 @@ type Overview = {
 };
 
 const base = `${import.meta.env.BASE_URL}api/finance/chipply-checks-weekly`;
-const KEY = ["finance", "chipply-checks-weekly"] as const;
-const day = (d: string | null | undefined) => d ? new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }) : "—";
+export const WEEKLY_KEY = ["finance", "chipply-checks-weekly"] as const;
+const KEY = WEEKLY_KEY;
+/** Shared with the page's status line and This week table (same cache entry). */
+export const useWeeklyOverview = () => useQuery({ queryKey: KEY, queryFn: () => customFetch<WeeklyOverview>(base), refetchOnMount: "always" });
+export const day = (d: string | null | undefined) => d ? new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }) : "—";
 const EMAIL_STATE: Record<string, string> = {
   previewed: "Preview stored (not sent)", claimed: "Sending…", sent: "Sent to info@", unconfirmed: "Unconfirmed — check the inbox before resending", failed: "Refused by the email provider (not sent)",
 };
 
+/**
+ * Admin & setup controls for the weekly cycle: start date, preview/run-now, the
+ * summary-email preview and recent runs. The latest run's stores are shown in
+ * the page's This week table; a preview's stores are listed here.
+ */
 export function ChipplyCheckWeeklyCycle({ onOpenFinal }: { onOpenFinal: (storeId: string) => boolean }) {
   const cache = useQueryClient();
   const { toast } = useToast();
   const [preview, setPreview] = useState<{ result: Result; email: { subject: string; text: string } } | null>(null);
   const [showEmail, setShowEmail] = useState(false);
   const [from, setFrom] = useState<string | null>(null);
-  const q = useQuery({ queryKey: KEY, queryFn: () => customFetch<Overview>(base), refetchOnMount: "always" });
+  const q = useWeeklyOverview();
   const err = (e: unknown) => toast({ title: "Not completed", description: (e as { data?: { error?: string } })?.data?.error ?? "Request failed", variant: "destructive" });
   const doPreview = useMutation({ mutationFn: () => customFetch<{ result: Result; email: { subject: string; text: string } }>(`${base}/preview`, { method: "POST" }), onSuccess: setPreview, onError: err });
   const run = useMutation({
@@ -55,14 +63,15 @@ export function ChipplyCheckWeeklyCycle({ onOpenFinal }: { onOpenFinal: (storeId
     onError: err,
   });
   const o = q.data;
-  const shown: Result | null = preview?.result ?? (o?.latest?.state === "complete" ? o.latest.result : null);
+  const latest: Result | null = o?.latest?.state === "complete" ? o.latest.result : null;
+  const shown: Result | null = preview?.result ?? null;
   const failed = o?.latest?.state === "failed" ? o.latest : null;
 
   return (
     <div id="weekly" className="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4" data-testid="panel-weekly-cycle">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <h2 className="text-base font-semibold text-white flex items-center gap-2"><CalendarClock size={16} className="text-[#059669]" /> Weekly cycle</h2>
+          <h2 className="text-sm font-semibold text-white flex items-center gap-2"><CalendarClock size={15} className="text-[#059669]" /> Weekly cycle</h2>
           {o && <p className="text-xs text-slate-400 mt-1">
             {o.scheduled ? <>Runs automatically {o.schedule}. Next run: <span className="text-slate-200">{day(o.nextRun)}</span>.</>
               : <>The automatic run ({o.schedule}) happens only in the published Hub. Here you can preview or run it by hand.</>}
@@ -100,12 +109,14 @@ export function ChipplyCheckWeeklyCycle({ onOpenFinal }: { onOpenFinal: (storeId
 
       {q.isLoading ? <div className="flex items-center text-sm text-slate-400"><Loader2 size={14} className="animate-spin mr-2" /> Loading…</div>
         : q.isError ? <p className="text-sm text-red-300">Could not load the weekly cycle.</p>
-        : !shown ? <p className="text-sm text-slate-400">{failed ? "Today's run failed before it finished; no store was moved and no email was sent." : "No cycle has run yet."}</p>
+        : !shown ? <p className="text-sm text-slate-400">{failed ? "Today's run failed before it finished; no store was moved and no email was sent."
+          : latest ? <>Last run: <span className="text-slate-200">{day(latest.cycleDate)}</span> ({o!.latest!.trigger === "schedule" ? "automatic" : `by ${o!.latest!.runBy ?? "staff"}`}) — {latest.final.length} final, {latest.pending.length} pending, {latest.held.length} held. Its stores are listed under This week.</>
+          : "No cycle has run yet."}</p>
         : (
           <div className="space-y-4">
             <p className="text-xs text-slate-400">
-              {preview ? <span className="text-amber-300 font-semibold">Preview for today — nothing was saved or sent.</span>
-                : <>Last run: <span className="text-slate-200">{day(shown.cycleDate)}</span> ({o!.latest!.trigger === "schedule" ? "automatic" : `by ${o!.latest!.runBy ?? "staff"}`})</>}
+              <span className="text-amber-300 font-semibold">Preview for today — nothing was saved or sent.</span>
+              <button className="ml-2 text-slate-400 hover:text-white underline" onClick={() => setPreview(null)} data-testid="button-weekly-clear-preview">Clear preview</button>
               {" "}Amounts are draft amounts; nothing here is approved, created or paid.
             </p>
             {shown.notices.map(n => <p key={n} className="text-xs text-amber-300 flex items-center gap-1.5"><AlertTriangle size={12} /> {n}</p>)}

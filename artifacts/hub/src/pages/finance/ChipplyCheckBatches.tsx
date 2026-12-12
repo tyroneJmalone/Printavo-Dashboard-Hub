@@ -16,7 +16,7 @@ import { fmtMoney } from "../ChipplyStores";
  * the exact message is stored and shown here; nothing is sent.
  */
 type Status = "queued" | "held" | "failed" | "unconfirmed";
-type Batch = {
+export type Batch = {
   id: string; submittedAt: string; submittedBy: string; completedAt: string | null; state: "running" | "complete";
   items: Array<{ storeId: string; storeName: string; eventId: string | null; amount: string | null; status: Status; checkId: string | null; verifiedAmount: string | null; detail: string }>;
   notification: null | { to: string; state: "claimed" | "previewed" | "sent" | "unconfirmed"; mode: "preview" | "live"; message: { to: string; subject: string; text: string } | null };
