@@ -40,9 +40,24 @@ Chromium (`CHROMIUM_EXECUTABLE_PATH` or `chromium` on PATH). Screenshots go to
 5. Recently queued opens the same drawer.
 6. Admin & setup stays open across a reload, and stays closed after closing it.
 
-## Finding fixed while running this
+7. Production mode (`localStorage["test-env"] = "production"`, synthetic data
+   only: environment "production", `requireWriteConfirmation` true, live
+   company "SYNTHETIC Live Test Co."): Create vendor / Create check → Continue
+   asks `/confirm`, then a second "Write to QuickBooks" dialog (company, payee,
+   printed name, amount, accounts) sits over the drawer with no horizontal
+   scrolling. Cancel and Escape close only that dialog and write nothing;
+   Write sends the issued `confirmationId` exactly once (the mock treats
+   confirmations as single-use). The production-only Check settings panel under
+   Admin & setup shows the chosen accounts and per-check limit.
+
+## Findings fixed while running this
 
 Clicking Cancel (or any button) in a confirmation dialog also closed the store
 drawer a moment later: the dialogs render outside the drawer, so the drawer
 treated the click as an outside click. The drawer now ignores outside
 interactions that land inside an alert dialog.
+
+The first confirmation dialog briefly switched to "Reconcile by reading
+QuickBooks?" (and the live dialog lost its values) while animating closed,
+because the page cleared its state before the fade-out finished. Both dialogs
+now keep their last wording until they are gone.

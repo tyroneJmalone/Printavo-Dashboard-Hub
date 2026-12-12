@@ -1,10 +1,16 @@
-import { makeOverview, weekly } from "./fixtures";
-import type { Review } from "../../src/pages/finance/chipplyCheckTypes";
+import { makeOverview, productionSettings, LIVE_COMPANY, weekly } from "./fixtures";
+import type { Confirmation, Review } from "../../src/pages/finance/chipplyCheckTypes";
 
 // Fail closed: NO request handled here ever delegates to real fetch. State is
 // synthetic and in-memory, so every page load starts from the same fixture.
 export const requests: { path: string; method: string; body: unknown }[] = [];
-const overview = makeOverview();
+// "production" emulates the published Hub (second confirmation before writes);
+// anything else is the development sandbox. Set before the page loads.
+const env = localStorage.getItem("test-env") === "production" ? "production" : "sandbox";
+const overview = makeOverview(env);
+// Production: the one outstanding confirmation per store; single-use like the server's.
+const pendingConfirmation = new Map<string, Confirmation>();
+let confirmationSeq = 0;
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 const base = "/api/finance/chipply-checks";
 const actor = () => `${localStorage.getItem("test-admin") ?? "admin-a"}@example.invalid`;
@@ -21,6 +27,7 @@ window.fetch = async (input, options) => {
   if (method === "GET") {
     if (path === base) return json(overview);
     if (path === `${base}/batches`) return json({ batches: [] });
+    if (path === `${base}/settings`) return env === "production" ? json(productionSettings) : json({ error: "Production only" }, 404);
     if (path === `${base}/intake/missive`) return json({ channel: "missive", readOnly: true, note: "Synthetic", items: [] });
     if (path === "/api/finance/chipply-checks-weekly") return json(weekly);
     // AppShell chrome only (sidebar bell, sync button, purchasing badge).
@@ -30,7 +37,7 @@ window.fetch = async (input, options) => {
     return json({ error: `Unmocked request blocked: ${method} ${path}` }, 501);
   }
 
-  const m = path.match(/^\/api\/finance\/chipply-checks\/([^/]+)\/(stage|approve|vendor|check|reconcile|edit|notes)$/);
+  const m = path.match(/^\/api\/finance\/chipply-checks\/([^/]+)\/(stage|approve|confirm|vendor|check|reconcile|edit|notes)$/);
   const c = m ? overview.candidates.find(x => x.storeId === m[1]) : null;
   if (!m || !c) return json({ error: `Blocked test mutation: ${method} ${path}` }, 403);
   const action = m[2];
@@ -61,6 +68,25 @@ window.fetch = async (input, options) => {
   }
   const expectedHash = action === "approve" ? r.draftHash : r.approvedHash;
   if (action !== "reconcile" && body?.draftHash !== expectedHash) return json({ error: "Draft changed; stopped." }, 409);
+  if (action === "confirm") {
+    if (env !== "production") return json({ error: "This environment does not use a second confirmation" }, 409);
+    const stage = body?.stage;
+    const ok = stage === "vendor" ? r.state === "approved" && !r.vendor : stage === "check" ? r.state === "vendor_created" && !r.check : false;
+    if (!ok) return json({ error: `Nothing to confirm for the ${String(stage)} step from state "${r.state}"` }, 409);
+    const d = r.draft!;
+    const confirmation: Confirmation = {
+      id: (++confirmationSeq).toString(16).padStart(32, "0"), stage, expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      summary: { companyName: LIVE_COMPANY, payeeName: d.payeeName, printOnCheckName: d.printOnCheckName, amount: d.amount!, bankAccountName: d.bankAccountName, expenseAccountName: d.expenseAccountName },
+    };
+    pendingConfirmation.set(r.storeId, confirmation);
+    event(r, "write_confirmation_shown");
+    return json({ review: r, confirmation });
+  }
+  if (env === "production" && (action === "vendor" || action === "check")) {
+    const c = pendingConfirmation.get(r.storeId);
+    if (!c || c.id !== body?.confirmationId || c.stage !== action) return json({ error: "Confirm the live values first" }, 409);
+    pendingConfirmation.delete(r.storeId); // works once
+  }
   if (action === "approve" && r.state === "draft") { r.state = "approved"; r.approvedHash = r.draftHash; r.approvedAt = new Date().toISOString(); r.approvedBy = actor(); }
   else if (action === "vendor" && r.state === "approved") { r.state = "vendor_created"; r.vendor = { id: "V-90", displayName: r.draft!.payeeName, createdByHub: true }; }
   else if ((action === "check" && r.state === "vendor_created") || (action === "reconcile" && r.state === "uncertain")) {

@@ -199,3 +199,106 @@ for (const vp of VIEWPORTS) {
     expect(blocked.filter(u => !/fonts\.(googleapis|gstatic)\.com/.test(u))).toEqual([]);
   });
 }
+
+// Published Hub: Continue asks /confirm for the live values, then a second
+// "Write to QuickBooks" dialog (over the drawer) sends the confirmationId once.
+async function openLiveConfirmation(page: Page, drawerButton: string, first: RegExp, second: RegExp) {
+  await page.getByTestId("panel-check-review").getByTestId(drawerButton).click();
+  await expectDialogOnTop(page, first);
+  await expect(page.getByRole("alertdialog")).toContainText("Next you will see the live company, payee, amount and accounts");
+  await expect(page.getByTestId("button-confirm-check-action")).toHaveText("Continue");
+  await page.getByTestId("button-confirm-check-action").click();
+  await expect(page.getByTestId("button-write-live")).toBeVisible();
+  // The first dialog has finished closing; only the live one remains, fully drawn.
+  await expect(page.getByRole("alertdialog")).toHaveCount(1);
+  await expectDialogOnTop(page, second);
+  await expect.poll(() => page.evaluate(() => document.getAnimations().filter(a => a.playState === "running").length)).toBe(0);
+}
+
+for (const vp of VIEWPORTS) {
+  test(`Chipply Checks live-QuickBooks confirmation — ${vp.name} ${vp.width}px`, async ({ page }) => {
+    const blocked = await safety(page);
+    const errors: string[] = [];
+    page.on("pageerror", e => errors.push(String(e)));
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    await page.goto(BASE);
+    await page.evaluate(() => { localStorage.clear(); localStorage.setItem("test-role", "admin"); localStorage.setItem("test-env", "production"); });
+    await page.reload();
+
+    await expect(page.getByTestId("panel-this-week")).toBeVisible();
+    await expect(page.getByText("Sandbox · synthetic stores")).toHaveCount(0);
+    expect(await horizontalOverflow(page)).toEqual([]);
+
+    const drawer = await openRow(page, vp.row, "syn-1002", "Synthetic Riverside PTO Spirit Wear");
+    const vendorFirst = /Create this vendor in QuickBooks\?/;
+    const vendorLive = /Write this vendor to the live QuickBooks company\?/;
+
+    // Cancel on the live dialog closes only that dialog; nothing is written.
+    await openLiveConfirmation(page, "button-create-vendor", vendorFirst, vendorLive);
+    const live = page.getByTestId("panel-live-confirmation");
+    await expect(live).toContainText("CompanySYNTHETIC Live Test Co.");
+    await expect(live).toContainText("PayeeSYNTHETIC Riverside PTO");
+    await expect(live).toContainText("Amount$480.50");
+    await expect(live).toContainText("Bank accountChecking");
+    await expect(live).toContainText("Expense accountMiscellaneous");
+    await expect(page.getByRole("alertdialog")).toContainText("works once");
+    expect(await horizontalOverflow(page)).toEqual([]);
+    await shot(page, `${vp.name}-live-1-vendor-confirmation`);
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await page.waitForTimeout(400);
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toHaveAttribute("data-state", "open");
+
+    // Escape on the live dialog also leaves the drawer open.
+    await openLiveConfirmation(page, "button-create-vendor", vendorFirst, vendorLive);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await page.waitForTimeout(400);
+    await expect(drawer).toBeVisible();
+    expect((await requests(page)).filter(r => !r.path.endsWith("/confirm"))).toEqual([]);
+
+    // Write sends the confirmation the server issued, exactly once.
+    await openLiveConfirmation(page, "button-create-vendor", vendorFirst, vendorLive);
+    await page.getByTestId("button-write-live").click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(toastItem(page, "Vendor created")).toBeVisible();
+    await expect(drawer).toBeVisible();
+
+    await openLiveConfirmation(page, "button-create-check", /Create a Print Later check in QuickBooks\?/, /Write this check to the live QuickBooks company\?/);
+    await expect(live).toContainText("Printed nameSYNTHETIC Riverside PTO");
+    expect(await horizontalOverflow(page)).toEqual([]);
+    await shot(page, `${vp.name}-live-2-check-confirmation`);
+    await page.getByTestId("button-write-live").click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(toastItem(page, "Check created — Print Later")).toBeVisible();
+    await expect(drawer).toContainText("C-2001");
+
+    const hex = (n: number) => n.toString(16).padStart(32, "0");
+    const confirm = (stage: string) => ["POST", "/api/finance/chipply-checks/syn-1002/confirm", { stage, draftHash: "hash-syn-1002" }];
+    expect((await requests(page)).map(r => [r.method, r.path, r.body])).toEqual([
+      confirm("vendor"), confirm("vendor"), confirm("vendor"),
+      ["POST", "/api/finance/chipply-checks/syn-1002/vendor", { draftHash: "hash-syn-1002", confirmationId: hex(3) }],
+      confirm("check"),
+      ["POST", "/api/finance/chipply-checks/syn-1002/check", { draftHash: "hash-syn-1002", confirmationId: hex(4) }],
+    ]);
+    await closeDrawer(page);
+
+    // Production-only Check settings under Admin & setup.
+    await page.getByTestId("panel-admin-setup").locator("summary").first().click();
+    await expect(page.getByTestId("panel-checks-connections")).toContainText("Live company · connected");
+    const settings = page.getByTestId("panel-checks-settings");
+    await expect(settings).toContainText("Checking → Miscellaneous");
+    await settings.locator("summary").click();
+    await expect(page.getByTestId("select-bank-account")).toHaveValue("35");
+    await expect(page.getByTestId("select-expense-account")).toHaveValue("77");
+    await expect(settings).toContainText("Per-check limit: $2500.00");
+    await expect(page.getByTestId("button-save-check-accounts")).toBeDisabled();
+    await settings.scrollIntoViewIfNeeded();
+    expect(await horizontalOverflow(page)).toEqual([]);
+    await shot(page, `${vp.name}-live-3-settings`);
+
+    expect(errors).toEqual([]);
+    expect(blocked.filter(u => !/fonts\.(googleapis|gstatic)\.com/.test(u))).toEqual([]);
+  });
+}

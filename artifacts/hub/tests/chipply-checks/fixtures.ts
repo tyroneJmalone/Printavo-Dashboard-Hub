@@ -30,7 +30,39 @@ const cand = (storeId: string, eventId: string, storeName: string, org: string, 
   eligible: true, sourceHolds: [], review: r, hubStore: { id: `hub-${storeId}`, storeName }, hubStoreStatus: "linked", ...extra,
 });
 
-export function makeOverview(): Overview {
+export type TestEnv = "sandbox" | "production";
+/** Company name the production fixture's "live" QuickBooks reads return (synthetic). */
+export const LIVE_COMPANY = "SYNTHETIC Live Test Co.";
+
+export function makeOverview(env: TestEnv = "sandbox"): Overview {
+  return env === "production" ? asProduction(makeSandboxOverview()) : makeSandboxOverview();
+}
+
+/**
+ * Published-Hub shape: live company, per-check ceiling and a second confirmation
+ * before every vendor/check write. Same synthetic stores; nothing here is real.
+ */
+function asProduction(o: Overview): Overview {
+  for (const c of o.candidates) if (c.review) Object.assign(c.review, { environment: "production", sandboxCompany: LIVE_COMPANY });
+  return {
+    ...o,
+    source: { ...o.source, kind: "synthetic_fixture", label: "Synthetic production fixture — invented organizations, people and addresses." },
+    environment: "production",
+    sandbox: { enabled: true, connected: true, reauthorizationRequired: false, disabledReasons: [], liveMode: "available" },
+    policy: { amountCeiling: "2500.00", batchesEnabled: false, requireWriteConfirmation: true, accountsPinned: true },
+  };
+}
+
+export const productionSettings = {
+  environment: "production" as const,
+  settings: { bankAccountId: "35", bankAccountName: "Checking", expenseAccountId: "77", expenseAccountName: "Miscellaneous", setBy: "admin-a@example.invalid", setAt: "2026-12-01T15:00:00Z" },
+  notesFormat: ["Payee: <legal name>", "Print on check: <name>", "Address: <street, city, state ZIP>"],
+  amountCeiling: "2500.00", batchesEnabled: false, writes: { enabled: true, reason: null },
+  bankAccounts: [{ id: "35", name: "Checking" }, { id: "36", name: "Synthetic Savings" }],
+  expenseAccounts: [{ id: "77", name: "Miscellaneous", type: "Expense" }, { id: "78", name: "Synthetic Fundraising Payouts", type: "Cost of Goods Sold" }],
+};
+
+function makeSandboxOverview(): Overview {
   const d1 = draft("syn-1001", "900101", "Synthetic Falcons Booster Store", "SYNTHETIC Falcons Boosters", "1250.00", "1175.00", "SYNTHETIC Falcons Boosters", addr("100 Example Way", "Concord", "03301"));
   const d2 = draft("syn-1002", "900102", "Synthetic Riverside PTO Spirit Wear", "SYNTHETIC Riverside PTO", "480.50", "480.50", "SYNTHETIC Riverside PTO", addr("22 Example Lane", "Manchester", "03101"));
   const d3 = draft("syn-1003", "900103", "Synthetic Hawks Hockey Store", "SYNTHETIC Hawks Hockey", "900.00", "900.00", "SYNTHETIC Hawks Hockey Assoc.", addr("7 Example Rd", "Nashua", "03060"));

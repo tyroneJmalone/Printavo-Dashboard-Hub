@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
 import { Link } from "wouter";
@@ -61,7 +61,14 @@ function ChecksBody() {
   const { toast } = useToast();
   const [selected, setSelected] = useState<string | null>(null);
   const [pending, setPending] = useState<Action | null>(null);
+  // The dialog keeps its last action's wording while it animates closed.
+  const lastPending = useRef<Action | null>(null);
+  if (pending) lastPending.current = pending;
+  const shownAction = pending ?? lastPending.current;
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const lastConfirmation = useRef<Confirmation | null>(null);
+  if (confirmation) lastConfirmation.current = confirmation;
+  const shownConfirmation = confirmation ?? lastConfirmation.current;
   const [adminOpen, setAdminOpen] = useState(readAdminOpen);
   const overview = useQuery({ queryKey: KEY, queryFn: () => customFetch<Overview>(base), refetchOnMount: "always" });
   const weekly = useWeeklyOverview();
@@ -175,12 +182,12 @@ function ChecksBody() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {pending === "approve" ? "Approve this draft?" : pending === "vendor" ? `Create this vendor in ${isProd ? "QuickBooks" : "the sandbox"}?`
-                : pending === "check" ? `Create a Print Later check in ${isProd ? "QuickBooks" : "the sandbox"}?` : `Reconcile by reading ${isProd ? "QuickBooks" : "the sandbox"}?`}
+              {shownAction === "approve" ? "Approve this draft?" : shownAction === "vendor" ? `Create this vendor in ${isProd ? "QuickBooks" : "the sandbox"}?`
+                : shownAction === "check" ? `Create a Print Later check in ${isProd ? "QuickBooks" : "the sandbox"}?` : `Reconcile by reading ${isProd ? "QuickBooks" : "the sandbox"}?`}
             </AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-2 text-sm">
-                {review?.draft && pending !== "reconcile" && (
+                {review?.draft && shownAction !== "reconcile" && (
                   <div className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-slate-200" data-testid="panel-final-values">
                     <div className="font-semibold">{fmtMoney(review.draft.amount)} to {review.draft.printOnCheckName}</div>
                     {review.draft.payeeName !== review.draft.printOnCheckName && <div className="text-slate-400">Payee: {review.draft.payeeName}</div>}
@@ -195,11 +202,11 @@ function ChecksBody() {
                   </div>
                 )}
                 <p>
-                  {pending === "approve" ? `${isProd ? "QuickBooks is" : "The sandbox is"} re-checked now. Any later change to this draft stops the workflow.`
-                    : pending === "vendor" ? `Creates one vendor named “${review?.draft?.payeeName}” in ${review?.sandboxCompany ?? (isProd ? "the QuickBooks company" : "the sandbox company")} from the ${review?.draft?.payeeSource === "staff_override" ? "edited draft" : "Chipply notes"}, then reads it back.`
-                      : pending === "check" ? `Creates one check in ${review?.sandboxCompany ?? (isProd ? "the QuickBooks company" : "the sandbox company")} marked Print Later. Nothing is printed, sent or paid.`
+                  {shownAction === "approve" ? `${isProd ? "QuickBooks is" : "The sandbox is"} re-checked now. Any later change to this draft stops the workflow.`
+                    : shownAction === "vendor" ? `Creates one vendor named “${review?.draft?.payeeName}” in ${review?.sandboxCompany ?? (isProd ? "the QuickBooks company" : "the sandbox company")} from the ${review?.draft?.payeeSource === "staff_override" ? "edited draft" : "Chipply notes"}, then reads it back.`
+                      : shownAction === "check" ? `Creates one check in ${review?.sandboxCompany ?? (isProd ? "the QuickBooks company" : "the sandbox company")} marked Print Later. Nothing is printed, sent or paid.`
                         : "Looks for the earlier request's result without sending anything new."}
-                  {needsConfirm && (pending === "vendor" || pending === "check") && " Next you will see the live company, payee, amount and accounts to confirm before anything is written."}
+                  {needsConfirm && (shownAction === "vendor" || shownAction === "check") && " Next you will see the live company, payee, amount and accounts to confirm before anything is written."}
                 </p>
               </div>
             </AlertDialogDescription>
@@ -216,7 +223,7 @@ function ChecksBody() {
               }}
               className="bg-[#059669] hover:bg-[#047857] text-white" data-testid="button-confirm-check-action">
               {(act.isPending || confirm.isPending) && <Loader2 size={14} className="mr-1.5 animate-spin" />}
-              {pending === "approve" ? "Approve" : pending === "reconcile" ? "Reconcile" : needsConfirm ? "Continue" : "Create in sandbox"}
+              {shownAction === "approve" ? "Approve" : shownAction === "reconcile" ? "Reconcile" : needsConfirm ? "Continue" : "Create in sandbox"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -226,19 +233,19 @@ function ChecksBody() {
       <AlertDialog open={!!confirmation} onOpenChange={(o) => !o && !act.isPending && setConfirmation(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Write this {confirmation?.stage === "vendor" ? "vendor" : "check"} to the live QuickBooks company?</AlertDialogTitle>
+            <AlertDialogTitle>Write this {shownConfirmation?.stage === "vendor" ? "vendor" : "check"} to the live QuickBooks company?</AlertDialogTitle>
             <AlertDialogDescription asChild>
-              {confirmation ? (
+              {shownConfirmation ? (
                 <div className="space-y-2 text-sm">
                   <dl className="rounded-md border border-red-500/30 bg-slate-900 px-3 py-2 text-slate-200 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1" data-testid="panel-live-confirmation">
-                    <dt className="text-slate-400">Company</dt><dd className="font-semibold">{confirmation.summary.companyName}</dd>
-                    <dt className="text-slate-400">Payee</dt><dd>{confirmation.summary.payeeName}</dd>
-                    <dt className="text-slate-400">Printed name</dt><dd>{confirmation.summary.printOnCheckName}</dd>
-                    <dt className="text-slate-400">Amount</dt><dd className="font-semibold">{fmtMoney(confirmation.summary.amount)}</dd>
-                    <dt className="text-slate-400">Bank account</dt><dd>{confirmation.summary.bankAccountName}</dd>
-                    <dt className="text-slate-400">Expense account</dt><dd>{confirmation.summary.expenseAccountName}</dd>
+                    <dt className="text-slate-400">Company</dt><dd className="font-semibold">{shownConfirmation.summary.companyName}</dd>
+                    <dt className="text-slate-400">Payee</dt><dd>{shownConfirmation.summary.payeeName}</dd>
+                    <dt className="text-slate-400">Printed name</dt><dd>{shownConfirmation.summary.printOnCheckName}</dd>
+                    <dt className="text-slate-400">Amount</dt><dd className="font-semibold">{fmtMoney(shownConfirmation.summary.amount)}</dd>
+                    <dt className="text-slate-400">Bank account</dt><dd>{shownConfirmation.summary.bankAccountName}</dd>
+                    <dt className="text-slate-400">Expense account</dt><dd>{shownConfirmation.summary.expenseAccountName}</dd>
                   </dl>
-                  <p>{confirmation.stage === "vendor" ? "Creates one vendor, then reads it back." : "Creates one Print Later check, then reads it back. Nothing is printed, sent or paid."} This confirmation expires at {when(confirmation.expiresAt)} and works once.</p>
+                  <p>{shownConfirmation.stage === "vendor" ? "Creates one vendor, then reads it back." : "Creates one Print Later check, then reads it back. Nothing is printed, sent or paid."} This confirmation expires at {when(shownConfirmation.expiresAt)} and works once.</p>
                 </div>
               ) : <div />}
             </AlertDialogDescription>
