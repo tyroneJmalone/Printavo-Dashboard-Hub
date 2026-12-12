@@ -63,6 +63,8 @@ import voiceProfilesRouter from "./voiceProfiles";
 import aiPatternsRouter from "./aiPatterns";
 import aiBacktestRouter from "./aiBacktest";
 import reorderPublicRouter from "./reorderPublic";
+import mintAskPublicRouter from "./mintAskPublic";
+import mintAskRouter from "./mintAsk";
 import reorderRequestsRouter from "./reorderRequests";
 import knowledgeSourcesRouter from "./knowledgeSources";
 import printscopeRouter from "./printscope";
@@ -91,6 +93,8 @@ router.use(missiveWebhooksRouter);
 // Reorder Portal — customer-facing search + request submission (rate
 // limited inside; invoices only, minimal field exposure).
 router.use(reorderPublicRouter);
+// Mint Ask pilot response page: public, development-only (404 when published).
+router.use(mintAskPublicRouter);
 
 // ── Staff-only ───────────────────────────────────────────────────────
 router.use(requireStaff);
@@ -163,6 +167,7 @@ router.use(voiceProfilesRouter); // staff view/refresh — traits only, no mail 
 router.use(aiPatternsRouter); // admin-only inside (webhooks + pattern measurement)
 router.use(aiBacktestRouter); // admin-only inside (offline drafting backtest)
 router.use(reorderRequestsRouter); // staff reorder-request inbox (module-gated)
+router.use(mintAskRouter); // development-only, admin-only Mint Ask pilot (404 when published)
 
 // moMINTum task management — shared LIVE database with the standalone app.
 // Only mounted when MOMINTUM_DATABASE_URL is set (removing the secret is the

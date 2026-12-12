@@ -120,3 +120,4 @@
 - [Printavo whole-cent totals](printavo-whole-cent-totals.md) — sub-cent unit prices round in Printavo ($849.75 → $850.00); check the Printavo total; exact-gap dollar discount keeps the agreed total.
 - [Chipply close-email auto-import](chipply-close-email-import.md) — exact chipply.com Sales ID only; newer email refreshes only untouched auto-created stores; prod-only schedule.
 - [Sheet + sibling AlertDialog](radix-sheet-nested-dialogs.md) — clicking a sibling confirmation dialog closes the drawer; guard onInteractOutside for [role=alertdialog].
+- [Mint Ask pilot rules](mint-ask-pilot.md) — GET never writes answers; one claimed send per record, never retried; primary Missive token can send as it@.

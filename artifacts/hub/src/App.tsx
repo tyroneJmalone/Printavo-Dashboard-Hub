@@ -51,6 +51,7 @@ import GarmentPantones from "./pages/GarmentPantones";
 import ChipplyStores from "./pages/ChipplyStores";
 import ChipplyStoreDetail from "./pages/ChipplyStoreDetail";
 import FinanceChipplyChecks from "./pages/FinanceChipplyChecks";
+import MintAsk from "./pages/MintAsk";
 import PublicPolicy from "./pages/PublicPolicy";
 import { PRIVACY, TERMS } from "./legal/publicPolicies";
 import PrintScopeApp from "./pages/printscope/PrintScopeApp";
@@ -221,6 +222,7 @@ function HubRoutes() {
       <Route path="/ask" component={AskAI} />
       {import.meta.env.DEV && <Route path="/ai-quotes/intake/:id" component={QuoteIntakeDetail} />}
       {import.meta.env.DEV && <Route path="/ai-quotes/intake" component={QuoteIntakeList} />}
+      {import.meta.env.DEV && <Route path="/mint-ask" component={MintAsk} />}
       <Route path="/ai-quotes/:id" component={AiQuoteDetail} />
       <Route path="/ai-quotes" component={AiQuotesList} />
       <Route path="/library/:id" component={ResourceLibraryEntry} />

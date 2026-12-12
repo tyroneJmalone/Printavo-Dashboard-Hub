@@ -6,6 +6,19 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 12 — Mint Ask: can a customer answer order questions straight from an email? (pilot built and tested)
+
+- **Question (Tyler):** the first attempt didn't look or work as intended. Could we try again and make it as real and high quality as possible?
+- **What was built:** a development-only, admin-only pilot called **Mint Ask**. It is a branded Mint Printworks email with three sample decisions: garment color, individual names, and in-hand date. Every answer button is a real link. It opens a mobile-friendly page with that choice already selected. There, the customer can answer all three questions, change any answer, review, and confirm, all without logging in.
+- **How answers are protected:**
+  - Opening a link never saves anything, so link previews and mail scanners can't record a fake answer. Answers are saved only when the customer presses **Confirm**.
+  - Each question is stored separately, and changed answers keep their history.
+  - Partial answers are allowed, and the same link resumes later.
+  - Links are long random codes. Only a scrambled fingerprint (a hash) is stored, and links expire after 14 days.
+- **Test send:** exactly one test email went from it@mintprintworks.com to tyler@mintprintworks.com through Missive. Missive reported it as delivered. Sending as it@ worked with the existing connection.
+- **Why it only works in development:** the response page lives on the development preview address. It works while the workspace is awake, and the published Hub returns "not found" for it. A real customer rollout would need the page on the published site, real orders instead of sample data, and a decision on where confirmed answers go: Printavo notes, staff alerts, or both.
+- **Status:** a pilot only. No real customers, orders or reminders are involved.
+
 ### Dec 11 — Can the Chipply Checks page be simplified for day-to-day use? (feasibility question → proposal)
 
 - **Question (Tyler):** can the page be simplified or made collapsible, showing only what's needed to confirm status, check date and amount? The target state: everything runs automatically each week, an admin approves the batch, and the checks are queued to print in QuickBooks.

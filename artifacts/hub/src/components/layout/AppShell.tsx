@@ -7,7 +7,7 @@ import { PrintavoSyncBar } from "@/components/PrintavoSyncBar";
 import { useStaff } from "@/components/auth/StaffGate";
 import { activeSidebarItem, toggleSidebarGroup } from "./navAccordion";
 import mintLogo from "@assets/MINT_Scripty_1783693134382.png";
-import { LayoutDashboard, FileSpreadsheet, CreditCard, Sparkles, Inbox, Scan, Truck, Printer, Palette, Calculator, Package, FileText, Shield, Settings, ClipboardList, Wand2, PackageSearch, ChevronDown, LogOut, ListChecks, BadgeDollarSign, Users, Gift, Award, BarChart3, QrCode, SlidersHorizontal, Store, Filter, Search, Star, Menu, X, Mail, Activity, History, Library, CalendarClock, Landmark } from "lucide-react";
+import { LayoutDashboard, FileSpreadsheet, CreditCard, Sparkles, Inbox, Scan, Truck, Printer, Palette, Calculator, Package, FileText, Shield, Settings, ClipboardList, Wand2, PackageSearch, ChevronDown, LogOut, ListChecks, BadgeDollarSign, Users, Gift, Award, BarChart3, QrCode, SlidersHorizontal, Store, Filter, Search, Star, Menu, X, Mail, Activity, History, Library, CalendarClock, Landmark, MessageSquareQuote } from "lucide-react";
 
 interface NavItem {
   id: string;
@@ -141,6 +141,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: "ai-quotes", label: "AI Quote Drafts", href: "/ai-quotes", icon: Wand2, module: "ai-quotes" },
       { id: "quote-intake", label: "Quote Intake (dev)", href: "/ai-quotes/intake", icon: Inbox, module: "ai-quotes", adminOnly: true, devOnly: true },
+      { id: "mint-ask", label: "Mint Ask (dev)", href: "/mint-ask", icon: MessageSquareQuote, adminOnly: true, devOnly: true },
       { id: "quote", label: "Price Calculator", href: "/price-calculator", icon: Calculator, module: "price-calculator" }
     ],
   },

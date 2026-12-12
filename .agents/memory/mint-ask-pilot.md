@@ -1,0 +1,10 @@
+---
+name: Mint Ask pilot rules
+description: Safety rules for the dev-only customer-question email pilot (one-shot sends, GET never writes, Missive sending as it@).
+---
+- Answers are written ONLY by the explicit POST confirm; GET (incl. prefilled query links) must never write — mail scanners/link previews follow GETs.
+- Only the token hash is stored, so sending rotates the link; the raw URL exists only in the sent email / one-time admin response.
+- One send per record via atomic claim; Missive 4xx = failed (nothing sent), network/5xx = unconfirmed, never retried.
+- Verified Dec 2026: the primary Missive token CAN send as it@mintprintworks.com via POST /v1/drafts with send:true (delivered_at set).
+**Why:** Tyler asked for a real, high-quality test with no risk to customers; the pilot is synthetic, dev-only (404 when published), recipient fixed to tyler@.
+**How to apply:** any move toward real customers needs the page on the published site, real-order linking, and its own approval.
