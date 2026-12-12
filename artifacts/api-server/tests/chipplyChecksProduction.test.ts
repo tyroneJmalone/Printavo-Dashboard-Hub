@@ -57,11 +57,14 @@ function connStore() {
 /** Pass the maps of an earlier store to simulate a restart: same saved data, no held locks. */
 function checksStore(shared?: { reviews: Map<string, Review>; intents: Map<string, Intent> }): ChecksStore & { reviews: Map<string, Review>; intents: Map<string, Intent> } {
   const reviews = shared?.reviews ?? new Map<string, Review>(); const intents = shared?.intents ?? new Map<string, Intent>(); const batches = new Map<string, CheckBatch>();
+  const confirmations = new Map<string, any>();
   let chain: Promise<unknown> = Promise.resolve();
   return {
     reviews, intents,
     async claimBatch(b) { if (batches.has(b.id)) return { claimed: false, batch: structuredClone(batches.get(b.id)!) }; batches.set(b.id, structuredClone(b)); return { claimed: true, batch: b }; },
     async saveBatch(b) { batches.set(b.id, structuredClone(b)); },
+    async saveBatchConfirmation(c) { confirmations.set(c.id, structuredClone(c)); },
+    async takeBatchConfirmation(id) { const c = confirmations.get(id) ?? null; confirmations.delete(id); return c; },
     async getBatch(id) { return structuredClone(batches.get(id) ?? null); },
     async listBatches() { return [...batches.values()]; },
     async getReview(id) { return structuredClone(reviews.get(id) ?? null); },
@@ -597,4 +600,25 @@ test("even with all Hub state lost, a check already made to an earlier payee blo
   await assert.rejects(after.svc.confirmWrite(ROW.id, "check", ap.approvedHash!, "a"), { code: "marked_check_exists" });
   await assert.rejects(after.svc.createCheck(ROW.id, ap.approvedHash!, "a", null));
   assert.equal(after.q.purchases.length, 1, "no duplicate check");
+});
+
+// ---------------- one-click weekly approval on the live company ----------------
+test("one-click approval (live): off unless batches are switched on; the batch confirmation replaces per-write confirmations", async () => {
+  const off = await prodService();
+  const h = (await off.svc.overview()).candidates[0].draftHash!;
+  await assert.rejects(off.svc.prepareBatchApproval({ items: [{ storeId: ROW.id, draftHash: h }] }, "admin@x"), /turned off/);
+
+  const on = await prodService({ env: { ...WRITES_ENV, CHIPPLY_CHECKS_PRODUCTION_BATCHES: "true" } });
+  const conf = await on.svc.prepareBatchApproval({ items: [{ storeId: ROW.id, draftHash: h }] }, "admin@x");
+  assert.equal(conf.environment, "production");
+  assert.equal(conf.bankAccountName, "Checking"); assert.equal(conf.expenseAccountName, "Miscellaneous");
+  assert.deepEqual(conf.items.map(i => [i.payeeName, i.amount, i.vendor.kind]), [["Lincoln PTO", "950.00", "create"]]);
+  assert.equal(on.q.posts.length, 0, "the confirmation is a read");
+  const b = await on.svc.executeBatchApproval({ requestId: "live-request-000000001", confirmationId: conf.id }, "admin@x");
+  assert.equal(b.items[0].status, "queued", b.items[0].detail);
+  assert.equal(b.items[0].vendorCreated, true);
+  assert.equal(on.q.vendors.length, 1); assert.equal(on.q.purchases.length, 1);
+  assert.equal(on.q.purchases[0].PrintStatus, "NeedToPrint");
+  const review = on.store.reviews.get(ROW.id)!;
+  assert.deepEqual(review.writeLog!.map(w => [w.stage, w.outcome, w.confirmedBy]), [["vendor", "created", "admin@x"], ["check", "created", "admin@x"]]);
 });

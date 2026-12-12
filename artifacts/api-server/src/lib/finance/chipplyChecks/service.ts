@@ -12,7 +12,7 @@ import {
 } from "./types";
 import {
   batchIdFor, batchLink, createPreviewMailer, renderBatchEmail, CHECK_BATCH_SUMMARY_RECIPIENT,
-  type BatchItem, type BatchMailer, type CheckBatch,
+  type BatchConfirmation, type BatchConfirmationExcluded, type BatchConfirmationItem, type BatchItem, type BatchMailer, type CheckBatch,
 } from "./batch";
 
 /**
@@ -71,11 +71,18 @@ export interface ChecksPolicy {
   /** Every vendor/check write needs its own short-lived confirmation bound to the approved draft. */
   requireWriteConfirmation?: boolean;
   confirmationTtlMs?: number;
+  /** How long a one-click batch approval confirmation stays valid. */
+  batchConfirmationTtlMs?: number;
   /** Accounts chosen in settings, pinned by QuickBooks id. */
   pinnedAccounts?: () => { bankAccountId: string; expenseAccountId: string } | null;
 }
 
 export const DEFAULT_CONFIRMATION_TTL_MS = 2 * 60_000;
+export const DEFAULT_BATCH_CONFIRMATION_TTL_MS = 10 * 60_000;
+export const MAX_BATCH_ITEMS = 50;
+
+/** How a vendor/check write was authorized: the per-write confirmation, or a confirmed one-click batch item. */
+type WriteAuth = { confirmationId?: string | null; batch?: { item: BatchConfirmationItem; conf: BatchConfirmation } };
 
 export const paymentMarker = (storeId: string) => `[hub-chipply-check:${storeId}]`;
 const requestIdFor = (intentId: string) => createHash("sha256").update(intentId).digest("hex").slice(0, 36);
@@ -154,8 +161,22 @@ export function createChecksService(deps: ChecksDeps) {
    * Production second confirmation: single use, bound to the stage, the approved
    * hash and the exact live values shown, and short-lived. Consumed before the write.
    */
-  async function consumeConfirmation(review: Review, stage: "vendor" | "check", expectedHash: string, confirmationId: string | null | undefined,
+  async function consumeConfirmation(review: Review, stage: "vendor" | "check", expectedHash: string, auth: WriteAuth,
     d: PayoutDraft, companyName: string | null): Promise<WriteConfirmation | null> {
+    if (auth.batch) {
+      // One-click batch: the admin confirmed exactly these values for this draft. Anything different stops the write.
+      const { item, conf } = auth.batch;
+      const same = item.draftHash === expectedHash && companyName === conf.companyName && d.bankAccountName === conf.bankAccountName
+        && d.expenseAccountName === conf.expenseAccountName && d.payeeName === item.payeeName && d.printOnCheckName === item.printOnCheckName
+        && d.amount === item.amount && sameAddress(d.mailingAddress, item.mailingAddress);
+      if (!same) {
+        event(review, "system", "confirmation_stale", "Live values changed after the batch was confirmed");
+        await deps.store.saveReview(review);
+        throw new ChecksError(409, "confirmation_stale", "The company, payee, amount, address or accounts changed after the batch was confirmed. Nothing was written for this store.");
+      }
+      return null;
+    }
+    const confirmationId = auth.confirmationId;
     if (!policy.requireWriteConfirmation) return null;
     const pc = review.pendingConfirmation;
     if (!pc || !confirmationId || pc.id !== confirmationId || pc.stage !== stage || pc.approvedHash !== expectedHash) {
@@ -244,6 +265,8 @@ export function createChecksService(deps: ChecksDeps) {
           storeId: c.storeId, eventId: c.eventId, storeName: c.storeName, organizationName: c.organizationName,
           closedAt: c.closedAt, label: c.label, labeledBy: c.labeledBy,
           amount: ev.draft?.amount ?? null, payeeName: ev.draft?.payeeName ?? null,
+          /** Hash of the source draft shown here (no staff edits), used by one-click batch approval. */
+          draftHash: ev.hash,
           eligible: c.label === "check_ready", sourceHolds: ev.holds, review: byStore.get(c.storeId) ?? null,
           hubStore: c.chipplyStoreId ? (hubById.get(c.chipplyStoreId) ?? null) : null,
           hubStoreStatus: !c.chipplyStoreId ? "no_stable_key" as const : hubById.has(c.chipplyStoreId) ? "linked" as const : "key_not_found" as const,
@@ -494,91 +517,139 @@ export function createChecksService(deps: ChecksDeps) {
     },
 
     async createVendor(storeId: string, expectedHash: string, by: string, confirmationId?: string | null) {
-      return deps.store.withStoreLock(storeId, async () => {
-        const review = await this.getReview(storeId);
-        if (review.vendor) return review;
-        await assertNoPendingWrite(review, storeId, by);
-        if (review.state !== "approved") throw new ChecksError(409, "not_approved", `Cannot create a vendor from state "${review.state}"`);
-        const provider = await requireProvider();
-        const ev = await assertStillApproved(review, expectedHash, provider, by);
-        const d = ev.draft as PayoutDraft;
-        if (d.payeeSource === "verified_prior_check") throw new ChecksError(409, "notes_incomplete", "A vendor can only be created from complete Chipply notes or a reviewed staff edit");
-        const plan = ev.findings!.vendorPlan;
-        if (plan.kind === "reuse") throw new ChecksError(409, "vendor_exists", "An exact vendor already exists; it will be reused");
-        if (plan.kind !== "create" || ev.holds.length) throw new ChecksError(409, "held", "The vendor cannot be created", ev.holds);
-        review.sandboxCompany = ev.findings!.companyName;
-        await consumeConfirmation(review, "vendor", expectedHash, confirmationId, d, ev.findings!.companyName);
-
-        const intent = await claim(review, "vendor", by);
-        let tid: string | null = null;
-        try {
-          const { id, intuitTid } = await provider.createVendor({ displayName: d.payeeName, printOnCheckName: d.printOnCheckName, billAddr: d.mailingAddress }, intent.requestId);
-          tid = intuitTid ?? null;
-          // Read back before anything depends on it.
-          const v = await provider.getVendor(id);
-          if (!v || !vendorMatches(v, d)) {
-            logWrite(review, "vendor", "unconfirmed", id, tid, by);
-            await markUncertain(review, intent, by, "The created vendor did not read back with the approved name and address");
-            throw new ChecksError(409, "readback_mismatch", "The vendor did not read back exactly; the workflow is held for manual review");
-          }
-          intent.state = "succeeded"; intent.resultId = id; intent.updatedAt = ts();
-          await deps.store.saveIntent(intent);
-          review.vendor = { id, displayName: v.displayName, createdByHub: true, verifiedAt: ts(), intuitTid: tid, confirmedBy: by };
-          review.vendorPlan = { kind: "reuse", vendorId: id, displayName: v.displayName };
-          review.state = "vendor_created"; review.uncertain = null;
-          logWrite(review, "vendor", "created", id, tid, by);
-          event(review, by, "vendor_created", `${environment === "production" ? "QuickBooks" : "Sandbox"} vendor ${id}, read back and matched${tid ? ` (intuit_tid ${tid})` : ""}`);
-          await deps.store.saveReview(review);
-          return review;
-        } catch (e) { return handleWriteError(e, review, intent, by, tid); }
-      });
+      return createVendorImpl(storeId, expectedHash, by, { confirmationId });
     },
 
     /** Separate approval stage: create one Print Later check, then read it back. */
     async createCheck(storeId: string, expectedHash: string, by: string, confirmationId?: string | null) {
-      return deps.store.withStoreLock(storeId, async () => {
-        const review = await this.getReview(storeId);
-        if (review.check) return review;
-        await assertNoPendingWrite(review, storeId, by);
-        if (review.state !== "approved" && review.state !== "vendor_created") throw new ChecksError(409, "not_approved", `Cannot create a check from state "${review.state}"`);
-        const provider = await requireProvider();
-        const ev = await assertStillApproved(review, expectedHash, provider, by);
-        if (ev.holds.length) throw new ChecksError(409, "held", "A hold appeared; the check was not created", ev.holds);
-        const plan = ev.findings!.vendorPlan;
-        if (plan.kind !== "reuse") throw new ChecksError(409, "vendor_required", "Create or confirm the vendor first");
-        if (review.vendor && review.vendor.id !== plan.vendorId) throw new ChecksError(409, "vendor_changed", "The matched vendor differs from the one created for this draft");
-        const d = ev.draft as PayoutDraft;
-        const { bankAccountId, expenseAccountId } = ev.findings!;
-        if (!bankAccountId || !expenseAccountId) throw new ChecksError(409, "accounts_missing", `${environment === "production" ? "QuickBooks" : "Sandbox"} accounts were not resolved`);
-        await assertNoMarkedCheck(review, provider, d, by);
-        review.sandboxCompany = ev.findings!.companyName;
-        await consumeConfirmation(review, "check", expectedHash, confirmationId, d, ev.findings!.companyName);
+      return createCheckImpl(storeId, expectedHash, by, { confirmationId });
+    },
 
-        const intent = await claim(review, "check", by);
-        let tid: string | null = null;
-        try {
-          const { id, intuitTid } = await provider.createCheck({ vendorId: plan.vendorId, bankAccountId, expenseAccountId, amount: d.amount, memo: d.memo,
-            remitTo: d.mailingAddress, privateNote: `${d.memo} ${paymentMarker(storeId)}` }, intent.requestId);
-          tid = intuitTid ?? null;
-          const chk = await provider.getCheck(id);
-          const ok = !!chk && chk.paymentType === "Check" && chk.printStatus === "NeedToPrint" && chk.totalAmt === d.amount &&
-            chk.vendorId === plan.vendorId && chk.bankAccountId === bankAccountId && (!chk.remitTo || sameAddress(chk.remitTo, d.mailingAddress));
-          if (!ok) {
-            logWrite(review, "check", "unconfirmed", id, tid, by);
-            await markUncertain(review, intent, by, "The created check did not read back as a Print Later check for the approved amount, payee and address");
-            throw new ChecksError(409, "readback_mismatch", "The check did not read back exactly; the workflow is held for manual review");
-          }
-          intent.state = "succeeded"; intent.resultId = id; intent.updatedAt = ts();
-          await deps.store.saveIntent(intent);
-          review.check = { id, amount: chk!.totalAmt, printStatus: chk!.printStatus!, verifiedAt: ts(), intuitTid: tid, confirmedBy: by };
-          review.vendor ??= { id: plan.vendorId, displayName: plan.displayName, createdByHub: false, verifiedAt: ts() };
-          review.state = "check_created"; review.uncertain = null;
-          logWrite(review, "check", "created", id, tid, by);
-          event(review, by, "check_created", `${environment === "production" ? "QuickBooks" : "Sandbox"} check ${id} — Print Later, ${chk!.totalAmt}${tid ? ` (intuit_tid ${tid})` : ""}`);
-          await deps.store.saveReview(review);
-          return review;
-        } catch (e) { return handleWriteError(e, review, intent, by, tid); }
+    /**
+     * One-click weekly approval, step 1 (reads only). For the selected stores and
+     * the draft hashes the admin reviewed, re-reads the drafts and QuickBooks and
+     * returns a single-use, short-lived confirmation listing the company, the
+     * accounts, every check (payee, printed name, amount, address) and every NEW
+     * vendor that approving will create. Stores that cannot be written are listed
+     * as excluded with the reason; nothing is written for them.
+     */
+    async prepareBatchApproval(input: BatchApprovalInput, by: string): Promise<BatchConfirmation> {
+      const raw = Array.isArray(input.items) ? input.items : [];
+      if (!raw.length || raw.length > MAX_BATCH_ITEMS) throw new ChecksError(400, "bad_batch", `Choose 1–${MAX_BATCH_ITEMS} stores`);
+      const wanted = raw.map(x => {
+        const o = (x && typeof x === "object") ? x as Record<string, unknown> : {};
+        const storeId = typeof o.storeId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(o.storeId) ? o.storeId : null;
+        const draftHash = typeof o.draftHash === "string" && /^[a-f0-9]{64}$/.test(o.draftHash) ? o.draftHash : null;
+        if (!storeId || !draftHash) throw new ChecksError(400, "bad_batch", "Each store needs its id and the reviewed draft hash");
+        return { storeId, draftHash };
       });
+      if (new Set(wanted.map(w => w.storeId)).size !== wanted.length) throw new ChecksError(400, "bad_batch", "A store can appear only once per batch");
+      if (policy.batchesEnabled === false) throw new ChecksError(409, "batches_disabled", "Batch approval is turned off here. Approve checks one at a time from the store details.");
+      const provider = await requireProvider();
+      const items: BatchConfirmationItem[] = [];
+      const excluded: BatchConfirmationExcluded[] = [];
+      let company: string | null = null, bank: string | null = null, expense: string | null = null;
+      for (const w of wanted) {
+        let name = w.storeId;
+        const skip = (reason: string) => { excluded.push({ storeId: w.storeId, storeName: name, reason }); };
+        try {
+          const { c, all } = await loadCandidate(w.storeId);
+          const review = await deps.store.getReview(w.storeId);
+          name = review?.draft?.storeName ?? c.storeName;
+          if (c.label !== "check_ready") { skip("Not labeled “Check ready” on the store."); continue; }
+          if (review?.check || review?.state === "check_created") { skip(`Already has check ${review?.check?.id ?? ""}`.trim() + "."); continue; }
+          const open = (await deps.store.listIntentsForStore(w.storeId)).some(i => i.state === "claimed" || i.state === "uncertain");
+          if (open || review?.state === "uncertain") { skip("An earlier QuickBooks write has no confirmed result. Reconcile it first."); continue; }
+          const approved = review?.state === "approved" || review?.state === "vendor_created";
+          if (approved && review!.approvedHash !== w.draftHash) { skip("It was approved for a different version of the draft. Reload the page."); continue; }
+          const ev = await evaluateFull(c, all, provider, review?.overrides);
+          if (!ev.draft || ev.hash !== w.draftHash) { skip("The draft changed after you reviewed it. Reload the page and review it again."); continue; }
+          if (ev.holds.length) { skip(ev.holds.map(h => h.message).join(" ")); continue; }
+          const f = ev.findings!;
+          if (!f.companyName || !f.bankAccountId || !f.expenseAccountId) { skip("The QuickBooks company or its accounts could not be resolved."); continue; }
+          if (company === null) { company = f.companyName; bank = ev.draft.bankAccountName; expense = ev.draft.expenseAccountName; }
+          else if (company !== f.companyName || bank !== ev.draft.bankAccountName || expense !== ev.draft.expenseAccountName) {
+            skip("Its company or accounts differ from the rest of the batch."); continue;
+          }
+          let vendor: BatchConfirmationItem["vendor"];
+          if (f.vendorPlan.kind === "reuse") {
+            if (review?.vendor && review.vendor.id !== f.vendorPlan.vendorId) { skip("The matched vendor differs from the one created for this draft."); continue; }
+            const marked = await provider.findMarkedChecksSince(paymentMarker(w.storeId), ev.draft.reportFinalizedAt?.slice(0, 10) ?? review?.approvedAt?.slice(0, 10) ?? "2000-01-01");
+            if (marked.length) { skip(`QuickBooks already has a Hub check for this store (${marked.map(m => m.id).join(", ")}).`); continue; }
+            vendor = { kind: "reuse", vendorId: f.vendorPlan.vendorId, displayName: f.vendorPlan.displayName };
+          } else if (f.vendorPlan.kind === "create" && ev.draft.payeeSource !== "verified_prior_check" && !review?.vendor) {
+            vendor = { kind: "create", displayName: ev.draft.payeeName };
+          } else { skip("No vendor can be matched or created for this payee."); continue; }
+          items.push({ storeId: w.storeId, storeName: ev.draft.storeName, eventId: ev.draft.eventId, draftHash: w.draftHash,
+            payeeName: ev.draft.payeeName, printOnCheckName: ev.draft.printOnCheckName, amount: ev.draft.amount,
+            mailingAddress: ev.draft.mailingAddress, vendor });
+        } catch (e) {
+          if (e instanceof ChecksError) { skip(e.message); continue; }
+          throw e;
+        }
+      }
+      const total = items.reduce((n, i) => n + (toCents(i.amount) ?? 0), 0);
+      const conf: BatchConfirmation = {
+        id: randomBytes(16).toString("hex"), environment, issuedBy: by, issuedAt: ts(),
+        expiresAt: new Date(now().getTime() + (policy.batchConfirmationTtlMs ?? DEFAULT_BATCH_CONFIRMATION_TTL_MS)).toISOString(),
+        companyName: company ?? "", bankAccountName: bank ?? "", expenseAccountName: expense ?? "",
+        items, excluded, totalAmount: fromCents(total), newVendorCount: items.filter(i => i.vendor.kind === "create").length,
+      };
+      if (items.length) await deps.store.saveBatchConfirmation(conf);
+      return conf;
+    },
+
+    /**
+     * One-click weekly approval, step 2. Uses the confirmation once. For each
+     * confirmed store, in order: stage + approve the exact reviewed draft, create
+     * the vendor if the confirmation showed a new one, create the Print Later
+     * check, and read each back. Every write goes through the same guarded stages
+     * as single-store approval. A repeated request id returns the same batch.
+     */
+    async executeBatchApproval(input: BatchApprovalInput, by: string): Promise<CheckBatch> {
+      const requestId = typeof input.requestId === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(input.requestId) ? input.requestId : null;
+      if (!requestId) throw new ChecksError(400, "request_id_required", "A batch request id is required");
+      const confirmationId = typeof input.confirmationId === "string" && /^[a-f0-9]{32}$/.test(input.confirmationId) ? input.confirmationId : null;
+      if (!confirmationId) throw new ChecksError(400, "confirmation_required", "Confirm the batch first");
+      const id = batchIdFor(requestId);
+      const existing = await deps.store.getBatch(id);
+      if (existing) return existing;
+      const conf = await deps.store.takeBatchConfirmation(confirmationId);
+      if (!conf) {
+        const again = await deps.store.getBatch(id);
+        if (again) return again;
+        throw new ChecksError(409, "confirmation_used", "This confirmation was already used or does not exist. Nothing was written; review the batch again.");
+      }
+      if (conf.issuedBy !== by) throw new ChecksError(409, "confirmation_other_user", "This confirmation was shown to another admin. Nothing was written.");
+      if (conf.environment !== environment) throw new ChecksError(409, "live_unavailable", "That QuickBooks environment is not available here");
+      if (new Date(conf.expiresAt).getTime() <= now().getTime()) throw new ChecksError(409, "confirmation_expired", "The confirmation expired. Nothing was written; review the batch again.");
+      if (policy.batchesEnabled === false) throw new ChecksError(409, "batches_disabled", "Batch approval is turned off here.");
+      if (!conf.items.length) throw new ChecksError(409, "nothing_to_write", "No selected store can be written.");
+      await requireProvider();
+      const batch: CheckBatch = {
+        id, requestId, environment, submittedAt: ts(), submittedBy: by, completedAt: null, state: "running",
+        kind: "approve_and_queue", confirmationId: conf.id,
+        items: [
+          ...conf.items.map((i): BatchItem => ({ storeId: i.storeId, storeName: i.storeName, eventId: i.eventId, approvedHash: i.draftHash,
+            amount: i.amount, status: "held", checkId: null, verifiedAmount: null, detail: "Not processed yet",
+            vendorId: i.vendor.kind === "reuse" ? i.vendor.vendorId : null, vendorCreated: false })),
+          // Shown as skipped in the confirmation; recorded so the batch accounts for every selected store.
+          ...conf.excluded.map((x): BatchItem => ({ storeId: x.storeId, storeName: x.storeName, eventId: null, approvedHash: "",
+            amount: null, status: "held", checkId: null, verifiedAmount: null, detail: `Skipped before confirmation: ${x.reason} Nothing was written.` })),
+        ],
+        notification: null,
+      };
+      const claimed = await deps.store.claimBatch(batch);
+      if (!claimed.claimed) return claimed.batch;
+      for (const item of conf.items) {
+        const target = batch.items.find(b => b.storeId === item.storeId)!;
+        Object.assign(target, await approveAndQueueOne(item, conf, by));
+        await deps.store.saveBatch(batch);
+      }
+      batch.state = "complete"; batch.completedAt = ts();
+      await deps.store.saveBatch(batch);
+      await notifyOnce(batch);
+      return batch;
     },
 
     async listBatches() { return deps.store.listBatches(); },
@@ -678,6 +749,138 @@ export function createChecksService(deps: ChecksDeps) {
     },
   };
   return svcRef;
+
+  async function createVendorImpl(storeId: string, expectedHash: string, by: string, auth: WriteAuth): Promise<Review> {
+    return deps.store.withStoreLock(storeId, async () => {
+      const review = await svcRef.getReview(storeId);
+      if (review.vendor) return review;
+      await assertNoPendingWrite(review, storeId, by);
+      if (review.state !== "approved") throw new ChecksError(409, "not_approved", `Cannot create a vendor from state "${review.state}"`);
+      const provider = await requireProvider();
+      const ev = await assertStillApproved(review, expectedHash, provider, by);
+      const d = ev.draft as PayoutDraft;
+      if (d.payeeSource === "verified_prior_check") throw new ChecksError(409, "notes_incomplete", "A vendor can only be created from complete Chipply notes or a reviewed staff edit");
+      const plan = ev.findings!.vendorPlan;
+      if (plan.kind === "reuse") throw new ChecksError(409, "vendor_exists", "An exact vendor already exists; it will be reused");
+      if (plan.kind !== "create" || ev.holds.length) throw new ChecksError(409, "held", "The vendor cannot be created", ev.holds);
+      review.sandboxCompany = ev.findings!.companyName;
+      await consumeConfirmation(review, "vendor", expectedHash, auth, d, ev.findings!.companyName);
+
+      const intent = await claim(review, "vendor", by);
+      let tid: string | null = null;
+      try {
+        const { id, intuitTid } = await provider.createVendor({ displayName: d.payeeName, printOnCheckName: d.printOnCheckName, billAddr: d.mailingAddress }, intent.requestId);
+        tid = intuitTid ?? null;
+        // Read back before anything depends on it.
+        const v = await provider.getVendor(id);
+        if (!v || !vendorMatches(v, d)) {
+          logWrite(review, "vendor", "unconfirmed", id, tid, by);
+          await markUncertain(review, intent, by, "The created vendor did not read back with the approved name and address");
+          throw new ChecksError(409, "readback_mismatch", "The vendor did not read back exactly; the workflow is held for manual review");
+        }
+        intent.state = "succeeded"; intent.resultId = id; intent.updatedAt = ts();
+        await deps.store.saveIntent(intent);
+        review.vendor = { id, displayName: v.displayName, createdByHub: true, verifiedAt: ts(), intuitTid: tid, confirmedBy: by };
+        review.vendorPlan = { kind: "reuse", vendorId: id, displayName: v.displayName };
+        review.state = "vendor_created"; review.uncertain = null;
+        logWrite(review, "vendor", "created", id, tid, by);
+        event(review, by, "vendor_created", `${environment === "production" ? "QuickBooks" : "Sandbox"} vendor ${id}, read back and matched${tid ? ` (intuit_tid ${tid})` : ""}`);
+        await deps.store.saveReview(review);
+        return review;
+      } catch (e) { return handleWriteError(e, review, intent, by, tid); }
+    });
+  }
+
+  async function createCheckImpl(storeId: string, expectedHash: string, by: string, auth: WriteAuth): Promise<Review> {
+    return deps.store.withStoreLock(storeId, async () => {
+      const review = await svcRef.getReview(storeId);
+      if (review.check) return review;
+      await assertNoPendingWrite(review, storeId, by);
+      if (review.state !== "approved" && review.state !== "vendor_created") throw new ChecksError(409, "not_approved", `Cannot create a check from state "${review.state}"`);
+      const provider = await requireProvider();
+      const ev = await assertStillApproved(review, expectedHash, provider, by);
+      if (ev.holds.length) throw new ChecksError(409, "held", "A hold appeared; the check was not created", ev.holds);
+      const plan = ev.findings!.vendorPlan;
+      if (plan.kind !== "reuse") throw new ChecksError(409, "vendor_required", "Create or confirm the vendor first");
+      if (review.vendor && review.vendor.id !== plan.vendorId) throw new ChecksError(409, "vendor_changed", "The matched vendor differs from the one created for this draft");
+    if (auth.batch) {
+      const want = auth.batch.item.vendor.kind === "reuse" ? auth.batch.item.vendor.vendorId : review.vendor?.id;
+      if (!want || plan.vendorId !== want) throw new ChecksError(409, "vendor_changed", "The vendor differs from the one shown when the batch was confirmed. Nothing was written for this store.");
+    }
+      const d = ev.draft as PayoutDraft;
+      const { bankAccountId, expenseAccountId } = ev.findings!;
+      if (!bankAccountId || !expenseAccountId) throw new ChecksError(409, "accounts_missing", `${environment === "production" ? "QuickBooks" : "Sandbox"} accounts were not resolved`);
+      await assertNoMarkedCheck(review, provider, d, by);
+      review.sandboxCompany = ev.findings!.companyName;
+      await consumeConfirmation(review, "check", expectedHash, auth, d, ev.findings!.companyName);
+
+      const intent = await claim(review, "check", by);
+      let tid: string | null = null;
+      try {
+        const { id, intuitTid } = await provider.createCheck({ vendorId: plan.vendorId, bankAccountId, expenseAccountId, amount: d.amount, memo: d.memo,
+          remitTo: d.mailingAddress, privateNote: `${d.memo} ${paymentMarker(storeId)}` }, intent.requestId);
+        tid = intuitTid ?? null;
+        const chk = await provider.getCheck(id);
+        const ok = !!chk && chk.paymentType === "Check" && chk.printStatus === "NeedToPrint" && chk.totalAmt === d.amount &&
+          chk.vendorId === plan.vendorId && chk.bankAccountId === bankAccountId && (!chk.remitTo || sameAddress(chk.remitTo, d.mailingAddress));
+        if (!ok) {
+          logWrite(review, "check", "unconfirmed", id, tid, by);
+          await markUncertain(review, intent, by, "The created check did not read back as a Print Later check for the approved amount, payee and address");
+          throw new ChecksError(409, "readback_mismatch", "The check did not read back exactly; the workflow is held for manual review");
+        }
+        intent.state = "succeeded"; intent.resultId = id; intent.updatedAt = ts();
+        await deps.store.saveIntent(intent);
+        review.check = { id, amount: chk!.totalAmt, printStatus: chk!.printStatus!, verifiedAt: ts(), intuitTid: tid, confirmedBy: by };
+        review.vendor ??= { id: plan.vendorId, displayName: plan.displayName, createdByHub: false, verifiedAt: ts() };
+        review.state = "check_created"; review.uncertain = null;
+        logWrite(review, "check", "created", id, tid, by);
+        event(review, by, "check_created", `${environment === "production" ? "QuickBooks" : "Sandbox"} check ${id} — Print Later, ${chk!.totalAmt}${tid ? ` (intuit_tid ${tid})` : ""}`);
+        await deps.store.saveReview(review);
+        return review;
+      } catch (e) { return handleWriteError(e, review, intent, by, tid); }
+    });
+  }
+
+  /** One confirmed store: approve → (new vendor) → Print Later check, mapped to a batch status. Never retried. */
+  async function approveAndQueueOne(item: BatchConfirmationItem, conf: BatchConfirmation, by: string): Promise<Partial<BatchItem>> {
+    const auth: WriteAuth = { batch: { item, conf } };
+    let vendorCreated = false;
+    const queued = (r: Review): Partial<BatchItem> => ({ status: "queued", checkId: r.check!.id, verifiedAmount: r.check!.amount,
+      vendorId: r.vendor?.id ?? null, vendorCreated,
+      detail: `${vendorCreated ? "New vendor created and read back. " : ""}Check confirmed by read-back: Print Later` });
+    try {
+      let r = await deps.store.getReview(item.storeId);
+      if (r?.check) return { status: "held", detail: `Already has check ${r.check.id}; nothing was written` };
+      if (r?.state === "uncertain") return { status: "unconfirmed", detail: "An earlier request is unconfirmed; reconcile first. Nothing new was sent." };
+      if (r && (r.state === "approved" || r.state === "vendor_created")) {
+        if (r.approvedHash !== item.draftHash) return { status: "held", detail: "The draft was approved for a different version after you confirmed. Nothing was written." };
+      } else {
+        const s = await svcRef.stage(item.storeId, by);
+        if (s.state !== "draft" || s.draftHash !== item.draftHash) {
+          return { status: "held", detail: `${s.holds[0]?.message ?? "The draft changed after you reviewed it."} Nothing was written.` };
+        }
+        r = await svcRef.approve(item.storeId, item.draftHash, by);
+      }
+      if (item.vendor.kind === "create") {
+        if (r.vendor) return { status: "held", detail: "A vendor already exists for this draft, which the confirmation did not show. Nothing was written; review again." };
+        r = await createVendorImpl(item.storeId, item.draftHash, by, auth);
+        vendorCreated = r.state === "vendor_created";
+      }
+      r = await createCheckImpl(item.storeId, item.draftHash, by, auth);
+      if (r.check && r.state === "check_created") return queued(r);
+      return { status: "unconfirmed", vendorCreated, detail: "No confirmed check was recorded; reconcile" };
+    } catch (e) {
+      const after = await deps.store.getReview(item.storeId);
+      if (after?.check) return queued(after);
+      const vendorNote = vendorCreated ? ` The new vendor ${after?.vendor?.id ?? ""} was created and read back; the check was not created.` : "";
+      if (after?.state === "uncertain") {
+        return { status: "unconfirmed", vendorCreated, vendorId: after.vendor?.id ?? null,
+          detail: `QuickBooks did not confirm the ${after.uncertain?.stage === "vendor" ? "new vendor" : "check"}. Reconcile in the Hub; it was not retried.${vendorNote}` };
+      }
+      if (e instanceof ChecksError && e.code === "provider_rejected") return { status: "failed", vendorCreated, vendorId: after?.vendor?.id ?? null, detail: `${e.message}${vendorNote}` };
+      return { status: "held", vendorCreated, vendorId: after?.vendor?.id ?? null, detail: `${e instanceof ChecksError ? e.message : "Not submitted"}${vendorNote}` };
+    }
+  }
 
   /** One batch item through the guarded check stage, mapped to a batch status. */
   async function submitOne(item: BatchItem, by: string): Promise<Partial<BatchItem>> {
@@ -791,6 +994,7 @@ export interface EditInput {
 }
 export interface NoteInput { text?: unknown; correctsNoteId?: unknown }
 export interface BatchInput { requestId?: unknown; items?: unknown }
+export interface BatchApprovalInput { requestId?: unknown; items?: unknown; confirmationId?: unknown }
 
 const MAX_NOTES = 500;
 const MAX_AUDIT = 500;

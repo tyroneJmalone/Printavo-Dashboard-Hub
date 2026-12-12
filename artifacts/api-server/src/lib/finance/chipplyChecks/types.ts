@@ -1,4 +1,4 @@
-import type { CheckBatch } from "./batch";
+import type { BatchConfirmation, CheckBatch } from "./batch";
 /**
  * Finance → Chipply Checks (DEVELOPMENT ONLY, sandbox workflow).
  * Shared shapes for the candidate source, the payout draft, holds, provider
@@ -328,4 +328,8 @@ export interface ChecksStore {
   saveBatch(batch: CheckBatch): Promise<void>;
   getBatch(id: string): Promise<CheckBatch | null>;
   listBatches(): Promise<CheckBatch[]>;
+  /** One-time batch approval confirmation (single use; see takeBatchConfirmation). */
+  saveBatchConfirmation(c: BatchConfirmation): Promise<void>;
+  /** Atomically removes and returns the confirmation, so it can be used only once. */
+  takeBatchConfirmation(id: string): Promise<BatchConfirmation | null>;
 }

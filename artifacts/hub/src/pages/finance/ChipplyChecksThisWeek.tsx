@@ -5,6 +5,7 @@ import { fmtMoney } from "../ChipplyStores";
 import { checkWrittenAt, easternDay, qboCheckUrl, Pill, type Candidate, type Overview } from "./chipplyCheckTypes";
 import { day, type Entry, type Result, type WeeklyOverview } from "./ChipplyCheckWeeklyCycle";
 import type { Batch } from "./ChipplyCheckBatches";
+import { ApproveAndQueue, BatchResults, reviewedHash } from "./ChipplyCheckApproveQueue";
 
 /**
  * Day-to-day view of Chipply Checks: one status line, the This week table,
@@ -165,17 +166,22 @@ function CheckDateCell({ r, isProd }: { r: WeekRow; isProd: boolean }) {
 }
 
 /** The main view: current cycle's stores with plain status labels and a running total of selected ready rows. */
-export function ThisWeekCard({ rows, isProd, loading, error, weeklyError, latest, onOpen }: {
+export function ThisWeekCard({ rows, isProd, loading, error, weeklyError, latest, onOpen, approveBlockedReason }: {
   rows: WeekRow[]; isProd: boolean; loading: boolean; error: boolean; weeklyError: boolean; latest: Result | null; onOpen: (r: WeekRow) => void;
+  /** Why one-click approval is unavailable (writes off, not connected, batches off); null when it can run. */
+  approveBlockedReason: string | null;
 }) {
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  const readyKeys = new Set(rows.filter(r => r.status === "ready").map(r => r.key));
-  const chosen = rows.filter(r => readyKeys.has(r.key) && picked.has(r.key));
+  // Every selectable row starts ticked; the admin unticks exceptions.
+  const [unpicked, setUnpicked] = useState<Set<string>>(new Set());
+  const [result, setResult] = useState<Batch | null>(null);
+  const readyKeys = new Set(rows.filter(r => reviewedHash(r)).map(r => r.key));
+  const isPicked = (k: string) => readyKeys.has(k) && !unpicked.has(k);
+  const chosen = rows.filter(r => isPicked(r.key));
   const chosenTotal = chosen.reduce((s, r) => s + (Number(r.amount) || 0), 0);
-  const toggle = (k: string, on: boolean) => setPicked(p => { const n = new Set(p); if (on) n.add(k); else n.delete(k); return n; });
-  const allOn = readyKeys.size > 0 && [...readyKeys].every(k => picked.has(k));
-  const box = (r: WeekRow) => r.status === "ready" ? (
-    <input type="checkbox" aria-label={`Select ${r.storeName}`} checked={picked.has(r.key)} onClick={e => e.stopPropagation()}
+  const toggle = (k: string, on: boolean) => setUnpicked(p => { const n = new Set(p); if (on) n.delete(k); else n.add(k); return n; });
+  const allOn = readyKeys.size > 0 && [...readyKeys].every(isPicked);
+  const box = (r: WeekRow) => readyKeys.has(r.key) ? (
+    <input type="checkbox" aria-label={`Select ${r.storeName}`} checked={isPicked(r.key)} onClick={e => e.stopPropagation()}
       onChange={e => toggle(r.key, e.target.checked)} className="h-4 w-4 accent-[#059669]" data-testid={`checkbox-week-${r.key}`} />
   ) : null;
 
@@ -191,11 +197,16 @@ export function ThisWeekCard({ rows, isProd, loading, error, weeklyError, latest
           </p>
         </div>
         {readyKeys.size > 0 && (
-          <p className="text-sm text-slate-300" data-testid="text-selected-total">
-            <span className="text-white font-semibold">{chosen.length}</span> selected · <span className="text-white font-semibold">{fmtMoney(chosenTotal)}</span>
-          </p>
+          <div className="flex items-center gap-3 flex-wrap justify-end">
+            <p className="text-sm text-slate-300" data-testid="text-selected-total">
+              <span className="text-white font-semibold">{chosen.length}</span> selected · <span className="text-white font-semibold">{fmtMoney(chosenTotal)}</span>
+            </p>
+            <ApproveAndQueue chosen={chosen} total={chosenTotal} isProd={isProd} blockedReason={approveBlockedReason}
+              onDone={(b) => { setResult(b); setUnpicked(new Set()); }} />
+          </div>
         )}
       </div>
+      {result && <BatchResults batch={result} onClose={() => setResult(null)} />}
       {latest?.notices.map(n => <p key={n} className="px-4 pt-2 text-xs text-amber-300 flex items-center gap-1.5"><AlertTriangle size={12} /> {n}</p>)}
       {loading ? (
         <div className="flex items-center justify-center py-12 text-slate-400 text-sm"><Loader2 size={18} className="animate-spin mr-2" /> Loading this week…</div>
@@ -211,7 +222,7 @@ export function ThisWeekCard({ rows, isProd, loading, error, weeklyError, latest
               <tr className="border-b border-slate-800 text-left text-xs text-slate-400">
                 <th className="pl-4 pr-1 py-2.5 w-8">
                   {readyKeys.size > 0 && <input type="checkbox" aria-label="Select all ready" checked={allOn} className="h-4 w-4 accent-[#059669]"
-                    onChange={e => setPicked(e.target.checked ? new Set(readyKeys) : new Set())} data-testid="checkbox-week-all" />}
+                    onChange={e => setUnpicked(e.target.checked ? new Set() : new Set(readyKeys))} data-testid="checkbox-week-all" />}
                 </th>
                 <th className="px-3 py-2.5 font-semibold">Store</th>
                 <th className="px-3 py-2.5 font-semibold">Payee</th>

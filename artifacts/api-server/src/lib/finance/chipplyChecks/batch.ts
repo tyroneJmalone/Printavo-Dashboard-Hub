@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Address } from "./types";
 
 /**
  * Chipply Checks batch submission results + the one summary email per batch.
@@ -26,6 +27,44 @@ export interface BatchItem {
   verifiedAmount: string | null;
   /** Hub-only explanation. Never copied into the email. */
   detail: string;
+  /** One-click approval batches: the vendor used for the check, and whether this batch created it. */
+  vendorId?: string | null;
+  vendorCreated?: boolean;
+}
+
+/**
+ * One-click weekly approval: the exact values the admin confirms for each
+ * check, read fresh from the drafts and QuickBooks. Writes compare against
+ * these and stop if anything differs.
+ */
+export interface BatchConfirmationItem {
+  storeId: string;
+  storeName: string;
+  eventId: string | null;
+  /** The reviewed draft hash this approval is bound to. */
+  draftHash: string;
+  payeeName: string;
+  printOnCheckName: string;
+  amount: string;
+  mailingAddress: Address;
+  /** "create" = a NEW vendor is created as part of this approval. */
+  vendor: { kind: "reuse"; vendorId: string; displayName: string } | { kind: "create"; displayName: string };
+}
+export interface BatchConfirmationExcluded { storeId: string; storeName: string; reason: string }
+export interface BatchConfirmation {
+  id: string;
+  environment: "sandbox" | "production";
+  issuedBy: string;
+  issuedAt: string;
+  expiresAt: string;
+  companyName: string;
+  bankAccountName: string;
+  expenseAccountName: string;
+  items: BatchConfirmationItem[];
+  /** Selected stores that will NOT be written, with the reason (nothing is written for them). */
+  excluded: BatchConfirmationExcluded[];
+  totalAmount: string;
+  newVendorCount: number;
 }
 
 export interface BatchNotification {
@@ -50,6 +89,9 @@ export interface CheckBatch {
   state: "running" | "complete";
   items: BatchItem[];
   notification: BatchNotification | null;
+  /** Set for one-click approval batches: the single-use confirmation they executed. */
+  kind?: "approved_checks" | "approve_and_queue";
+  confirmationId?: string | null;
 }
 
 export interface BatchEmail { to: string; subject: string; text: string }

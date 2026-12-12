@@ -28,6 +28,8 @@ export type Confirmation = {
 export type Candidate = {
   storeId: string; eventId: string | null; storeName: string; organizationName: string; closedAt: string | null;
   label: string | null; amount: string | null; payeeName: string | null; eligible: boolean; sourceHolds: Hold[]; review: Review | null;
+  /** Source draft hash (no staff edits); used to approve unstaged stores in one click. */
+  draftHash?: string | null;
   hubStore: { id: string; storeName: string } | null; hubStoreStatus: "linked" | "key_not_found" | "no_stable_key";
 };
 export type Overview = {

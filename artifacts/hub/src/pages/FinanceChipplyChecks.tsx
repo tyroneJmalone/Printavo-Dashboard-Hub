@@ -110,6 +110,11 @@ function ChecksBody() {
   const needsConfirm = !!data?.policy?.requireWriteConfirmation;
   const sandboxReady = !!data && data.sandbox.connected && !data.sandbox.reauthorizationRequired;
   const canWrite = !!data && data.writesEnabled && sandboxReady;
+  const approveBlockedReason = !data ? "Loading…"
+    : !sandboxReady ? `Connect ${isProd ? "the QuickBooks company" : "a QuickBooks sandbox company"} first.`
+      : !data.writesEnabled ? (data.writesDisabledReason ?? `${isProd ? "QuickBooks" : "Sandbox"} writes are off.`)
+        : !batchesOn ? `Batch approval is turned off${isProd ? " (CHIPPLY_CHECKS_PRODUCTION_BATCHES is not true)" : ""}. Approve stores one at a time from their details.`
+          : null;
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-6 space-y-5">
@@ -130,7 +135,7 @@ function ChecksBody() {
       </div>
 
       <ThisWeekCard rows={rows} isProd={isProd} loading={overview.isLoading || weekly.isLoading} error={overview.isError} weeklyError={weekly.isError}
-        latest={latest} onOpen={(r) => setSelected(r.key)} />
+        latest={latest} onOpen={(r) => setSelected(r.key)} approveBlockedReason={approveBlockedReason} />
 
       <NeedsAttention rows={rows} onOpen={(r) => setSelected(r.key)} />
       <RecentlyQueued candidates={data?.candidates ?? []} batches={batches.data?.batches ?? []} isProd={isProd} onOpen={(id) => setSelected(id)} />
@@ -153,10 +158,7 @@ function ChecksBody() {
             }} />
             {isProd && <ChipplyChecksSettings base={base} invalidateKey={KEY} />}
             {data && batchesOn && (
-              <ChipplyCheckBatches base={base} invalidateKey={KEY} canWrite={canWrite}
-                ready={data.candidates.flatMap(c => c.review && c.review.draft && c.review.approvedHash && !c.review.check
-                  && (c.review.state === "vendor_created" || (c.review.state === "approved" && c.review.vendorPlan.kind === "reuse"))
-                  ? [{ storeId: c.storeId, storeName: c.review.draft.storeName, amount: c.review.draft.amount, approvedHash: c.review.approvedHash }] : [])} />
+              <ChipplyCheckBatches base={base} invalidateKey={KEY} />
             )}
             {data && <AllCandidates candidates={data.candidates} onOpen={(id) => setSelected(id)} />}
             <IntakePanel intake={intake.data} loading={intake.isLoading} error={intake.isError} />

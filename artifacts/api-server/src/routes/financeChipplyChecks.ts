@@ -196,6 +196,14 @@ export function createFinanceChipplyChecksRouter(
   router.post(`${base}/batches`, requireCheckPermission(CHECK_BATCH_PERMISSION.submit), async (req, res) => {
     try { res.json(await (await makeService()).submitBatch(body(req), by(req))); } catch (e) { fail(res, e); }
   });
+  // One-click weekly approval: a fresh read-only summary first, then one confirmed
+  // execution (approve → new vendor if shown → Print Later check, per store).
+  router.post(`${base}/batches/approval`, requireCheckPermission(CHECK_BATCH_PERMISSION.submit), async (req, res) => {
+    try { res.json(await (await makeService()).prepareBatchApproval(body(req), by(req))); } catch (e) { fail(res, e); }
+  });
+  router.post(`${base}/batches/approval/confirm`, requireCheckPermission(CHECK_BATCH_PERMISSION.submit), async (req, res) => {
+    try { res.json(await (await makeService()).executeBatchApproval(body(req), by(req))); } catch (e) { fail(res, e); }
+  });
   // Account settings (registered before "/:storeId"). Choosing accounts is an approval action.
   router.get(`${base}/settings`, review, async (_req, res) => {
     try { res.json(await settingsApi().read()); } catch (e) { fail(res, e); }

@@ -22,6 +22,7 @@ const cand = (id: string) => structuredClone(SYNTHETIC_CANDIDATES.find(c => c.st
 
 function memoryStore(): ChecksStore & { reviews: Map<string, Review>; intents: Map<string, Intent>; batches: Map<string, CheckBatch> } {
   const reviews = new Map<string, Review>(); const intents = new Map<string, Intent>(); const batches = new Map<string, CheckBatch>();
+  const confirmations = new Map<string, any>();
   let chain: Promise<unknown> = Promise.resolve();
   return {
     reviews, intents, batches,
@@ -30,6 +31,8 @@ function memoryStore(): ChecksStore & { reviews: Map<string, Review>; intents: M
       batches.set(b.id, structuredClone(b)); return { claimed: true, batch: b };
     },
     async saveBatch(b) { batches.set(b.id, structuredClone(b)); },
+    async saveBatchConfirmation(c) { confirmations.set(c.id, structuredClone(c)); },
+    async takeBatchConfirmation(id) { const c = confirmations.get(id) ?? null; confirmations.delete(id); return c; },
     async getBatch(id) { return structuredClone(batches.get(id) ?? null); },
     async listBatches() { return [...batches.values()].map(b => structuredClone(b)); },
     async getReview(id) { return structuredClone(reviews.get(id) ?? null); },
@@ -96,7 +99,8 @@ function fakeProvider(): Fake {
   return p;
 }
 
-function setup(opts: { candidates?: ChipplyCheckCandidate[]; connected?: boolean; writes?: boolean; mailer?: BatchMailer; hubBaseUrl?: string } = {}) {
+function setup(opts: { candidates?: ChipplyCheckCandidate[]; connected?: boolean; writes?: boolean; mailer?: BatchMailer; hubBaseUrl?: string;
+  policy?: Parameters<typeof createChecksService>[0]["policy"]; now?: () => Date } = {}) {
   const provider = fakeProvider(); const store = memoryStore();
   const candidates = opts.candidates ?? structuredClone(SYNTHETIC_CANDIDATES);
   const connected = opts.connected ?? true;
@@ -105,8 +109,8 @@ function setup(opts: { candidates?: ChipplyCheckCandidate[]; connected?: boolean
     sandbox: { enabled: connected, connected, reauthorizationRequired: false, disabledReasons: [] },
     async provider() { return connected ? provider : null; },
   };
-  const svc = createChecksService({ source: createSyntheticSource({}, candidates), store, access, now: () => new Date("2026-12-04T15:00:00Z"),
-    mailer: opts.mailer, hubBaseUrl: opts.hubBaseUrl });
+  const svc = createChecksService({ source: createSyntheticSource({}, candidates), store, access, now: opts.now ?? (() => new Date("2026-12-04T15:00:00Z")),
+    mailer: opts.mailer, hubBaseUrl: opts.hubBaseUrl, policy: opts.policy });
   return { svc, provider, store, candidates };
 }
 
@@ -877,4 +881,118 @@ test("batch input validation and permissions", async () => {
     assert.equal(run(CHECK_BATCH_PERMISSION.submit, { role: "staff" }), 403);
     assert.equal(run(CHECK_BATCH_PERMISSION.submit, { role: "admin" }), 200);
   } finally { (CHECK_REVIEW_ROLES as Set<string>).delete("finance_reviewer"); }
+});
+
+// ---------- One-click weekly approval: one confirmation, then approve → vendor → check per store ----------
+function storeLike(id: string, n: number, name: string, total = "500.00") {
+  const c = { ...cand("syn-1001"), storeId: id, eventId: `9009${String(n).padStart(2, "0")}`, storeName: `Synthetic ${name} Store`, organizationName: `SYNTHETIC ${name}` };
+  c.report = { ...c.report!, fundraisingTotal: total, orgFees: [] };
+  c.notes = { ...c.notes!, payeeName: `SYNTHETIC ${name}`, printOnCheckName: `SYNTHETIC ${name}`,
+    mailingAddress: { line1: `${n} Example Ave`, line2: null, city: "Concord", state: "NH", postalCode: "03301" } };
+  return c;
+}
+const overviewHash = async (svc: ReturnType<typeof setup>["svc"], id: string) => (await svc.overview()).candidates.find(c => c.storeId === id)!.draftHash!;
+
+test("one-click approval: mixed batch — reuse, new vendor, changed, over limit, rejected, ambiguous; never retried", async () => {
+  const mailer = fakeMailer();
+  const cands = [cand("syn-1001"), storeLike("syn-2001", 1, "Eagles"), storeLike("syn-3001", 2, "Owls"), storeLike("syn-4001", 3, "Bears", "9000.00"),
+    storeLike("syn-5001", 4, "Wolves"), storeLike("syn-6001", 5, "Foxes")];
+  const { svc, provider, store } = setup({ candidates: cands, mailer, policy: { amountCeiling: "2500.00" } });
+  // syn-2001 already has an exact vendor in QuickBooks → reused.
+  const e = cands[1].notes!;
+  provider.vendors.push({ id: "77", displayName: e.payeeName!, printOnCheckName: e.printOnCheckName!, billAddr: e.mailingAddress!, active: true });
+  const ids = ["syn-1001", "syn-2001", "syn-3001", "syn-4001", "syn-5001", "syn-6001"];
+  const ov = await svc.overview();
+  const over = ov.candidates.find(c => c.storeId === "syn-4001")!;
+  assert.ok(over.sourceHolds.some(h => h.code === "over_ceiling"), "over the per-check limit is a hold, so the row is never selectable");
+  const items = await Promise.all(ids.map(async storeId => ({ storeId, draftHash: await overviewHash(svc, storeId) })));
+
+  const conf = await svc.prepareBatchApproval({ items }, "admin");
+  assert.match(conf.id, /^[a-f0-9]{32}$/);
+  assert.equal(conf.companyName, "Sandbox Company_US_1");
+  assert.equal(conf.bankAccountName, "Checking"); assert.equal(conf.expenseAccountName, "Miscellaneous");
+  assert.deepEqual(conf.items.map(i => [i.storeId, i.vendor.kind]), [["syn-1001", "create"], ["syn-2001", "reuse"], ["syn-3001", "create"], ["syn-5001", "create"], ["syn-6001", "create"]]);
+  assert.equal(conf.newVendorCount, 4);
+  assert.deepEqual(conf.excluded.map(x => x.storeId), ["syn-4001"]);
+  assert.match(conf.excluded[0].reason, /per-check limit/);
+  assert.equal(conf.totalAmount, "3175.00");
+  assert.equal(provider.creates.vendor + provider.creates.check, 0, "preparing the confirmation writes nothing");
+  assert.equal(store.reviews.size, 0, "preparing does not even stage");
+
+  // syn-3001 changes after review; syn-5001 is rejected; syn-6001 is ambiguous (created but unconfirmed).
+  cands[2].report!.fundraisingTotal = "510.00";
+  const orig = provider.createCheck.bind(provider);
+  provider.createCheck = async (input, rid) => {
+    if (input.privateNote?.includes(paymentMarker("syn-5001"))) provider.failNextCheck = "rejected";
+    if (input.privateNote?.includes(paymentMarker("syn-6001"))) provider.failNextCheck = "uncertain_but_created";
+    return orig(input, rid);
+  };
+  const b = await svc.executeBatchApproval({ requestId: RID(20), confirmationId: conf.id }, "admin");
+  assert.equal(b.state, "complete"); assert.equal(b.kind, "approve_and_queue");
+  const st = Object.fromEntries(b.items.map(i => [i.storeId, i]));
+  assert.equal(st["syn-1001"].status, "queued"); assert.equal(st["syn-1001"].vendorCreated, true); assert.equal(st["syn-1001"].verifiedAmount, "1175.00");
+  assert.equal(st["syn-2001"].status, "queued"); assert.equal(st["syn-2001"].vendorCreated, false); assert.equal(st["syn-2001"].vendorId, "77");
+  assert.equal(st["syn-3001"].status, "held"); assert.match(st["syn-3001"].detail, /Nothing was written/);
+  assert.equal(st["syn-4001"].status, "held"); assert.match(st["syn-4001"].detail, /Skipped before confirmation/);
+  assert.equal(st["syn-5001"].status, "failed");
+  assert.equal(st["syn-6001"].status, "unconfirmed"); assert.equal(st["syn-6001"].checkId, null);
+  assert.equal(provider.creates.vendor, 3, "new vendors for 1001, 5001, 6001 only — none for the changed draft");
+  assert.equal(provider.creates.check, 4, "one attempt each for 1001, 2001, 5001, 6001");
+  assert.equal(store.reviews.get("syn-3001")!.state, "draft", "the changed draft was re-staged but never approved or written");
+  assert.equal(store.reviews.get("syn-6001")!.state, "uncertain");
+  assert.equal(mailer.sent.length, 1);
+  assert.match(mailer.sent[0].email.text, /Queued in QuickBooks \(confirmed\): 2 checks, total \$1,675\.00/);
+  assert.match(mailer.sent[0].email.text, /Held \(not submitted\): 2/);
+  assert.ok(!/Synthetic|SYNTHETIC|Example/.test(mailer.sent[0].email.text + mailer.sent[0].email.subject));
+
+  // A repeated request returns the same batch and writes nothing more.
+  const again = await svc.executeBatchApproval({ requestId: RID(20), confirmationId: conf.id }, "admin");
+  assert.equal(again.id, b.id); assert.equal(provider.creates.check, 4); assert.equal(mailer.sent.length, 1);
+  // The confirmation works once.
+  await assert.rejects(svc.executeBatchApproval({ requestId: RID(21), confirmationId: conf.id }, "admin"), /already used/);
+  // The ambiguous store is never offered again until reconciled.
+  const next = await svc.prepareBatchApproval({ items: [{ storeId: "syn-6001", draftHash: items[5].draftHash }] }, "admin");
+  assert.equal(next.items.length, 0); assert.match(next.excluded[0].reason, /Reconcile/);
+  assert.equal(provider.creates.check, 4);
+});
+
+test("one-click approval: confirmation expires, is bound to the admin, and stale live values stop the write", async () => {
+  let t = new Date("2026-12-04T15:00:00Z");
+  const { svc, provider } = setup({ now: () => t });
+  const h = await overviewHash(svc, "syn-1001");
+  const c1 = await svc.prepareBatchApproval({ items: [{ storeId: "syn-1001", draftHash: h }] }, "admin");
+  t = new Date(t.getTime() + 11 * 60_000);
+  await assert.rejects(svc.executeBatchApproval({ requestId: RID(30), confirmationId: c1.id }, "admin"), /expired/);
+  const c2 = await svc.prepareBatchApproval({ items: [{ storeId: "syn-1001", draftHash: h }] }, "admin");
+  await assert.rejects(svc.executeBatchApproval({ requestId: RID(31), confirmationId: c2.id }, "someone-else"), /another admin/);
+  // The bank account is renamed after confirmation: approval may happen, but no vendor or check is written.
+  const c3 = await svc.prepareBatchApproval({ items: [{ storeId: "syn-1001", draftHash: h }] }, "admin");
+  const companyName = provider.companyName;
+  provider.companyName = async () => "Another Company";
+  const b = await svc.executeBatchApproval({ requestId: RID(32), confirmationId: c3.id }, "admin");
+  provider.companyName = companyName;
+  assert.equal(b.items[0].status, "held"); assert.match(b.items[0].detail, /changed after the batch was confirmed/);
+  assert.equal(provider.creates.vendor + provider.creates.check, 0);
+  // Input validation.
+  await assert.rejects(svc.prepareBatchApproval({ items: [] }, "admin"), /Choose 1/);
+  await assert.rejects(svc.prepareBatchApproval({ items: [{ storeId: "syn-1001" }] }, "admin"), /reviewed draft hash/);
+  await assert.rejects(svc.executeBatchApproval({ requestId: RID(33) }, "admin"), /Confirm the batch/);
+  // Batches switched off (the production default) refuse the approval outright.
+  const off = setup({ policy: { batchesEnabled: false } });
+  await assert.rejects(off.svc.prepareBatchApproval({ items: [{ storeId: "syn-1001", draftHash: h }] }, "admin"), /turned off/);
+});
+
+test("one-click approval: an already-approved draft continues from its approval; single-store approval still works", async () => {
+  const { svc, provider } = setup({ candidates: twoStoreCandidates() });
+  const s = await svc.stage("syn-1001", "admin");
+  await svc.approve("syn-1001", s.draftHash!, "admin");
+  const conf = await svc.prepareBatchApproval({ items: [{ storeId: "syn-1001", draftHash: s.draftHash! }] }, "admin");
+  assert.equal(conf.items[0].vendor.kind, "create");
+  const b = await svc.executeBatchApproval({ requestId: RID(40), confirmationId: conf.id }, "admin");
+  assert.equal(b.items[0].status, "queued");
+  // The other store still goes through the drawer, step by step.
+  const h2 = await approveWithVendor(svc, "syn-2001");
+  const r = await svc.createCheck("syn-2001", h2, "admin");
+  assert.equal(r.state, "check_created");
+  assert.equal(provider.creates.check, 2);
 });
