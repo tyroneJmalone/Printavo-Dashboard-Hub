@@ -23,7 +23,12 @@ export function parsePrintNodeStates(raw: unknown, ids: string[], now: Date): Ma
       terminal: ["done", "error", "expired"].includes(item.state),
     };
     const previous = result.get(id);
-    if (!previous || observation.observedAt >= previous.observedAt) result.set(id, observation);
+    // Live histories record the final in_progress and done/error with the
+    // SAME timestamp; never let array order hide a terminal outcome.
+    if (!previous || observation.observedAt > previous.observedAt ||
+      (observation.observedAt === previous.observedAt && (observation.terminal || !previous.terminal))) {
+      result.set(id, observation);
+    }
   }
   return result;
 }

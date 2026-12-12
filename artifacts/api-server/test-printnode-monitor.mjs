@@ -18,6 +18,12 @@ const entry = (status, time=now.toISOString(), id=123) => ({ printJobId:id,state
 assert.equal(parsePrintNodeStates([[entry("new","2026-01-01T00:00:00Z"),entry("done")]],["123"],now).get("123").state,"done");
 assert.equal(parsePrintNodeStates([[entry("done"),entry("new","2026-01-01T00:00:00Z")]],["123"],now).get("123").state,"done");
 assert.equal(parsePrintNodeStates([[entry("error")]],["999"],now).size,0);
+// Shape observed on the live account: in_progress and error share one timestamp.
+const tie="2026-12-11T15:57:03.671Z";
+assert.equal(parsePrintNodeStates([[entry("in_progress",tie),entry("error",tie)]],["123"],now).get("123").state,"error");
+assert.equal(parsePrintNodeStates([[entry("error",tie),entry("in_progress",tie)]],["123"],now).get("123").state,"error");
+assert.equal(parsePrintNodeStates([[entry("done",tie),entry("in_progress",tie)]],["123"],now).get("123").terminal,true);
+assert.equal(parsePrintNodeStates([[entry("queued",tie,7),entry("queued",tie,7)],[entry("done",tie,8)]],["7","8"],now).get("7").state,"queued");
 assert.throws(()=>parsePrintNodeStates([entry("done")],["123"],now));
 assert.throws(()=>parsePrintNodeStates([[{state:"error"}]],["123"],now));
 assert.equal(printNodeProblem("done"),false);

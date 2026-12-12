@@ -71,7 +71,7 @@
 - [Auto-print schedule policy](auto-print-schedule-policy.md) — Eastern civil time, no missed-slot catch-up, and no repeated fall-back printing.
 - [Auto-print live freshness](auto-print-live-freshness.md) — source-status discovery bypasses recent sync depth; incomplete reads mean unknown matches, never cached fallback.
 - [Auto-print durable retries](auto-print-durable-retries.md) — pre-submit failures may retry; uncertain sends require reconciliation; recovery stages approval without printing.
-- [PrintNode monitoring](printnode-monitoring-policy.md) — downstream errors stay separate from accepted submissions; done is spooler delivery, never proof of paper output.
+- [PrintNode monitoring](printnode-monitoring-policy.md) — downstream errors separate from accepted submissions; live histories tie terminal + in_progress timestamps.
 - [AutoPrint summaries](autoprint-summary-policy.md) — approved 8 AM/2 PM Eastern emails; current invoice outcomes must distinguish skips, unresolved reviews and downstream errors.
 - [AutoPrint follow-up corrections](autoprint-followup-policy.md) — current-rule MERCH corrections never reprint; ambiguous holds resolve only via live verify + human ack.
 - [Auto-print alert cursors](autoprint-alert-cursor-policy.md) — late commits require bounded reconciliation behind forward progress; delivery and checkpoints must commit atomically.
