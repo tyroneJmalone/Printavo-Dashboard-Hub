@@ -12,14 +12,14 @@ logical_id = "779132e0-0a35-4616-acbc-0f49226109cd"
 id = "Y0PG3VFvOR639daF8l3fw"
 uri = "file://exports/printavo-hub-plan-status.pdf"
 type = "pdf"
-title = "Printavo Hub — Detailed Plan, Status & Roadmap (PDF)"
-description = "Expanded 11-page canonical status report with specific testing instructions, Tyler decisions, external dependencies, operational readiness checks, module-by-module status, current tasks, and roadmap."
+title = "Printavo Hub — Plan, Status & Roadmap (Dec 12, 2026)"
+description = "Canonical owner status report: current status and next steps for every module, based on production counts from Dec 12."
 logical_id = "20719e8c-2734-4973-aa38-4481a8755d81"
-content_hash = "sha256:b4d3d06945ae32d3d80cefe1155e7a2fc710dc8136f029480156c5e1be6be980"
-size = 308694
-mtime_ms = 1788921986602
-storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:a090a2b7-f09c-43de-96c8-04df19d90af9/20719e8c-2734-4973-aa38-4481a8755d81/9ae0efa1-6882-431d-a910-98d3190c0b30"
-storage_version_token = "1788921993754022"
+content_hash = "sha256:0b0fb09783429d4de02306a2bc0e64393c0ac78ae2a6363ef18e5121328bfeda"
+size = 362531
+mtime_ms = 1797129654992
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:a090a2b7-f09c-43de-96c8-04df19d90af9/20719e8c-2734-4973-aa38-4481a8755d81/410c4d64-a0b4-47cd-81f1-fdaead27b3dd"
+storage_version_token = "1797129694871765"
 content_type = "application/pdf"
 
 [[outputs]]

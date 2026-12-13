@@ -1,6 +1,6 @@
 # Printavo Hub — Status & Roadmap Review
 
-_Updated Aug 7, 2026. A living snapshot for choosing next steps. Detailed reasoning behind each idea lives in `docs/insights-log.md`._
+_Updated Aug 7, 2026. For current statuses, see the canonical owner status report `exports/printavo-hub-plan-status.html` (updated Dec 12, 2026). This file is an older snapshot for choosing next steps. Detailed reasoning behind each idea lives in `docs/insights-log.md`._
 
 ---
 

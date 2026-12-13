@@ -6,6 +6,18 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 12 — Status report refreshed: what changed since September 8, and what is next
+- **Request (Tyler):** review the status report and the progress since the last report, then update it with detailed module statuses and next steps.
+- **Housekeeping:** the report file had been saved as 256 identical copies of itself. It is now a single copy, with the same layout and style.
+- **How statuses were checked:** "in production" figures are read-only counts from the published Hub's database on Dec 12. A table existing in production shows the feature was published, not that staff accepted it.
+- **Main findings:**
+  - **Live and carrying real volume:** AutoPrint (2,988 jobs; 63 printed and 285 routine skips in the last 7 days; 15 failures in the 2 PM Dec 12 summary), Purchasing (24 Hub POs, 100 imported outside orders), correspondence (38,655 messages), SepScope (112 jobs), and Chipply close-email import (147 stores, 70 emails processed). The published Hub has been connected to the real QuickBooks file since Dec 5; check writes are still off.
+  - **Finished but not published:** the weekly Chipply check cycle and simpler page, PO pull-by-number and older-invoice refresh, vendor-import history, the Quote Intake queues and Mint Ask. Production has 124 tables; development has 132.
+  - **Published but unused:** 0 reorder requests, 0 sales check-ins, 0 brand sheets, 0 voice profiles, and 6 Knowledge Base entries (latest Aug 30).
+  - **Ownership gaps:** automatic task sync is switched on only in development, but development background jobs are paused, so it is not running anywhere (newest production task link Oct 10). Mint Bucks is still in test-email mode and polled by the standalone app.
+- **Recommended next steps (proposal, not decisions):** publish the backlog and verify the new tables; complete the GCCSA Fall '26 first check; reduce AutoPrint failures; adopt, simplify or hide each unused module; settle the single-owner switches; finish offsite backups.
+- **Decisions still needed from Tyler:** the publish, GCCSA readiness, task-sync owner, Mint Bucks ownership, whether to run the AI backtest scoring, when Quote Intake runs in production, and confirming the Intuit answers so that follow-up can close.
+
 ### Dec 12 — Mint Ask: confirmation emails to both people, and the Mint brand book applied
 
 - **Request (Tyler):** "Update the branding according to the attached guidelines. Also a response should generate an email to both parties, requester and responder."
