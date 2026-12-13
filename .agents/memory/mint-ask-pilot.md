@@ -13,3 +13,4 @@ description: Safety rules for the dev-only customer-question email pilot (one-sh
 **How to apply:** any move toward real customers needs the page on the published site, real-order linking, and its own approval.
 - Confirmation rounds: never round-trip Postgres timestamptz cursors through JS Date (µs→ms truncation made old answers look new; sent duplicate pairs every tick). Claim on the round number and copy the timestamp in SQL.
 - Branding follows the Apr 2026 Mint Brand Book (tokens in one brand file); 15th-anniversary logo is only valid through April 2027, so swap to the primary logo after that.
+- Missive "accepted" (draft send:true → 2xx) is NOT delivery. Dec 12 2026: it@ sends sat undelivered (delivered_at null) and Missive retried every ~20 min, resurfacing them as "Draft" in Tyler's inbox. Check GET /v1/messages/{draftId} delivered_at; DELETE /v1/drafts/{id} stops the retries.
