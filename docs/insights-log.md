@@ -6,6 +6,15 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 13 — Why the automations can't load a store's Chipply report yet (Tyler: "why can't the automations we have set up run step 1?")
+- **Question:** after republishing, Tyler asked why the existing automations can't do the first real-check step themselves, which is getting the store's SalesReport/Data Export figures into the store record.
+- **Answer: partly, but not end to end yet.** Three separate gaps:
+  1. **The close-email import only has the email's numbers.** It created GCCSA Fall '26 automatically, but the "Web Store Closed" email has no organization fee and no payee. A close-email amount is never used as a payout, so the check holds.
+  2. **The Chipply browser automation stops one click short of the file.** Tyler approved it step by step: sign in, search, open the store, open Fundraising. The Data Export → export icon → "All Results" download was never built. Live runs only counted the Export/Download buttons so that step could be designed from a real page.
+  3. **The browser automation is development-only and only reads.** It never writes into Sales → Chipply Stores, and it is switched off in the published Hub. GCCSA exists only in the published Hub, so the browser can't reach the record the check is built from.
+- **What closing the gap would take:** (a) build the "All Results" download as its own approved step; (b) let a verified read (exact Sales ID, "Complete", fundraising totals that add up) update the store's report figures and the "PROFIT CHECK:" payee, the same way a manual import does; (c) allow it to run in the published Hub, which needs Tyler's saved Chipply sign-in there and a decision on manual-per-store versus the Wednesday run. Every step stays read-only on Chipply. Money writes to QuickBooks stay behind the writes switch and admin approval.
+- **For now:** download the file by hand and import it. That takes about 2 minutes per store.
+
 ### Dec 12 — Why Mint Ask emails from it@ never arrived
 - **What Tyler found:** Missive has two it@mintprintworks.com accounts. One is the disconnected old Bluehost account, kept so its history stays searchable. The other is the live Google Workspace account, marked with ":)".
 - **Likely cause:** when the Hub sends through Missive's API, it can only name the sender address. Missive's API has no way to choose between two accounts with the same address. A send that went to the dead Bluehost account would look exactly like what we saw: Missive accepted the email, then kept retrying it and never delivered it.
