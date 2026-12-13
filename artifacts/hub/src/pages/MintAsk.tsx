@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
+import { SenderSettings } from "@/components/mintAsk/SenderSettings";
 
 /**
  * Mint Ask pilot — development only, admin only, synthetic data only.
@@ -21,7 +22,7 @@ import { useToast } from "@/hooks/use-toast";
 interface AdminRecord {
   id: string; reference: string; createdBy: string; createdAt: string; expiresAt: string; expired: boolean;
   sample: { contactName: string; organization: string; orderTitle: string; quantity: number; garment: string };
-  send: { state: "claimed" | "sent" | "failed" | "unconfirmed" | null; to: string | null; subject: string | null; detail: string | null; sentAt: string | null };
+  send: { state: "claimed" | "sent" | "failed" | "unconfirmed" | null; to: string | null; from: string | null; subject: string | null; detail: string | null; sentAt: string | null; delivery: "delivered" | "pending" | "unknown" | null; deliveryDetail: string | null; deliveryCheckedAt: string | null };
   answers: Array<{ questionKey: string; value: string; confirmedAt: string; current: boolean; source: string }>;
   replies: Array<{ id: string; fromAddress: string | null; receivedAt: string; excerpt: string; state: string; detail: string | null; extraction: Record<string, ExtractedAnswer | undefined> }>;
   repliesCheckedAt: string | null;
@@ -52,10 +53,15 @@ const label = (key: string, v: string) => key === "in_hand_date"
   : VALUE_LABEL[v] ?? v;
 const when = (iso: string) => new Date(iso).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const SEND_LABEL: Record<string, { text: string; cls: string }> = {
-  sent: { text: "Test email sent", cls: "bg-emerald-500/10 text-emerald-300 border-emerald-500/30" },
+  sent: { text: "Missive accepted the email", cls: "bg-emerald-500/10 text-emerald-300 border-emerald-500/30" },
   claimed: { text: "Sending…", cls: "bg-slate-700/40 text-slate-300 border-slate-600" },
   failed: { text: "Send refused (nothing sent)", cls: "bg-red-500/10 text-red-300 border-red-500/30" },
   unconfirmed: { text: "Send unconfirmed: check the inbox", cls: "bg-amber-500/10 text-amber-300 border-amber-500/30" },
+};
+const DELIVERY_LABEL: Record<string, { text: string; cls: string }> = {
+  delivered: { text: "Missive sent it", cls: "bg-emerald-500/10 text-emerald-300 border-emerald-500/30" },
+  pending: { text: "Not sent yet: still waiting in Missive", cls: "bg-amber-500/10 text-amber-300 border-amber-500/30" },
+  unknown: { text: "Delivery not confirmed", cls: "bg-amber-500/10 text-amber-300 border-amber-500/30" },
 };
 const errText = (e: unknown) => (e as { data?: { error?: string; detail?: string } })?.data?.error ?? (e as { data?: { detail?: string } })?.data?.detail ?? (e instanceof Error ? e.message : "Request failed");
 
@@ -93,6 +99,12 @@ export default function MintAsk() {
     onSuccess: (d) => { cache.setQueryData(KEY, (old: { records: AdminRecord[]; sender: string; recipient: string } | undefined) => old ? { ...old, records: d.records } : old); toast({ title: "Checked for replies" }); },
     onError: (e) => toast({ title: "Reply check failed", description: errText(e), variant: "destructive" }),
   });
+  const delivery = useMutation({
+    mutationFn: (id: string) => customFetch<{ state: string; detail: string }>(`${base}/requests/${id}/delivery`, { method: "POST" }),
+    onSuccess: (d) => toast({ title: DELIVERY_LABEL[d.state]?.text ?? "Checked", description: d.detail }),
+    onError: (e) => toast({ title: "Delivery check failed", description: errText(e), variant: "destructive" }),
+    onSettled: () => cache.invalidateQueries({ queryKey: KEY }),
+  });
   const review = useMutation({
     mutationFn: (v: { replyId: string; questionKey: string; action: "accept" | "dismiss" }) =>
       customFetch(`${base}/replies/${v.replyId}/review`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ questionKey: v.questionKey, action: v.action }) }),
@@ -129,6 +141,8 @@ export default function MintAsk() {
             </Button>
           </div>
         </div>
+
+        <SenderSettings onSaved={() => cache.invalidateQueries({ queryKey: KEY })} />
 
         {q.isLoading ? <div className="flex items-center text-slate-400 text-sm"><Loader2 size={16} className="animate-spin mr-2" /> Loading…</div>
           : q.isError ? <p className="text-sm text-red-300">Could not load test records.</p>
@@ -230,7 +244,9 @@ export default function MintAsk() {
                 {sendLabel && (
                   <div className="text-xs space-y-0.5">
                     <span className={`inline-block border rounded px-2 py-0.5 font-semibold ${sendLabel.cls}`}>{sendLabel.text}</span>
-                    {r.send.subject && <p className="text-slate-400">“{r.send.subject}” → {r.send.to}{r.send.sentAt ? ` · ${when(r.send.sentAt)}` : ""}</p>}
+                    {r.send.delivery && DELIVERY_LABEL[r.send.delivery] && <span className={`inline-block border rounded px-2 py-0.5 font-semibold ml-1.5 ${DELIVERY_LABEL[r.send.delivery].cls}`}>{DELIVERY_LABEL[r.send.delivery].text}</span>}
+                    {r.send.subject && <p className="text-slate-400">“{r.send.subject}” {r.send.from ? `from ${r.send.from} ` : ""}→ {r.send.to}{r.send.sentAt ? ` · ${when(r.send.sentAt)}` : ""}</p>}
+                    {r.send.deliveryDetail && <p className="text-slate-500">{r.send.deliveryDetail}{r.send.deliveryCheckedAt ? ` (checked ${when(r.send.deliveryCheckedAt)})` : ""}</p>}
                     {r.send.state !== "sent" && r.send.detail && <p className="text-slate-500">{r.send.detail}</p>}
                   </div>
                 )}
@@ -247,6 +263,11 @@ export default function MintAsk() {
                   <Button size="sm" variant="outline" onClick={() => showPreview.mutate(r.id)} disabled={showPreview.isPending} className="border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white">
                     <Mail size={14} className="mr-1.5" /> Preview email
                   </Button>
+                  {r.send.state === "sent" && r.send.delivery !== "delivered" && (
+                    <Button size="sm" variant="outline" onClick={() => delivery.mutate(r.id)} disabled={delivery.isPending} className="border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white">
+                      {delivery.isPending ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <RefreshCcw size={14} className="mr-1.5" />} Check delivery
+                    </Button>
+                  )}
                   {!r.send.state && (
                     <Button size="sm" variant="outline" onClick={() => rotate.mutate(r.id)} disabled={rotate.isPending} className="border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white">
                       <Link2 size={14} className="mr-1.5" /> {link ? "Issue new link" : "Show a response link"}

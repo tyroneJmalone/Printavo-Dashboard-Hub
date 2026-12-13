@@ -5,7 +5,7 @@ import { missiveGet } from "../missive/client";
 import { htmlToText } from "../emailActivity/gmail";
 import { logger } from "../logger";
 import { applyAnswers } from "./service";
-import { TEST_SENDER } from "./send";
+import { getMintAskSender } from "./sender";
 import {
   COLOR_OPTIONS, NAMES_OPTIONS, QUESTION_KEYS, QUESTION_TITLE, dateBounds, easternToday, formatDate, parseAnswer, type QuestionKey,
 } from "./questions";
@@ -125,10 +125,10 @@ async function processMessage(requestId: string, msg: MissiveMessage): Promise<v
 }
 
 /** Look for new replies on one sent record. */
-export async function checkRepliesFor(requestId: string, conversationId: string): Promise<void> {
+export async function checkRepliesFor(requestId: string, conversationId: string, sentFrom: string | null): Promise<void> {
   await db.update(mintAskRequestsTable).set({ repliesCheckedAt: new Date() }).where(eq(mintAskRequestsTable.id, requestId));
   const res = await missiveGet<{ messages: MissiveMessage[] }>(`/v1/conversations/${encodeURIComponent(conversationId)}/messages?limit=10`);
-  const sender = TEST_SENDER.address.toLowerCase();
+  const sender = (sentFrom ?? (await getMintAskSender()).address).toLowerCase();
   const inbound = (res.messages ?? [])
     // A reply is a message sent TO the asking address. Forwards and other
     // messages in the thread (e.g. forwarding the email elsewhere) are not answers.
@@ -152,7 +152,7 @@ export async function checkDueReplies(force = false): Promise<void> {
     ));
     for (const r of due) {
       if (r.expiresAt.getTime() <= Date.now()) continue;
-      try { await checkRepliesFor(r.id, r.missiveConversationId!); } catch (err) { logger.warn({ err, id: r.id }, "mint ask reply check failed"); }
+      try { await checkRepliesFor(r.id, r.missiveConversationId!, r.sendFrom); } catch (err) { logger.warn({ err, id: r.id }, "mint ask reply check failed"); }
     }
   } finally {
     inFlight = false;

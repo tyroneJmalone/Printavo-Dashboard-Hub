@@ -1,7 +1,8 @@
 import { Router, type IRouter, type Response } from "express";
 import { requireAdmin } from "../middlewares/requireStaff";
 import { MintAskError, createTestRequest, getRequest, listForAdmin, rotateLink } from "../lib/mintAsk/service";
-import { TEST_RECIPIENT, TEST_SENDER, responseUrl, sendTestEmail } from "../lib/mintAsk/send";
+import { TEST_RECIPIENT, checkDelivery, responseUrl, sendTestEmail } from "../lib/mintAsk/send";
+import { getMintAskSender, setMintAskSender } from "../lib/mintAsk/sender";
 import { buildEmail } from "../lib/mintAsk/emailHtml";
 import { QUESTION_KEYS, type QuestionKey, type SampleOrder } from "../lib/mintAsk/questions";
 import { checkDueReplies, reviewReplyAnswer } from "../lib/mintAsk/replies";
@@ -34,7 +35,8 @@ router.get("/mint-ask/admin/requests", async (req, res) => {
     // Throttled (≤ once a minute per record) read of customer replies in Missive.
     await checkDueReplies(req.query.checkReplies === "1").catch((err) => req.log.warn({ err }, "mint ask reply check failed"));
     ensureMintAskWatcher();
-    res.json({ records: await listForAdmin(), sender: TEST_SENDER.address, recipient: TEST_RECIPIENT });
+    const sender = await getMintAskSender();
+    res.json({ records: await listForAdmin(), sender: sender.address, senderName: sender.name, recipient: TEST_RECIPIENT });
   } catch (err) { fail(res, err, req.log.error.bind(req.log)); }
 });
 
@@ -61,7 +63,7 @@ router.get("/mint-ask/admin/requests/:id/email-preview", async (req, res) => {
     if (!r) { res.status(404).json({ error: "Not found" }); return; }
     const link = typeof req.query.link === "string" && req.query.link.startsWith(responseUrl("")) ? req.query.link : `${responseUrl("PREVIEW-LINK")}`;
     const { subject, html } = buildEmail({ link, sample: r.sample as SampleOrder, reference: r.reference, expiresAt: r.expiresAt });
-    res.json({ subject, html, from: TEST_SENDER.address, to: TEST_RECIPIENT });
+    res.json({ subject, html, from: r.sendFrom ?? (await getMintAskSender()).address, to: TEST_RECIPIENT });
   } catch (err) { fail(res, err, req.log.error.bind(req.log)); }
 });
 
@@ -73,6 +75,26 @@ router.post("/mint-ask/admin/requests/:id/send", async (req, res) => {
     req.log.info({ id: req.params.id, state: result.state }, "mint ask test email");
     res.status(result.state === "sent" ? 200 : 502).json(result);
   } catch (err) { fail(res, err, req.log.error.bind(req.log)); }
+});
+
+/** Mint Ask settings: the address emails are sent from. */
+router.get("/mint-ask/admin/settings", async (req, res) => {
+  try { res.json({ sender: await getMintAskSender() }); } catch (err) { fail(res, err, req.log.error.bind(req.log)); }
+});
+
+router.put("/mint-ask/admin/settings", async (req, res) => {
+  try {
+    const body = (req.body ?? {}) as { sender?: { address?: unknown; name?: unknown } };
+    const sender = await setMintAskSender(body.sender ?? {});
+    req.log.info({ sender: sender.address, by: req.staff?.email }, "mint ask sender changed");
+    res.json({ sender });
+  } catch (err) { fail(res, err, req.log.error.bind(req.log)); }
+});
+
+/** Ask Missive whether the accepted send actually went out. */
+router.post("/mint-ask/admin/requests/:id/delivery", async (req, res) => {
+  if (!UUID_RE.test(req.params.id)) { res.status(404).json({ error: "Not found" }); return; }
+  try { res.json(await checkDelivery(req.params.id)); } catch (err) { fail(res, err, req.log.error.bind(req.log)); }
 });
 
 router.post("/mint-ask/admin/replies/:id/review", async (req, res) => {

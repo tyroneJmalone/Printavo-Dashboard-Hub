@@ -76,6 +76,4 @@ email), so it cannot choose between them.
 
 **Why:** Mint Ask sends from it@ were "accepted" by Missive but retried forever
 and never delivered — consistent with Missive routing them to the dead account.
-**How to apply:** never assume an API send from it@ leaves via the live account;
-use an address with exactly one live account, or have Tyler stop the old
-account from sending as it@, and always confirm actual delivery.
+**How to apply:** Mint Ask sender is a setting (default info@, Tyler-chosen Dec 12); never default anything back to it@. "Missive accepted" is not delivery; check the sent message (Message-ID + delivered_at, no drafts left in the conversation).

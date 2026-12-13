@@ -101,7 +101,7 @@ export async function confirmAnswers(token: string, answers: Partial<Record<Ques
 export interface AdminRecord {
   id: string; reference: string; createdBy: string; createdAt: string; expiresAt: string; expired: boolean;
   sample: SampleOrder;
-  send: { state: string | null; to: string | null; subject: string | null; detail: string | null; sentAt: string | null };
+  send: { state: string | null; to: string | null; from: string | null; subject: string | null; detail: string | null; sentAt: string | null; delivery: string | null; deliveryDetail: string | null; deliveryCheckedAt: string | null };
   answers: Array<{ questionKey: string; value: string; confirmedAt: string; current: boolean; source: string }>;
   replies: Array<{ id: string; fromAddress: string | null; receivedAt: string; excerpt: string; state: string; detail: string | null; extraction: unknown }>;
   repliesCheckedAt: string | null;
@@ -124,7 +124,7 @@ export async function listForAdmin(limit = 25): Promise<AdminRecord[]> {
     id: r.id, reference: r.reference, createdBy: r.createdBy, createdAt: r.createdAt.toISOString(), expiresAt: r.expiresAt.toISOString(),
     expired: r.expiresAt.getTime() <= Date.now(),
     sample: r.sample as SampleOrder,
-    send: { state: r.sendState, to: r.sendTo, subject: r.sendSubject, detail: r.sendDetail, sentAt: r.sentAt?.toISOString() ?? null },
+    send: { state: r.sendState, to: r.sendTo, from: r.sendFrom, subject: r.sendSubject, detail: r.sendDetail, sentAt: r.sentAt?.toISOString() ?? null, delivery: r.deliveryState, deliveryDetail: r.deliveryDetail, deliveryCheckedAt: r.deliveryCheckedAt?.toISOString() ?? null },
     answers: answers.filter((a) => a.requestId === r.id).map((a) => ({ questionKey: a.questionKey, value: a.value, confirmedAt: a.confirmedAt.toISOString(), current: !a.supersededAt, source: a.source })),
     replies: replies.filter((x) => x.requestId === r.id).map((x) => ({ id: x.id, fromAddress: x.fromAddress, receivedAt: x.receivedAt.toISOString(), excerpt: x.excerpt, state: x.state, detail: x.detail, extraction: x.extraction })),
     repliesCheckedAt: r.repliesCheckedAt?.toISOString() ?? null,

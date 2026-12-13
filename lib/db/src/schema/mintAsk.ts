@@ -29,6 +29,12 @@ export const mintAskRequestsTable = pgTable(
     sendDetail: text("send_detail"),
     sentAt: timestamp("sent_at", { withTimezone: true }),
     missiveDraftId: text("missive_draft_id"),
+    /** Sender address used for this record's send (replies and confirmations stay on it). */
+    sendFrom: text("send_from"),
+    /** null | 'delivered' | 'pending' | 'unknown' — what Missive showed when the Hub last checked the sent message. */
+    deliveryState: text("delivery_state"),
+    deliveryDetail: text("delivery_detail"),
+    deliveryCheckedAt: timestamp("delivery_checked_at", { withTimezone: true }),
     /** Missive conversation of the sent test email — where customer replies arrive. */
     missiveConversationId: text("missive_conversation_id"),
     repliesCheckedAt: timestamp("replies_checked_at", { withTimezone: true }),

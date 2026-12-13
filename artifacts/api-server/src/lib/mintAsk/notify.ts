@@ -5,7 +5,8 @@ import { logger } from "../logger";
 import { publicBaseUrl } from "../publicUrl";
 import { QUESTION_KEYS, type QuestionKey, type SampleOrder } from "./questions";
 import { requesterEmail, responderEmail, type CurrentAnswers } from "./notifyEmail";
-import { TEST_RECIPIENT, TEST_SENDER } from "./send";
+import { TEST_RECIPIENT } from "./send";
+import { getMintAskSender, type Sender } from "./sender";
 import { checkDueReplies } from "./replies";
 
 /**
@@ -93,16 +94,19 @@ async function sendRound(requestId: string, prevThrough: Date | null, prevRound:
   const [{ pending }] = (await db.select({ pending: sql<number>`count(*)::int` }).from(mintAskRepliesTable)
     .where(and(eq(mintAskRepliesTable.requestId, requestId), eq(mintAskRepliesTable.state, "needs_review")))) as [{ pending: number }];
   const sample = claimed.sample as SampleOrder;
+  // Stay on the address the original email came from, so the thread is consistent.
+  const current0 = await getMintAskSender();
+  const sender: Sender = claimed.sendFrom ? { address: claimed.sendFrom, name: current0.address === claimed.sendFrom ? current0.name : "Mint Printworks" } : current0;
 
   const responder = responderEmail({ sample, reference: claimed.reference, current, originalSubject: claimed.sendSubject ?? "Your order" });
-  await sendOne(requestId, claimed.notifyRound, "responder", responder.subject, responder.html, claimed.missiveConversationId, `Customer confirmation (pilot: sent to ${TEST_RECIPIENT})`);
+  await sendOne(requestId, claimed.notifyRound, "responder", responder.subject, responder.html, claimed.missiveConversationId, sender, `Customer confirmation (pilot: sent to ${TEST_RECIPIENT})`);
 
   const requester = requesterEmail({ sample, reference: claimed.reference, current, hubUrl: `${publicBaseUrl()}/mint-ask`, pendingReview: pending });
-  await sendOne(requestId, claimed.notifyRound, "requester", requester.subject, requester.html, null, `Staff copy for ${claimed.createdBy} (pilot: sent to ${TEST_RECIPIENT})`);
+  await sendOne(requestId, claimed.notifyRound, "requester", requester.subject, requester.html, null, sender, `Staff copy for ${claimed.createdBy} (pilot: sent to ${TEST_RECIPIENT})`);
   logger.info({ requestId, round: claimed.notifyRound, answered: QUESTION_KEYS.filter((k) => current[k]).length }, "mint ask confirmations sent");
 }
 
-async function sendOne(requestId: string, round: number, audience: "responder" | "requester", subject: string, html: string, conversationId: string | null, note: string): Promise<void> {
+async function sendOne(requestId: string, round: number, audience: "responder" | "requester", subject: string, html: string, conversationId: string | null, sender: Sender, note: string): Promise<void> {
   const [row] = await db.insert(mintAskNotificationsTable).values({ requestId, round, audience, state: "claimed", sendTo: TEST_RECIPIENT, subject, detail: note })
     .onConflictDoNothing().returning();
   if (!row) return;
@@ -113,7 +117,7 @@ async function sendOne(requestId: string, round: number, audience: "responder" |
       drafts: {
         subject,
         body: html,
-        from_field: TEST_SENDER,
+        from_field: sender,
         to_fields: [{ address: TEST_RECIPIENT, name: "Tyler" }],
         // The customer copy replies in the original thread; the staff copy starts its own.
         ...(conversationId ? { conversation: conversationId } : {}),

@@ -14,6 +14,7 @@ A curated, dated log of explanations, insights, and decisions from our build cha
   2. Send Mint Ask from a different address that has only one live account in Missive. This is a small Hub change, but customers would see a different sender.
   3. Send directly through Google instead of Missive. This needs an extra Google Workspace "send mail" permission, and replies would no longer start in a Missive conversation.
 - **Either way:** the Hub will confirm actual delivery before counting a send, and the next test goes only to Tyler.
+- **Decision (Tyler, Dec 12):** send from info@ for now, and make the sender editable in Mint Ask settings. Done: info@ is the default, the address can be changed on the Mint Ask page, each record remembers the address it was sent from, and the Hub checks whether Missive actually sent each email.
 
 ### Dec 12 — Status report refreshed: what changed since September 8, and what is next
 - **Request (Tyler):** review the status report and the progress since the last report, then update it with detailed module statuses and next steps.
