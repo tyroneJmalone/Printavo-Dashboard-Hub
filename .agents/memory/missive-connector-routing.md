@@ -66,3 +66,16 @@ rather than substituting a compose link or requesting API credentials.
   with `message` at the TOP level (not nested under conversation). Signature:
   `X-Hook-Signature: sha256=<HMAC-hex of raw body>` — capture the raw body in
   the express.json verify hook or verification is impossible.
+## Duplicate it@ accounts (Dec 12, 2026)
+
+Missive holds TWO it@mintprintworks.com accounts: a disconnected old Bluehost
+account kept only for its history, and the live Google Workspace account
+(marked with ":)" in Missive). The drafts API selects the sender only by
+`from_field.address` (the `account` param is for custom channels/chat, not
+email), so it cannot choose between them.
+
+**Why:** Mint Ask sends from it@ were "accepted" by Missive but retried forever
+and never delivered — consistent with Missive routing them to the dead account.
+**How to apply:** never assume an API send from it@ leaves via the live account;
+use an address with exactly one live account, or have Tyler stop the old
+account from sending as it@, and always confirm actual delivery.

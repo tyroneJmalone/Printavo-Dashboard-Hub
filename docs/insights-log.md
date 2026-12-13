@@ -6,6 +6,15 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 12 — Why Mint Ask emails from it@ never arrived
+- **What Tyler found:** Missive has two it@mintprintworks.com accounts. One is the disconnected old Bluehost account, kept so its history stays searchable. The other is the live Google Workspace account, marked with ":)".
+- **Likely cause:** when the Hub sends through Missive's API, it can only name the sender address. Missive's API has no way to choose between two accounts with the same address. A send that went to the dead Bluehost account would look exactly like what we saw: Missive accepted the email, then kept retrying it and never delivered it.
+- **Options (proposal, not a decision):**
+  1. In Missive, stop the old Bluehost account from sending as it@, for example by removing its it@ sending alias or archiving the account. The history stays. This needs no code change, but Missive may not allow it for a disconnected account.
+  2. Send Mint Ask from a different address that has only one live account in Missive. This is a small Hub change, but customers would see a different sender.
+  3. Send directly through Google instead of Missive. This needs an extra Google Workspace "send mail" permission, and replies would no longer start in a Missive conversation.
+- **Either way:** the Hub will confirm actual delivery before counting a send, and the next test goes only to Tyler.
+
 ### Dec 12 — Status report refreshed: what changed since September 8, and what is next
 - **Request (Tyler):** review the status report and the progress since the last report, then update it with detailed module statuses and next steps.
 - **Housekeeping:** the report file had been saved as 256 identical copies of itself. It is now a single copy, with the same layout and style.
