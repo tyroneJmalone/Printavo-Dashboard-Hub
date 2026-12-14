@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "wouter";
 import { AppShell } from "@/components/layout/AppShell";
 import { DetailedStoreData } from "@/components/chipply/DetailedData";
+import { DataExportMargins } from "@/components/chipply/DataExportMargins";
 import { SummaryPanel, summaryStoreKey } from "@/components/chipply/SummaryImport";
 import { StoreCheckCycle } from "@/components/chipply/StoreCheckCycle";
 import { StoreCheckHolds } from "@/components/chipply/StoreCheckHolds";
@@ -878,11 +879,13 @@ export default function ChipplyStoreDetail() {
           </div>
         </div>
 
+        <DataExportMargins storeId={id} />
+
         <div id="section-margins" className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-3 flex-wrap">
             <h2 className="text-sm font-bold text-white flex items-center gap-2">
               <FileSpreadsheet size={15} className="text-[#059669]" />
-              Margin report (per style)
+              Chipply Margin Report (optional upload)
               <span className="text-xs text-slate-500 font-normal">
                 {marginPreview
                   ? `${marginPreview.length} parsed — not saved yet`
@@ -967,8 +970,8 @@ export default function ChipplyStoreDetail() {
             if (rows.length === 0) {
               return (
                 <p className="px-4 py-8 text-sm text-slate-500 text-center">
-                  Upload this store's Margin Report CSV from Chipply to see
-                  per-style sales, cost and profit.
+                  Optional. Margins above come from the Data Export; upload
+                  Chipply's own Margin Report only if you want its figures for comparison.
                 </p>
               );
             }

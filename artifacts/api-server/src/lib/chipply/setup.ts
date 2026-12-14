@@ -11,10 +11,13 @@ export interface SetupProgress {
 /** Confirmation is evidence-bound; visiting a step never verifies business data. */
 export function effectiveProgress(saved: SetupProgress | undefined, evidenceKey: string) {
   const stale = !!saved && saved.evidenceKey !== evidenceKey;
+  // The guide had 9 steps until the Margin Report step (8) was removed (Dec 14, 2026); the old final
+  // step 9 is now step 8. Old step 8 had no confirmation, so mapping a saved 9 to 8 is unambiguous.
+  const confirmed = [...new Set((saved?.confirmedSteps ?? []).map(n => (n === 9 ? 8 : n)))].sort((a, b) => a - b);
   return {
-    currentStep: saved?.currentStep ?? 1,
+    currentStep: Math.min(saved?.currentStep ?? 1, 8),
     version: saved?.version ?? 0,
-    confirmedSteps: stale ? [] : saved?.confirmedSteps ?? [],
+    confirmedSteps: stale ? [] : confirmed,
     marginSkipped: saved?.marginSkipped ?? false,
     notes: saved?.notes ?? "",
     updatedAt: saved?.updatedAt ?? null,

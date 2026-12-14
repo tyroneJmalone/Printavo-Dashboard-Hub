@@ -8,7 +8,7 @@ const path = "/chipply/stores/:id/setup";
 const request = z.object({
   version: z.number().int().min(0),
   currentStep: z.number().int().min(1).max(9),
-  confirmedSteps: z.array(z.number().int().min(1).max(9)).max(9).refine(a => new Set(a).size === a.length),
+  confirmedSteps: z.array(z.number().int().min(1).max(8)).max(8).refine(a => new Set(a).size === a.length),
   marginSkipped: z.boolean(), notes: z.string().max(4000),
   evidenceKey: z.string().regex(/^[a-f0-9]{64}$/),
 }).strict();

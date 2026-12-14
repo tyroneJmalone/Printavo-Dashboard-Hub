@@ -8,7 +8,7 @@ import { ImportReview, DetailedStoreData } from "@/components/chipply/DetailedDa
 import { SummaryPanel } from "@/components/chipply/SummaryImport";
 import { InvoiceCategories } from "@/components/chipply/InvoiceCategories";
 import { useChipplySetup, useSaveChipplySetup, isConflict, setupErrorMessage, chipplySetupKey, type ChipplySetup as Setup, type ChipplySetupUpdate } from "@/hooks/use-chipply-setup";
-import { STEPS, RESOLVED_OUTCOMES, REQUIRED_CONFIRMS, factsFor, factsOk, allFactsOk, priorConfirmed, canConfirm, stepSatisfied, isComplete, nextAttention, toggleConfirmed, syncNotes, unresolvedCount } from "@/lib/chipply-setup-logic";
+import { STEPS, FINAL_STEP, RESOLVED_OUTCOMES, REQUIRED_CONFIRMS, factsFor, factsOk, allFactsOk, priorConfirmed, canConfirm, stepSatisfied, isComplete, nextAttention, toggleConfirmed, syncNotes, unresolvedCount } from "@/lib/chipply-setup-logic";
 import { ArrowLeft, ArrowRight, Check, CircleDashed, Loader2, LogOut, RefreshCcw, ShieldCheck, UserCheck, AlertTriangle, ExternalLink, SkipForward, Compass } from "lucide-react";
 
 const OUTCOME_HELP: Record<string, string> = {
@@ -46,7 +46,7 @@ export default function ChipplySetupPage() {
     if (!s) return;
     if (init.current !== id) {
       init.current = id;
-      setView(Math.min(9, Math.max(1, s.currentStep)));
+      setView(Math.min(FINAL_STEP, Math.max(1, s.currentStep)));
       setNotes(s.notes);
     } else {
       setNotes((local) => syncNotes(local, lastServerNotes.current, s.notes));
@@ -139,11 +139,10 @@ export default function ChipplySetupPage() {
         <nav aria-label="Setup steps" className="rounded-xl border border-slate-800 bg-slate-900 p-2 h-fit">
           {STEPS.map((d) => {
             const sat = stepSatisfied(d.n, s);
-            const skipped = d.n === 8 && s.marginSkipped && !c.marginRowCount;
             return <button key={d.n} data-testid={`button-step-${d.n}`} disabled={blocked} onClick={() => go(d.n)} className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed ${view === d.n ? "bg-slate-800 text-white" : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"}`}>
               <span className={`grid place-items-center h-5 w-5 rounded-full text-[10px] font-bold shrink-0 ${sat ? "bg-[#059669] text-white" : "border border-slate-600 text-slate-400"}`}>{sat ? <Check size={11} /> : d.n}</span>
               <span className="flex-1 truncate">{d.short}</span>
-              {skipped ? <span className="text-[10px] text-slate-500">skipped</span> : d.optional && <span className="text-[10px] text-slate-500">optional</span>}
+              {d.optional && <span className="text-[10px] text-slate-500">optional</span>}
             </button>;
           })}
           <div className={`mt-2 rounded-lg px-2.5 py-2 text-xs ${complete ? "bg-emerald-950/50 text-emerald-200" : "bg-slate-800/60 text-slate-400"}`} data-testid="status-setup-complete">
@@ -153,7 +152,7 @@ export default function ChipplySetupPage() {
 
         <section className="rounded-xl border border-slate-800 bg-slate-900 p-5 space-y-4 min-w-0">
           <div className="flex flex-wrap items-start justify-between gap-2">
-            <div><p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">Step {view} of 9{def.optional ? " · optional" : ""}</p><h2 className="text-lg font-bold text-white">{def.title}</h2></div>
+            <div><p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">Step {view} of {FINAL_STEP}{def.optional ? " · optional" : ""}</p><h2 className="text-lg font-bold text-white">{def.title}</h2></div>
             {stepSatisfied(view, s) ? <Pill kind="hub"><Check size={10} />Done</Pill> : <Pill kind="open">Needs attention</Pill>}
           </div>
 
@@ -164,7 +163,7 @@ export default function ChipplySetupPage() {
 
           <StepBody n={view} s={s} id={id} invoices={storeQ.data?.invoices ?? []} invoicesLoading={storeQ.isLoading} eventId={storeQ.data?.store?.eventId ?? c.eventId}
             sync={sync} runSync={runSync} onImported={refreshAll} disabled={blocked} onLeave={leave} onBusyChange={setEmbedBusy}
-            skipMargins={() => persist({ marginSkipped: !s.marginSkipped })} />
+          />
 
           {def.confirm && <div className="rounded-lg border border-slate-700 bg-slate-800/50 p-3 flex flex-wrap items-center gap-3">
             {s.confirmedSteps.includes(view) ? <Pill kind="user"><UserCheck size={10} />Confirmed by user</Pill> : <Pill kind="open">Not confirmed</Pill>}
@@ -173,7 +172,7 @@ export default function ChipplySetupPage() {
               {s.confirmedSteps.includes(view) ? "Withdraw confirmation" : "Confirm"}
             </Button>
             {!s.confirmedSteps.includes(view) && !canConfirm(view, s) && <p className="w-full text-xs text-amber-300">
-              {view === 9 ? `Unlocks once every Hub fact is verified, margins are imported or skipped, and steps ${REQUIRED_CONFIRMS.filter((k) => !s.confirmedSteps.includes(k)).join(", ") || REQUIRED_CONFIRMS.join(", ")} are confirmed.` : "Unlocks once the Hub facts above are verified."}
+              {view === FINAL_STEP ? `Unlocks once every Hub fact is verified and steps ${REQUIRED_CONFIRMS.filter((k) => !s.confirmedSteps.includes(k)).join(", ") || REQUIRED_CONFIRMS.join(", ")} are confirmed.` : "Unlocks once the Hub facts above are verified."}
             </p>}
           </div>}
 
@@ -190,7 +189,7 @@ export default function ChipplySetupPage() {
             <Button data-testid="button-step-back" variant="outline" disabled={blocked || view === 1} onClick={() => go(view - 1)} className="border-slate-700 text-slate-300"><ArrowLeft size={14} className="mr-1.5" />Back</Button>
             <div className="flex flex-wrap gap-2">
               {next && <Button data-testid="button-next-attention" variant="outline" disabled={blocked} onClick={() => go(next.n)} className="border-slate-700 text-slate-300"><SkipForward size={14} className="mr-1.5" />Next needing attention: {next.short}</Button>}
-              {view < 9 && <Button data-testid="button-step-next" disabled={blocked} onClick={() => go(view + 1)} className="bg-[#059669] hover:bg-[#047857] text-white">Next<ArrowRight size={14} className="ml-1.5" /></Button>}
+              {view < FINAL_STEP && <Button data-testid="button-step-next" disabled={blocked} onClick={() => go(view + 1)} className="bg-[#059669] hover:bg-[#047857] text-white">Next<ArrowRight size={14} className="ml-1.5" /></Button>}
             </div>
           </footer>
           <p className="text-[11px] text-slate-500">Next only moves you along. Steps are done when Hub verifies the facts and, where asked, a person confirms.</p>
@@ -204,10 +203,10 @@ function DeepLink({ to, testId, disabled, onLeave, children }: { to: string; tes
   return <button type="button" data-testid={testId} disabled={disabled} onClick={() => onLeave(to)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:border-[#059669] disabled:opacity-50 disabled:cursor-not-allowed">{children}<ExternalLink size={12} className="text-slate-500" /></button>;
 }
 
-function StepBody({ n, s, id, invoices, invoicesLoading, eventId, sync, runSync, onImported, disabled, onLeave, onBusyChange, skipMargins }: {
+function StepBody({ n, s, id, invoices, invoicesLoading, eventId, sync, runSync, onImported, disabled, onLeave, onBusyChange }: {
   n: number; s: Setup; id: string; invoices: ChipplyLinkedInvoice[]; invoicesLoading: boolean; eventId: string | null;
   sync: { busy: boolean; msg: string | null }; runSync: () => void; onImported: () => void;
-  disabled: boolean; onLeave: (to: string) => void; onBusyChange: (busy: boolean) => void; skipMargins: () => void;
+  disabled: boolean; onLeave: (to: string) => void; onBusyChange: (busy: boolean) => void;
 }) {
   const c = s.checks;
   const p = "text-sm text-slate-400";
@@ -252,14 +251,6 @@ function StepBody({ n, s, id, invoices, invoicesLoading, eventId, sync, runSync,
       <p className={p}>Hub can only see whether lines have a category, not whether it is the right one. Review the assigned categories and confirm below. Categories keep Printavo tidy but do not decide the actual method in reports. Changes use the usual preview and confirm.</p>
       {eventId ? <InvoiceCategories eventId={eventId} onBusyChange={onBusyChange} /> : <p className="text-sm text-amber-300">Link an event number in step 1 to scope categories.</p>}
     </div>;
-    case 8: return <div className="space-y-3">
-      <p className={p}>Optional. A Chipply Margin Report has one row per style with total sales, costs and profit; it carries no store name, so upload it from this store's page. A new upload replaces this store's current margin rows. Chipply dollars stay separate from Printavo revenue. Import it or skip explicitly to resolve this step.</p>
-      <div className="flex flex-wrap gap-2 items-center">
-        {link(edit("margins"), "link-margins", "Upload margin report")}
-        {!c.marginRowCount && <Button data-testid="button-skip-margins" size="sm" variant="outline" disabled={disabled} onClick={skipMargins}>{s.marginSkipped ? "Undo skip" : "Skip margins"}</Button>}
-        {s.marginSkipped && !c.marginRowCount && <Pill kind="skip">Skipped by user</Pill>}
-      </div>
-    </div>;
     default: {
       const complete = isComplete(s);
       return <div className="space-y-3">
@@ -267,7 +258,6 @@ function StepBody({ n, s, id, invoices, invoicesLoading, eventId, sync, runSync,
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-sm">
           {([["Unresolved rows", unresolvedCount(c.outcomes)], ["Lines missing category", c.missingCategoryCount], ["Incomplete invoices", c.incompleteInvoiceCount], ["Summary differences", c.summaryConflictCount ?? 0], ["Steps unconfirmed", REQUIRED_CONFIRMS.filter((k) => !s.confirmedSteps.includes(k)).length]] as const).map(([l, v]) => <div key={l} className="rounded-lg bg-slate-800 p-3"><p className="text-xs text-slate-400">{l}</p><p data-testid={`text-final-${l.replace(/\s/g, "-").toLowerCase()}`} className={`text-lg font-bold ${v ? "text-amber-300" : "text-white"}`}>{v}</p></div>)}
         </div>
-        {!factsOk(8, s) && <p className="text-xs text-amber-300">Margins: import a Margin Report or skip it in step 8.</p>}
         {(c.summaryConflictCount ?? 0) > 0 && <SummaryPanel storeId={id} disabled={disabled} onLeave={onLeave} onBusyChange={onBusyChange} />}
         {eventId && link(`/orders?source=chipply&store=${encodeURIComponent(eventId)}`, "link-report", `Open Chipply report for event ${eventId}`)}
       </div>;

@@ -11,15 +11,12 @@ const good = (): SetupState => ({
 let s = good();
 assert.equal(isComplete(s), false);
 assert.equal(stepSatisfied(7, s), false, "zero missing categories is not correctness");
-assert.equal(canConfirm(9, s), false);
+assert.equal(canConfirm(8, s), false);
 
-// Margins must be imported or explicitly skipped.
+// Margins are no longer a step: final unlocks without a Margin Report or a skip.
 s = { ...good(), confirmedSteps: [2, 3, 5, 7] };
-assert.equal(factsOk(8, s), false);
-assert.equal(canConfirm(9, s), false);
-s = { ...s, marginSkipped: true };
-assert.equal(canConfirm(9, s), true);
-s = { ...s, confirmedSteps: [2, 3, 5, 7, 9] };
+assert.equal(canConfirm(8, s), true);
+s = { ...s, confirmedSteps: [2, 3, 5, 7, 8] };
 assert.equal(isComplete(s), true);
 
 // Unresolved outcomes block completion even with confirmations.
@@ -30,9 +27,9 @@ assert.equal(nextAttention(1, bad)?.n, 6);
 // Outstanding Store Summary differences block final; retaining (count 0) unlocks it again.
 const conflicted = { ...s, checks: { ...s.checks, summaryConflictCount: 2 } };
 assert.equal(isComplete(conflicted), false);
-assert.equal(canConfirm(9, conflicted), false);
+assert.equal(canConfirm(8, conflicted), false);
 const retained = { ...conflicted, checks: { ...conflicted.checks, summaryConflictCount: 0 } };
-assert.equal(canConfirm(9, retained), true);
+assert.equal(canConfirm(8, retained), true);
 assert.equal(isComplete(retained), true);
 
 // Notes: keep local edits, adopt teammate edits otherwise.

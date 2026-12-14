@@ -19,11 +19,12 @@ export const STEPS: StepDef[] = [
   { n: 5, title: "Detailed Chipply export", short: "Detailed export", confirm: "I checked these totals match the Chipply portal for this store" },
   { n: 6, title: "Reconcile rows to invoices", short: "Reconcile" },
   { n: 7, title: "Invoice categories", short: "Categories", confirm: "I reviewed the assigned categories on these invoices and they are correct" },
-  { n: 8, title: "Margin report", short: "Margins", optional: true },
-  { n: 9, title: "Final checks", short: "Final", confirm: "I reviewed the final checks for this store" },
+  { n: 8, title: "Final checks", short: "Final", confirm: "I reviewed the final checks for this store" },
 ];
 /** User confirmations required before the final confirmation unlocks. */
 export const REQUIRED_CONFIRMS = [2, 3, 5, 7];
+/** The final step. The Margin Report step was removed (Dec 14, 2026): margins now come from the Data Export. */
+export const FINAL_STEP = STEPS.length;
 
 export const unresolvedCount = (o: Record<string, number>) =>
   Object.entries(o).filter(([k]) => !RESOLVED_OUTCOMES.has(k)).reduce((a, [, v]) => a + v, 0);
@@ -40,20 +41,19 @@ export function factsFor(n: number, s: SetupState): Fact[] {
     case 5: return [{ label: "Current detailed snapshot", ok: !!c.snapshotId, detail: c.snapshotId ? `${c.orderCount} orders · ${c.quantity} units · ${usd(c.itemTotalCents)}` : "None" }];
     case 6: return [{ label: "No unresolved rows", ok: !!c.snapshotId && unresolvedCount(c.outcomes) === 0, detail: c.snapshotId ? `${unresolvedCount(c.outcomes)} unresolved` : "Needs snapshot" }];
     case 7: return [{ label: "No lines missing a category (not a correctness check)", ok: c.invoiceCount > 0 && c.missingCategoryCount === 0, detail: `${c.missingCategoryCount} missing` }];
-    case 8: return [{ label: "Margin report resolved (imported or skipped)", ok: c.marginRowCount > 0 || s.marginSkipped, detail: c.marginRowCount ? `${c.marginRowCount} rows` : s.marginSkipped ? "Skipped" : "Not imported" }];
-    default: return [...[1, 2, 3, 4, 5, 6, 7, 8].flatMap((k) => factsFor(k, s)), { label: "No outstanding Store Summary differences (summary optional)", ok: (c.summaryConflictCount ?? 0) === 0, detail: `${c.summaryConflictCount ?? 0} unresolved` }];
+    default: return [...[1, 2, 3, 4, 5, 6, 7].flatMap((k) => factsFor(k, s)), { label: "No outstanding Store Summary differences (summary optional)", ok: (c.summaryConflictCount ?? 0) === 0, detail: `${c.summaryConflictCount ?? 0} unresolved` }];
   }
 }
 export const factsOk = (n: number, s: SetupState) => factsFor(n, s).every((f) => f.ok);
-export const allFactsOk = (s: SetupState) => factsOk(9, s);
+export const allFactsOk = (s: SetupState) => factsOk(FINAL_STEP, s);
 export const priorConfirmed = (s: SetupState) => REQUIRED_CONFIRMS.every((k) => s.confirmedSteps.includes(k));
-export const canConfirm = (n: number, s: SetupState) => n === 9 ? allFactsOk(s) && priorConfirmed(s) : factsOk(n, s);
+export const canConfirm = (n: number, s: SetupState) => n === FINAL_STEP ? allFactsOk(s) && priorConfirmed(s) : factsOk(n, s);
 export function stepSatisfied(n: number, s: SetupState) {
   const def = STEPS[n - 1];
-  if (n === 9) return isComplete(s);
+  if (n === FINAL_STEP) return isComplete(s);
   return factsOk(n, s) && (!def.confirm || s.confirmedSteps.includes(n));
 }
-export const isComplete = (s: SetupState) => allFactsOk(s) && priorConfirmed(s) && s.confirmedSteps.includes(9);
+export const isComplete = (s: SetupState) => allFactsOk(s) && priorConfirmed(s) && s.confirmedSteps.includes(FINAL_STEP);
 export function nextAttention(view: number, s: SetupState): StepDef | undefined {
   return STEPS.find((d) => d.n > view && !stepSatisfied(d.n, s)) ?? STEPS.find((d) => d.n !== view && !stepSatisfied(d.n, s));
 }
