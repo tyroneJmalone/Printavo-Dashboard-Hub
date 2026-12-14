@@ -17,7 +17,7 @@ type Run = {
   id: string; storeId: string; salesId: string; storeName: string; trigger: "button" | "weekly"; by: string;
   startedAt: string; finishedAt: string | null; state: "running" | "imported" | "stopped" | "failed"; message: string;
   steps: Array<{ page: string; note: string }>;
-  diagnostics: Array<{ step: string; blocked: string | null; matches: number; controls: string[] }>;
+  diagnostics: Array<{ step: string; blocked: string | null; matches: number; controls: string[]; page?: { elements: number; textChars: number; frames: number; sameSiteFrames: number; shadowRoots: number } | null }>;
   crossCheck: Array<{ label: string; dataExport: string; accountSummary: string; ok: boolean }>;
 };
 type Status = {
@@ -187,7 +187,7 @@ function StoreRow({ storeId }: { storeId: string }) {
               <summary className="cursor-pointer text-slate-500">Steps</summary>
               <ol className="mt-1 list-decimal pl-5 text-slate-400 space-y-0.5">{last.steps.map((st, i) => <li key={i}>{st.note} <span className="text-slate-600">({st.page})</span></li>)}</ol>
               {last.diagnostics.map((g, i) => (
-                <p key={i} className="text-slate-500">Seen at "{g.step}": {g.matches} match(es){g.controls.length ? `; controls: ${g.controls.join(", ")}` : ""}</p>
+                <p key={i} className="text-slate-500">Seen at "{g.step}": {g.matches} match(es){g.controls.length ? `; controls: ${g.controls.join(", ")}` : "; no controls visible"}{g.page ? ` · page: ${g.page.elements} elements, ${g.page.textChars} text characters, ${g.page.frames} frame(s) (${g.page.sameSiteFrames} readable), ${g.page.shadowRoots} shadow root(s)` : ""}</p>
               ))}
             </details>
           )}

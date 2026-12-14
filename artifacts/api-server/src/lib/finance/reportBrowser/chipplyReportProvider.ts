@@ -72,7 +72,7 @@ export interface ReportDownloadResult {
   dataExport: DownloadedFile | null;
   accountSummary: DownloadedFile | null;
   /** Sanitized control labels seen when a click step stopped (to design the next attempt). */
-  diagnostics: Array<{ step: string; blocked: string | null; matches: number; controls: string[] }>;
+  diagnostics: Array<{ step: string; blocked: string | null; matches: number; controls: string[]; page?: { elements: number; textChars: number; frames: number; sameSiteFrames: number; shadowRoots: number } | null }>;
   /** Hosts the downloads came from (never paths or queries). */
   downloadHosts: string[];
 }

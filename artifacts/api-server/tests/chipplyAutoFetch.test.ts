@@ -83,7 +83,7 @@ test("Account Summary download script: one download icon is clicked; two stop", 
 test("scripts reject a malformed Sales ID and sanitize hostile output", () => {
   assert.throws(() => exportControlScript("12; alert(1)"));
   const s = sanitizeDownloadStep({ matches: 1e9, blocked: "<script>", clicked: "yes", controls: ["<b>Export</b>", "x".repeat(99)] });
-  assert.deepEqual(s, { matches: 99, blocked: null, clicked: false, controls: ["bexportb", "x".repeat(30)] });
+  assert.deepEqual(s, { matches: 99, blocked: null, clicked: false, controls: ["bexportb", "x".repeat(30)], page: null });
   assert.equal(downloadHost("https://files.cdn.com/a/b?sig=1"), "files.cdn.com");
   assert.equal(downloadHost("blob:https://manage.chipply.com/1"), "blob (made in the page)");
 });
@@ -294,4 +294,30 @@ test("weekly: a sign-in page stops the rest of the run", async () => {
   const w = await e.svc.runWeekly("2026-12-16", async () => ["a", "b"]);
   assert.equal(e.calls.filter(c => c.startsWith("download:")).length, 1);
   assert.equal(w.imported, 0);
+});
+
+test("export control inside a same-site frame is found; another site's frame is never read", () => {
+  const dom = new JSDOM(`<!doctype html><body><h1>Data Export</h1><iframe id="f" src="about:blank"></iframe></body>`, { runScripts: "outside-only", pretendToBeVisual: true, url: DE_URL });
+  const w = dom.window as any;
+  w.HTMLElement.prototype.getBoundingClientRect = function () { return { width: 100, height: 20 }; };
+  const fd = w.document.getElementById("f").contentDocument;
+  fd.body.innerHTML = `<button id="exp" aria-label="Export">x</button>`;
+  // about:blank inherits no host, so it is treated as another site: nothing found, nothing clicked, shape reported.
+  const clicks: string[] = [];
+  fd.addEventListener("click", (e: any) => clicks.push(e.target.id), true);
+  const d = sanitizeDownloadStep(JSON.parse(JSON.stringify(w.eval(exportControlScript(SID)))));
+  assert.equal(d.blocked, "no-control"); assert.deepEqual(clicks, []);
+  assert.equal(d.page?.frames, 1); assert.equal(d.page?.sameSiteFrames, 0);
+});
+
+test("export control inside an open shadow root is found and clicked once", () => {
+  const dom = new JSDOM(`<!doctype html><body><h1>Data Export</h1><div id="host"></div></body>`, { runScripts: "outside-only", pretendToBeVisual: true, url: DE_URL });
+  const w = dom.window as any;
+  w.HTMLElement.prototype.getBoundingClientRect = function () { return { width: 100, height: 20 }; };
+  const root = w.document.getElementById("host").attachShadow({ mode: "open" });
+  root.innerHTML = `<button id="exp" aria-label="Export">x</button>`;
+  const clicks: string[] = [];
+  root.addEventListener("click", (e: any) => clicks.push(e.target.id), true);
+  const d = sanitizeDownloadStep(JSON.parse(JSON.stringify(w.eval(exportControlScript(SID)))));
+  assert.equal(d.clicked, true, JSON.stringify(d)); assert.deepEqual(clicks, ["exp"]);
 });

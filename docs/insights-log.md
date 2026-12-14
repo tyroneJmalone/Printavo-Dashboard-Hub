@@ -6,6 +6,11 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 14 — First live Chipply download stopped at the Export button
+- **What happened:** Tyler's first live run for GCCSA worked all the way to Chipply's Data Export page for Sales ID 643571, including the search, opening the store, and clicking the Data Export menu. It then stopped with "no control": the Hub saw no visible buttons at all on that page, so nothing was clicked.
+- **Likely causes:** Chipply was still filling the page (the Hub looked once, about 3 seconds after the page opened), or the page content sits inside an embedded frame or a component the Hub was not reading.
+- **Fix:** the Hub now keeps looking for up to about 25 seconds, still without clicking. It also reads content inside Chipply's own embedded frames and page components, but never another website's frame. If it stops again, the store page's Steps section shows the page's structure: number of elements, amount of text, number of frames and how many were readable. That tells loading apart from frames.
+
 ### Dec 14 — Automatic Chipply report downloads (store button + Wednesday run)
 - **Tyler's request:** have the published Hub fetch each store's Chipply reports with his Chipply sign-in, both from a button on the store page and automatically each week before the Wednesday check cycle.
 - **What was built:** Finance → Chipply Checks → Admin & setup has a new "Automatic Chipply report downloads" panel. It has an on/off switch (off by default) and a one-time Chipply sign-in. Tyler types his password in a private Chipply window, the Hub never sees it, and the sign-in is kept for 30 days or until Chipply ends it. Each store page gets a **Download from Chipply** button (admins only). The Hub opens the store in Chipply, goes Data Export → Export → All Results, returns to the store, then opens Account Summary → download icon, the same clicks shown in Tyler's recordings.

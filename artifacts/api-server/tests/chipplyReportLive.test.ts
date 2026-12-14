@@ -1248,7 +1248,7 @@ test("downloads: an ambiguous Export control stops before anything else is click
   const r = await env.live.downloadReports("ctx_1", { salesId: SID, storeName: STORE });
   assert.equal(r.stop?.code, "path_not_verified"); assert.match(r.stop!.message, /controls ambiguous/);
   assert.equal(stepCalls(env, "all_results"), 0); assert.equal(stepCalls(env, "menu:account_summary"), 0);
-  assert.deepEqual(r.diagnostics[0], { step: "export_control", blocked: "controls-ambiguous", matches: 2, controls: ["export"] });
+  assert.deepEqual(r.diagnostics[0], { step: "export_control", blocked: "controls-ambiguous", matches: 2, controls: ["export"], page: null });
   assert.equal(r.dataExport, null);
 });
 

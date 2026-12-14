@@ -467,7 +467,7 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
 
   async function clickStep(cdp: Cdp, tab: string, expression: string, step: string, ctx: DlCtx): Promise<DownloadStepResult> {
     const r = sanitizeDownloadStep((await cdp.call("Runtime.evaluate", { expression, returnByValue: true }, tab))?.result?.value);
-    if (!r.clicked) ctx.diagnostics.push({ step, blocked: r.blocked, matches: r.matches, controls: r.controls });
+    if (!r.clicked) ctx.diagnostics.push({ step, blocked: r.blocked, matches: r.matches, controls: r.controls, page: r.page });
     return r;
   }
 
@@ -526,9 +526,16 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
     const de = await openReportPage(cdp, tab, salesId, w.storePage, "data_export", ctx);
     if ("stop" in de) return de.stop;
     const deWhere = describeUrl(de.page.url, salesId);
-    await sleep(3000); // let Chipply fill the page (dates are prefilled by the site)
-    const exp = await clickStep(cdp, tab, exportControlScript(salesId), "export_control", ctx);
+    // Chipply fills this page after it loads. Nothing is clicked while no control is found,
+    // so keep looking for up to ~25 seconds before stopping.
+    let exp: DownloadStepResult = { matches: 0, blocked: "no-control", clicked: false, controls: [], page: null };
+    for (let k = 0; k < 12; k++) {
+      await sleep(k === 0 ? 3000 : 2000);
+      exp = sanitizeDownloadStep((await cdp.call("Runtime.evaluate", { expression: exportControlScript(salesId), returnByValue: true }, tab))?.result?.value);
+      if (exp.clicked || exp.blocked !== "no-control") break;
+    }
     if (!exp.clicked) {
+      ctx.diagnostics.push({ step: "export_control", blocked: exp.blocked, matches: exp.matches, controls: exp.controls, page: exp.page });
       const why = (exp.blocked ?? "not clicked").replace(/-/g, " ");
       ctx.steps.push({ page: deWhere, note: `Export control not clicked (${why})` });
       return { code: "path_not_verified", message: `The Data Export page's Export control could not be singled out safely (${why}). Nothing was clicked.` };
@@ -543,7 +550,7 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
     }
     if (!choice?.clicked) {
       const why = (choice?.blocked ?? "not clicked").replace(/-/g, " ");
-      ctx.diagnostics.push({ step: "all_results", blocked: choice?.blocked ?? null, matches: choice?.matches ?? 0, controls: choice?.controls ?? [] });
+      ctx.diagnostics.push({ step: "all_results", blocked: choice?.blocked ?? null, matches: choice?.matches ?? 0, controls: choice?.controls ?? [], page: choice?.page ?? null });
       ctx.steps.push({ page: deWhere, note: `"All Results" not clicked (${why})` });
       return { code: "path_not_verified", message: `The Export menu's "All Results" choice could not be singled out safely (${why}). Nothing else was clicked.` };
     }
@@ -567,14 +574,14 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
     const asWhere = describeUrl(as.page.url, salesId);
     const before2 = new Set(ctx.downloads.keys());
     let dl: DownloadStepResult | null = null;
-    for (let k = 0; k < 6; k++) {
-      await sleep(k === 0 ? 2000 : 1000);
+    for (let k = 0; k < 12; k++) {
+      await sleep(k === 0 ? 3000 : 2000);
       dl = sanitizeDownloadStep((await cdp.call("Runtime.evaluate", { expression: summaryDownloadScript(salesId), returnByValue: true }, tab))?.result?.value);
       if (dl.clicked || dl.blocked !== "no-control") break;
     }
     if (!dl?.clicked) {
       const why = (dl?.blocked ?? "not clicked").replace(/-/g, " ");
-      ctx.diagnostics.push({ step: "summary_download", blocked: dl?.blocked ?? null, matches: dl?.matches ?? 0, controls: dl?.controls ?? [] });
+      ctx.diagnostics.push({ step: "summary_download", blocked: dl?.blocked ?? null, matches: dl?.matches ?? 0, controls: dl?.controls ?? [], page: dl?.page ?? null });
       ctx.steps.push({ page: asWhere, note: `Download icon not clicked (${why})` });
       return { code: "path_not_verified", message: `The Account Summary's download icon could not be singled out safely (${why}). Nothing was clicked.` };
     }

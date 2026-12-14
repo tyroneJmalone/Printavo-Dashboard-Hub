@@ -37,13 +37,37 @@ const HELPERS = `
   const HOST = ${JSON.stringify(PILOT_ALLOWED_DOMAINS[0])};
   const n = (s) => String(s || "").replace(/\\s+/g, " ").trim().toLowerCase();
   const shown = (e) => {
-    for (let x = e; x && x.nodeType === 1; x = x.parentElement) {
-      const cs = getComputedStyle(x);
+    for (let x = e; x && x.nodeType === 1; x = x.parentElement || (x.getRootNode && x.getRootNode().host) || null) {
+      const cs = (x.ownerDocument.defaultView || window).getComputedStyle(x);
       if (cs.display === "none" || cs.visibility === "hidden" || x.hidden) return false;
     }
     const r = e.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   };
+  // Where the page's content may live: the page itself, open shadow roots, and
+  // visible same-site frames (Chipply may embed a report in a frame). Never another site's frame.
+  const scan = { frames: 0, sameSiteFrames: 0, shadowRoots: 0 };
+  const roots = (() => {
+    const out = [];
+    const walk = (doc, depth) => {
+      if (!doc || !doc.body) return;
+      out.push(doc.body);
+      for (const el of doc.body.querySelectorAll("*")) {
+        if (el.shadowRoot) { out.push(el.shadowRoot); scan.shadowRoots++; }
+        if (/^i?frame$/i.test(el.tagName)) {
+          scan.frames++;
+          let fd = null; try { fd = el.contentDocument; } catch (_) { fd = null; }
+          let host = null; try { host = fd && fd.location ? fd.location.hostname : null; } catch (_) { host = null; }
+          if (fd && host === HOST && depth < 2 && shown(el)) { scan.sameSiteFrames++; walk(fd, depth + 1); }
+        }
+      }
+    };
+    walk(document, 0);
+    return out;
+  })();
+  const qa = (sel) => roots.flatMap((r) => Array.from(r.querySelectorAll(sel)));
+  const allText = () => roots.map((r) => String((r.innerText ?? r.textContent) || "")).join("\\n");
+  const shape = () => ({ elements: Math.min(99999, qa("*").length), textChars: Math.min(999999, allText().length), frames: scan.frames, sameSiteFrames: scan.sameSiteFrames, shadowRoots: scan.shadowRoots });
   const ATTRS = ["aria-label", "title", "mattooltip", "ng-reflect-message", "data-original-title", "data-tooltip", "uib-tooltip", "alt"];
   const labelsOf = (e) => ATTRS.map((a) => n(e.getAttribute(a))).filter(Boolean);
   const innermostText = (e) => !Array.from(e.children).some((c) => n(c.textContent) === n(e.textContent)) ? n(e.textContent) : "";
@@ -51,21 +75,21 @@ const HELPERS = `
   const linkProblem = (t, ID) => {
     const a = t.closest("a[href]");
     if (!a) return null;
-    let u = null; try { u = new URL(a.getAttribute("href"), location.href); } catch (_) { return null; }
+    let u = null; try { u = new URL(a.getAttribute("href"), a.baseURI || location.href); } catch (_) { return null; }
     if (!/^https?:$/.test(u.protocol)) return /^javascript:/i.test(u.protocol) ? "link-script" : null;
     if (u.hostname !== HOST) return "link-off-site";
     const ev = u.searchParams.get("eventid");
     if (ev !== null && ev !== ID) return "link-other-store";
     return null;
   };
-  const visibleControls = () => Array.from(document.body.querySelectorAll("button,[role=button],[role=menuitem],a[href],mat-icon,i[class*=fa-],svg[aria-label]"))
+  const visibleControls = () => qa("button,[role=button],[role=menuitem],a[href],mat-icon,i[class*=fa-],svg[aria-label],[mattooltip],[ng-reflect-message]")
     .filter(shown).slice(0, 200)
     .map((e) => (labelsOf(e)[0] || innermostText(e) || "").replace(/[^a-z0-9 _-]/g, "").slice(0, 30))
     .filter(Boolean).slice(0, 30);
   const pageStore = (ID) => {
     let ev = null; try { ev = new URL(location.href).searchParams.get("eventid"); } catch (_) {}
     if (ev !== null && ev !== ID) return "page-other-store";
-    const ids = (String(document.body.innerText ?? document.body.textContent ?? "").match(/(?:sales\\s*id|sale\\s*id|sale\\s*order)\\s*[:#]?\\s*(\\d{5,7})/gi) || []).map((m) => (m.match(/\\d{5,7}/) || [""])[0]);
+    const ids = (allText().match(/(?:sales\\s*id|sale\\s*id|sale\\s*order)\\s*[:#]?\\s*(\\d{5,7})/gi) || []).map((m) => (m.match(/\\d{5,7}/) || [""])[0]);
     if (ids.some((v) => v !== ID)) return "page-other-store";
     if (ev !== ID && !ids.includes(ID)) return "page-not-this-store";
     return null;
@@ -77,8 +101,8 @@ function script(step: string, salesId: string, body: string): string {
   return `${MARK}/*${step}*/(() => {
   const ID = ${JSON.stringify(salesId)};
   ${HELPERS}
-  const d = { matches: 0, blocked: null, clicked: false, controls: [] };
-  const stop = (why) => Object.assign(d, { blocked: why, controls: visibleControls() });
+  const d = { matches: 0, blocked: null, clicked: false, controls: [], page: null };
+  const stop = (why) => Object.assign(d, { blocked: why, controls: visibleControls(), page: shape() });
 ${body}
 })()`;
 }
@@ -119,7 +143,7 @@ function singleControl(labels: string[], icons: string[]): string {
   return `
   const LABELS = ${JSON.stringify(labels)};
   const ICONS = ${JSON.stringify(icons)};
-  const all = Array.from(document.body.querySelectorAll("*")).filter((e) => !/^(script|style|html|body)$/i.test(e.tagName) && shown(e));
+  const all = qa("*").filter((e) => !/^(script|style|html|body)$/i.test(e.tagName) && shown(e));
   const uniq = (els) => Array.from(new Set(els.map(targetOf)));
   // Every control that matches by label OR by download-style icon counts; more than one stops.
   const targets = uniq(all.filter((e) => labelsOf(e).some((l) => LABELS.includes(l)) || LABELS.includes(innermostText(e))
@@ -148,7 +172,7 @@ export function allResultsChoiceScript(salesId: string): string {
   return script("all_results", salesId, `
   const ps = pageStore(ID); if (ps) return stop(ps);
   if (location.pathname.toLowerCase() !== ${JSON.stringify(DATA_EXPORT_PATH)}) return stop("wrong-page");
-  const hits = Array.from(document.body.querySelectorAll("*")).filter((e) => !/^(script|style)$/i.test(e.tagName) && shown(e)
+  const hits = qa("*").filter((e) => !/^(script|style)$/i.test(e.tagName) && shown(e)
     && n(e.textContent) === "all results" && !Array.from(e.children).some((c) => n(c.textContent) === "all results"));
   const targets = Array.from(new Set(hits.map(targetOf)));
   d.matches = targets.length;
@@ -179,7 +203,10 @@ export interface DownloadStepResult {
   clicked: boolean;
   /** Short labels of visible controls (lowercase letters, digits, spaces, _ and - only); only filled on a stop. */
   controls: string[];
+  /** Page structure counts on a stop (no content): helps tell "still loading" from "inside a frame". */
+  page: PageShape | null;
 }
+export interface PageShape { elements: number; textChars: number; frames: number; sameSiteFrames: number; shadowRoots: number }
 export function sanitizeDownloadStep(x: unknown): DownloadStepResult {
   const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
   const controls = Array.isArray(o.controls) ? o.controls : [];
@@ -188,7 +215,14 @@ export function sanitizeDownloadStep(x: unknown): DownloadStepResult {
     blocked: (DOWNLOAD_STEP_BLOCKS as readonly unknown[]).includes(o.blocked) ? (o.blocked as DownloadStepResult["blocked"]) : null,
     clicked: o.clicked === true,
     controls: [...new Set(controls.map(c => String(c).toLowerCase().replace(/[^a-z0-9 _-]/g, "").trim().slice(0, 30)).filter(Boolean))].slice(0, 30),
+    page: sanitizeShape(o.page),
   };
+}
+function sanitizeShape(x: unknown): PageShape | null {
+  if (!x || typeof x !== "object") return null;
+  const o = x as Record<string, unknown>;
+  const k = (v: unknown, max: number) => Math.max(0, Math.min(max, Math.floor(Number(v) || 0)));
+  return { elements: k(o.elements, 99999), textChars: k(o.textChars, 999999), frames: k(o.frames, 99), sameSiteFrames: k(o.sameSiteFrames, 99), shadowRoots: k(o.shadowRoots, 999) };
 }
 
 const path = (u: string) => { try { return new URL(u).pathname.toLowerCase(); } catch { return ""; } };
