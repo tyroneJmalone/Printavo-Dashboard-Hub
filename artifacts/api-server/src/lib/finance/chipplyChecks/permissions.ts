@@ -27,6 +27,8 @@ export const CHECK_ACTION_PERMISSION = {
   edit: "review",
   notes: "review",
   approve: "approval",
+  /** Choosing an existing QuickBooks vendor (or confirming a new one) decides who gets paid. */
+  vendor_choice: "approval",
   confirm: "approval",
   vendor: "approval",
   check: "approval",

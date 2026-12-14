@@ -241,6 +241,7 @@ function ChecksBody() {
                     <dt className="text-slate-400">Company</dt><dd className="font-semibold">{shownConfirmation.summary.companyName}</dd>
                     <dt className="text-slate-400">Payee</dt><dd>{shownConfirmation.summary.payeeName}</dd>
                     <dt className="text-slate-400">Printed name</dt><dd>{shownConfirmation.summary.printOnCheckName}</dd>
+                    {shownConfirmation.summary.linkedVendor && <><dt className="text-slate-400">Existing vendor</dt><dd data-testid="text-confirm-linked-vendor">{shownConfirmation.summary.linkedVendor.displayName} (prints “{shownConfirmation.summary.linkedVendor.printsAs}”)</dd></>}
                     <dt className="text-slate-400">Amount</dt><dd className="font-semibold">{fmtMoney(shownConfirmation.summary.amount)}</dd>
                     <dt className="text-slate-400">Bank account</dt><dd>{shownConfirmation.summary.bankAccountName}</dd>
                     <dt className="text-slate-400">Expense account</dt><dd>{shownConfirmation.summary.expenseAccountName}</dd>

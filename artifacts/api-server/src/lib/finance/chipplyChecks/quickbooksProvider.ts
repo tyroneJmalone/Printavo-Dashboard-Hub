@@ -26,7 +26,7 @@ function addrTo(a: Address): Json {
 }
 function vendorFrom(v: Json): ProviderVendor {
   return { id: String(v.Id), displayName: v.DisplayName ?? "", printOnCheckName: v.PrintOnCheckName ?? null,
-    billAddr: addrFrom(v.BillAddr), active: v.Active !== false };
+    billAddr: addrFrom(v.BillAddr), active: v.Active !== false, companyName: typeof v.CompanyName === "string" ? v.CompanyName : null };
 }
 
 export function createQuickBooksSandboxProvider(service: SandboxService): ChecksProvider {
@@ -125,6 +125,15 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
     companyName: () => t.companyName(),
     async findVendorsByDisplayName(name) {
       return (rows(await query(`select * from Vendor where DisplayName = '${q(name)}'`), "Vendor")).map(vendorFrom);
+    },
+    async listActiveVendors() {
+      const all: ProviderVendor[] = [];
+      for (let start = 1; start <= 20 * QUERY_PAGE; start += QUERY_PAGE) {
+        const page = rows(await query(`select * from Vendor where Active = true STARTPOSITION ${start} MAXRESULTS ${QUERY_PAGE}`), "Vendor");
+        for (const v of page) { if (!refId(v?.Id)) throw t.readError(502); all.push(vendorFrom(v)); }
+        if (page.length < QUERY_PAGE) return all;
+      }
+      throw t.readError(413);
     },
     async getVendor(id) {
       const res = await t.request("GET", `/vendor/${encodeURIComponent(id)}`);

@@ -9,7 +9,7 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 ### Dec 13 — Could the Hub recognize an existing QuickBooks vendor under a different name? (Tyler asked)
 - **Situation:** the GCCSA check is to "Gate City Charter School for the Arts", but in QuickBooks the school is set up as vendor **GCCSA**. That vendor has the same mailing address and lists the full school name in its Company field. The Printavo invoices also say GCCSA, and the Chipply store uses the full name.
 - **Today's behavior:** the Hub reuses a QuickBooks vendor only on an exact match of the vendor name, the print-on-check name and the address. Anything else means "create a new vendor", which here would make a duplicate of GCCSA.
-- **Answer: yes, feasible.** Proposal (not yet approved or built):
+- **Answer: yes, feasible.** Tyler approved "Build it now" the same day; built as described below (unpublished until the next publish):
   - When there is no exact match, the Hub searches the QuickBooks vendor list for **possible matches** and shows the evidence behind each one. The search only reads QuickBooks.
   - **Required to appear:** the same mailing address, and the vendor must be active.
   - **Supporting evidence:** the payee name in the vendor's Company field, the vendor name equal to the payee's initials (Gate City Charter School for the Arts → GCCSA), and the vendor name appearing in the Chipply store name or the linked Printavo invoice names.
@@ -17,7 +17,8 @@ A curated, dated log of explanations, insights, and decisions from our build cha
   - The Hub never auto-picks a vendor and never edits the QuickBooks vendor.
   - **Key caveat:** the check prints the vendor's own print-on-check name. The approval screen must show that name so the admin knowingly accepts it, for example if "GCCSA" would print instead of the full school name.
 - **Rejected alternative:** a loose name-similarity score on its own. Abbreviations and similar school names make it unsafe without a matching address.
-- **Workaround today:** use Edit check details to change the payee and print-on names to exactly what the GCCSA vendor has. The address already matches, so the Hub then finds the exact match and reuses the vendor.
+- **As built:** suggested vendors appear in the store drawer with their evidence and the name the check would print. "Use this existing vendor" or "None of these — create a new vendor" both need a reason, which is saved as an internal note. Either choice clears any earlier approval, and "Undo choice" is available until a vendor or check exists. If the chosen vendor later becomes inactive or changes address, the draft is held. The final confirmation lists the existing vendor and its printed name.
+- **Workaround (before publishing):** use Edit check details to change the payee and print-on names to exactly what the GCCSA vendor has. The address already matches, so the Hub then finds the exact match and reuses the vendor.
 
 ### Dec 13 — Chipply check writing now has an on/off switch in Settings → QuickBooks (Tyler asked)
 - **Request:** Tyler couldn't find the writes switch and wanted it in the admin panel instead of a Replit secret.

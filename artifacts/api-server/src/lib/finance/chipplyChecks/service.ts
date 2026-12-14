@@ -1,14 +1,14 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   activeOverrides, applyOverrides, buildDraft, completeAddress, draftHash, duplicateHolds, FIELD_LABEL, fromCents, overrideHolds,
-  providerFindings, sameAddress, sameFieldValue, sameText, toCents, vendorMatches,
+  decisionFits, providerFindings, sameAddress, sameFieldValue, sameText, toCents, vendorMatches,
 } from "./engine";
 import {
   ProviderRejectedError, ProviderUncertainError,
   EDITABLE_FIELDS, NOTE_REQUIRED,
   type Address, type AuditEntry, type AuditFieldChange, type CandidateSource, type ChecksProvider, type ChecksStore, type ChipplyCheckCandidate,
   type ChecksEnvironment, type ConfirmationSummary, type DraftOverride, type EditableField, type Hold, type Intent, type InternalNote,
-  type PayoutDraft, type Review, type WriteConfirmation, type WriteLogEntry,
+  type PayoutDraft, type Review, type VendorPlan, type WriteConfirmation, type WriteLogEntry,
 } from "./types";
 import {
   batchIdFor, batchLink, createPreviewMailer, renderBatchEmail, CHECK_BATCH_SUMMARY_RECIPIENT,
@@ -122,17 +122,19 @@ export function createChecksService(deps: ChecksDeps) {
     return { sourceDraft, draft, holds, hash: draftHash(draft) };
   }
 
-  async function evaluateFull(c: ChipplyCheckCandidate, all: ChipplyCheckCandidate[], provider: ChecksProvider | null, overrides?: Review["overrides"]) {
+  async function evaluateFull(c: ChipplyCheckCandidate, all: ChipplyCheckCandidate[], provider: ChecksProvider | null, overrides?: Review["overrides"],
+    vendorDecision?: Review["vendorDecision"]) {
     const base = await evaluateSource(c, all, overrides);
     if (!base.draft) return { ...base, findings: null };
-    const findings = await providerFindings(base.draft, provider, { ownPaymentMarker: paymentMarker(c.storeId), pinnedAccounts: policy.pinnedAccounts?.() ?? null });
+    const findings = await providerFindings(base.draft, provider, { ownPaymentMarker: paymentMarker(c.storeId), pinnedAccounts: policy.pinnedAccounts?.() ?? null,
+      vendorDecision: vendorDecision ?? null, relatedNames: c.relatedNames ?? [] });
     return { ...base, holds: [...base.holds, ...findings.holds], findings };
   }
 
   /** Full evaluation when a sandbox is connected (reads only), else source-only with a note. */
-  async function readOnlyEvaluate(c: ChipplyCheckCandidate, all: ChipplyCheckCandidate[], overrides: Review["overrides"]) {
+  async function readOnlyEvaluate(c: ChipplyCheckCandidate, all: ChipplyCheckCandidate[], overrides: Review["overrides"], vendorDecision?: Review["vendorDecision"]) {
     const provider = deps.access.sandbox.connected ? await deps.access.provider().catch(() => null) : null;
-    try { return await evaluateFull(c, all, provider, overrides); }
+    try { return await evaluateFull(c, all, provider, overrides, vendorDecision); }
     catch {
       const ev = { ...(await evaluateSource(c, all, overrides)), findings: null };
       ev.holds.push({ code: "sandbox_unreadable", message: `The ${where} company could not be read; vendor, bill and payout checks did not run.` });
@@ -152,9 +154,12 @@ export function createChecksService(deps: ChecksDeps) {
     return p;
   }
 
-  const summaryOf = (d: PayoutDraft, companyName: string | null): ConfirmationSummary => ({
-    companyName: companyName ?? "", payeeName: d.payeeName, printOnCheckName: d.printOnCheckName, amount: d.amount,
+  /** The name QuickBooks prints: a linked existing vendor prints its own name, otherwise the draft's. */
+  const printedName = (d: PayoutDraft, plan?: VendorPlan | null) => plan?.kind === "reuse" && plan.printsAs ? plan.printsAs : d.printOnCheckName;
+  const summaryOf = (d: PayoutDraft, companyName: string | null, plan?: VendorPlan | null): ConfirmationSummary => ({
+    companyName: companyName ?? "", payeeName: d.payeeName, printOnCheckName: printedName(d, plan), amount: d.amount,
     bankAccountName: d.bankAccountName, expenseAccountName: d.expenseAccountName,
+    ...(plan?.kind === "reuse" && plan.printsAs ? { linkedVendor: { id: plan.vendorId, displayName: plan.displayName, printsAs: plan.printsAs } } : {}),
   });
 
   /**
@@ -162,12 +167,12 @@ export function createChecksService(deps: ChecksDeps) {
    * hash and the exact live values shown, and short-lived. Consumed before the write.
    */
   async function consumeConfirmation(review: Review, stage: "vendor" | "check", expectedHash: string, auth: WriteAuth,
-    d: PayoutDraft, companyName: string | null): Promise<WriteConfirmation | null> {
+    d: PayoutDraft, companyName: string | null, plan?: VendorPlan | null): Promise<WriteConfirmation | null> {
     if (auth.batch) {
       // One-click batch: the admin confirmed exactly these values for this draft. Anything different stops the write.
       const { item, conf } = auth.batch;
       const same = item.draftHash === expectedHash && companyName === conf.companyName && d.bankAccountName === conf.bankAccountName
-        && d.expenseAccountName === conf.expenseAccountName && d.payeeName === item.payeeName && d.printOnCheckName === item.printOnCheckName
+        && d.expenseAccountName === conf.expenseAccountName && d.payeeName === item.payeeName && printedName(d, plan) === item.printOnCheckName
         && d.amount === item.amount && sameAddress(d.mailingAddress, item.mailingAddress);
       if (!same) {
         event(review, "system", "confirmation_stale", "Live values changed after the batch was confirmed");
@@ -187,7 +192,7 @@ export function createChecksService(deps: ChecksDeps) {
       await deps.store.saveReview(review);
       throw new ChecksError(409, "confirmation_expired", "The confirmation expired. Nothing was written; confirm again.");
     }
-    if (JSON.stringify(summaryOf(d, companyName)) !== JSON.stringify(pc.summary)) {
+    if (JSON.stringify(summaryOf(d, companyName, plan)) !== JSON.stringify(pc.summary)) {
       event(review, "system", "confirmation_stale", "Live values changed after confirmation");
       await deps.store.saveReview(review);
       throw new ChecksError(409, "confirmation_stale", "The live company, payee, amount or accounts changed after you confirmed. Nothing was written.");
@@ -218,7 +223,7 @@ export function createChecksService(deps: ChecksDeps) {
       throw new ChecksError(409, "approval_mismatch", "This action does not match the approved draft");
     }
     const { c, all } = await loadCandidate(review.storeId);
-    const ev = await evaluateFull(c, all, provider, review.overrides);
+    const ev = await evaluateFull(c, all, provider, review.overrides, review.vendorDecision);
     if (!ev.draft || ev.hash !== review.approvedHash) {
       review.state = "stopped_changed";
       review.holds = ev.holds;
@@ -301,7 +306,10 @@ export function createChecksService(deps: ChecksDeps) {
         return {
           storeId: c.storeId, eventId: c.eventId, storeName: c.storeName, organizationName: c.organizationName, closedAt: c.closedAt,
           amount: ev.draft?.amount ?? null, payeeName: ev.draft?.payeeName ?? c.notes?.payeeName ?? null,
-          printOnCheckName: ev.draft?.printOnCheckName ?? null, mailingAddress: ev.draft?.mailingAddress ?? null,
+          // A linked existing vendor prints its own name, so that is the name the cycle tracks.
+          printOnCheckName: ev.draft && review?.vendorDecision?.kind === "link" && decisionFits(review.vendorDecision, ev.draft)
+            ? review.vendorDecision.printOnCheckName : ev.draft?.printOnCheckName ?? null,
+          mailingAddress: ev.draft?.mailingAddress ?? null,
           holds: ev.holds, checkId: review?.check?.id ?? null,
           writeInProgress: open || review?.state === "uncertain" || review?.state === "vendor_created",
           reviewState: review?.state ?? null,
@@ -346,7 +354,7 @@ export function createChecksService(deps: ChecksDeps) {
         if (c.label !== "check_ready") throw new ChecksError(409, "not_eligible", "Only stores marked ready for a check can be staged (Account Summary uploaded, or “Check status: ready” for older SalesReport stores)");
         // Staff edits are kept across re-staging; they are re-checked against the fresh source.
         const overrides = existing?.overrides ?? {};
-        const ev = await readOnlyEvaluate(c, all, overrides);
+        const ev = await readOnlyEvaluate(c, all, overrides, existing?.vendorDecision);
         const review: Review = {
           storeId, state: ev.holds.length ? "held" : "draft", draft: ev.draft, draftHash: ev.hash, holds: ev.holds,
           sourceDraft: ev.sourceDraft, overrides, editRevision: existing?.editRevision ?? 0,
@@ -357,6 +365,7 @@ export function createChecksService(deps: ChecksDeps) {
           attempts: existing?.attempts ?? { vendor: 0, check: 0 }, uncertain: null,
           events: [...(existing?.events ?? [])],
           environment, pendingConfirmation: null, writeLog: existing?.writeLog ?? [],
+          vendorDecision: existing?.vendorDecision ?? null, vendorCandidates: ev.findings?.vendorCandidates ?? [],
         };
         event(review, by, "staged", review.holds.length ? `${review.holds.length} hold(s)` : undefined);
         await deps.store.saveReview(review);
@@ -426,14 +435,14 @@ export function createChecksService(deps: ChecksDeps) {
         if ((review.audit?.length ?? 0) >= MAX_AUDIT) throw new ChecksError(409, "audit_full", "This draft has reached its edit limit; stage a fresh review.");
 
         const wasApproved = !!review.approvedHash;
-        const ev = await readOnlyEvaluate(c, all, overrides);
+        const ev = await readOnlyEvaluate(c, all, overrides, review.vendorDecision);
         const entry: AuditEntry = { id: auditId, at, by, changes, noteId, clearedApproval: wasApproved };
         review.audit = [...(review.audit ?? []), entry];
         if (noteId) review.notes = [...(review.notes ?? []), { id: noteId, at, by, text: parsed.note!, auditId, correctsNoteId: null }];
         review.overrides = overrides;
         review.editRevision = revision + 1;
         review.sourceDraft = ev.sourceDraft; review.draft = ev.draft; review.draftHash = ev.hash; review.holds = ev.holds;
-        if (ev.findings) { review.vendorPlan = ev.findings.vendorPlan; review.sandboxCompany = ev.findings.companyName; }
+        if (ev.findings) { review.vendorPlan = ev.findings.vendorPlan; review.sandboxCompany = ev.findings.companyName; review.vendorCandidates = ev.findings.vendorCandidates; }
         review.approvedAt = null; review.approvedBy = null; review.approvedHash = null; review.pendingConfirmation = null;
         if (review.vendor) {
           // The vendor stays in the sandbox; it is matched again (or a new one proposed) for the edited draft.
@@ -476,6 +485,59 @@ export function createChecksService(deps: ChecksDeps) {
       });
     },
 
+    /**
+     * Admin choice when no vendor matches the payee exactly: use one of the suggested
+     * existing vendors (same mailing address), or confirm a new vendor is needed. Reads
+     * only; nothing changes in QuickBooks. Needs a reason, is bound to the current payee
+     * name and address, and clears any approval. Refused once a vendor or check exists.
+     */
+    async chooseVendor(storeId: string, input: VendorChoiceInput, by: string) {
+      return deps.store.withStoreLock(storeId, async () => {
+        const review = await this.getReview(storeId);
+        if (review.check || review.state === "check_created") throw new ChecksError(409, "posted", "A check already exists for this draft.");
+        if (review.vendor) throw new ChecksError(409, "vendor_exists", "This draft already has a vendor; the choice can no longer change.");
+        await assertNoPendingWrite(review, storeId, by);
+        if (!review.draftHash || input.expectedHash !== review.draftHash) throw new ChecksError(409, "approval_mismatch", "The draft on screen is out of date; reload it");
+        const choice = input.choice;
+        if (choice !== "link" && choice !== "create_new" && choice !== "clear") throw new ChecksError(400, "bad_choice", "Choose an existing vendor, a new vendor, or clear the choice");
+        const reason = choice === "clear" ? null : cleanNote(input.reason);
+        if (choice !== "clear" && !reason) throw new ChecksError(400, "note_required", "Add a brief reason for this vendor choice.");
+        const provider = deps.access.sandbox.connected ? await deps.access.provider().catch(() => null) : null;
+        if (!provider) throw new ChecksError(409, "sandbox_not_connected", `Connect ${where} first; vendor suggestions need a live read.`);
+        const { c, all } = await loadCandidate(storeId);
+        // Fresh suggestions without any earlier choice, so the pick is checked against the live list.
+        const fresh = await evaluateFull(c, all, provider, review.overrides, null);
+        if (!fresh.draft || fresh.hash !== review.draftHash) throw new ChecksError(409, "draft_changed", "The draft changed; re-stage it first.");
+        const at = ts();
+        let decision: Review["vendorDecision"] = null;
+        if (choice === "link") {
+          const cand = fresh.findings?.vendorCandidates.find(x => x.id === input.vendorId);
+          if (!cand) throw new ChecksError(409, "vendor_not_suggested", "That vendor is not an active vendor at the payee's mailing address. Reload and choose again.");
+          decision = { kind: "link", vendorId: cand.id, displayName: cand.displayName, printOnCheckName: cand.printOnCheckName,
+            payeeName: fresh.draft.payeeName, mailingAddress: fresh.draft.mailingAddress, reason: reason!, by, at };
+        } else if (choice === "create_new") {
+          const ids = fresh.findings?.vendorCandidates.map(x => x.id) ?? [];
+          if (!ids.length) throw new ChecksError(409, "no_suggestions", "There are no suggested vendors to set aside.");
+          decision = { kind: "create_new", candidateIds: ids, payeeName: fresh.draft.payeeName, mailingAddress: fresh.draft.mailingAddress, reason: reason!, by, at };
+        }
+        const ev = await evaluateFull(c, all, provider, review.overrides, decision);
+        const wasApproved = !!review.approvedHash;
+        review.vendorDecision = decision;
+        review.draft = ev.draft; review.draftHash = ev.hash; review.holds = ev.holds; review.sourceDraft = ev.sourceDraft;
+        if (ev.findings) { review.vendorPlan = ev.findings.vendorPlan; review.vendorCandidates = fresh.findings?.vendorCandidates ?? []; review.sandboxCompany = ev.findings.companyName; }
+        review.approvedAt = null; review.approvedBy = null; review.approvedHash = null; review.pendingConfirmation = null;
+        review.state = ev.holds.length ? "held" : "draft";
+        if (reason) {
+          const notes = review.notes ?? [];
+          if (notes.length < MAX_NOTES) review.notes = [...notes, { id: `note-${notes.length + 1}-${at}`, at, by, text: `Vendor choice: ${reason}`, auditId: null, correctsNoteId: null }];
+        }
+        event(review, by, choice === "link" ? "vendor_linked" : choice === "create_new" ? "vendor_new_confirmed" : "vendor_choice_cleared",
+          `${choice === "link" ? `Existing vendor "${decision!.kind === "link" ? decision!.displayName : ""}" (${input.vendorId}); prints "${decision!.kind === "link" ? decision!.printOnCheckName : ""}"` : choice === "create_new" ? "No suggested vendor is this payee" : "Choice removed"}${wasApproved ? "; approval cleared" : ""}`);
+        await deps.store.saveReview(review);
+        return review;
+      });
+    },
+
     /** Review approval of the exact draft the approver saw. */
     async approve(storeId: string, expectedHash: string, by: string) {
       return deps.store.withStoreLock(storeId, async () => {
@@ -485,7 +547,7 @@ export function createChecksService(deps: ChecksDeps) {
         if (!review.draftHash || review.draftHash !== expectedHash) throw new ChecksError(409, "approval_mismatch", "The draft on screen is out of date; reload it");
         const provider = await requireProvider();
         const { c, all } = await loadCandidate(storeId);
-        const ev = await evaluateFull(c, all, provider, review.overrides);
+        const ev = await evaluateFull(c, all, provider, review.overrides, review.vendorDecision);
         if (ev.hash !== expectedHash || ev.holds.length) {
           review.state = ev.holds.length ? "held" : "stopped_changed";
           review.draft = ev.draft; review.draftHash = ev.hash; review.holds = ev.holds; review.sourceDraft = ev.sourceDraft;
@@ -494,6 +556,7 @@ export function createChecksService(deps: ChecksDeps) {
           throw new ChecksError(409, "draft_changed", "The draft changed or a hold appeared during approval", ev.holds);
         }
         review.vendorPlan = ev.findings!.vendorPlan;
+        review.vendorCandidates = ev.findings!.vendorCandidates;
         review.sandboxCompany = ev.findings!.companyName;
         review.state = "approved"; review.approvedAt = ts(); review.approvedBy = by; review.approvedHash = expectedHash;
         event(review, by, "approved", `Amount ${review.draft!.amount}`);
@@ -524,7 +587,7 @@ export function createChecksService(deps: ChecksDeps) {
         }
         if (stage === "check" && ev.findings.vendorPlan.kind === "reuse") await assertNoMarkedCheck(review, provider, ev.draft!, by);
         const confirmation: WriteConfirmation = {
-          id: randomBytes(16).toString("hex"), stage, approvedHash: expectedHash, summary: summaryOf(ev.draft!, ev.findings.companyName),
+          id: randomBytes(16).toString("hex"), stage, approvedHash: expectedHash, summary: summaryOf(ev.draft!, ev.findings.companyName, stage === "check" ? ev.findings.vendorPlan : null),
           issuedBy: by, issuedAt: ts(), expiresAt: new Date(now().getTime() + (policy.confirmationTtlMs ?? DEFAULT_CONFIRMATION_TTL_MS)).toISOString(),
         };
         review.pendingConfirmation = confirmation;
@@ -581,7 +644,7 @@ export function createChecksService(deps: ChecksDeps) {
           if (open || review?.state === "uncertain") { skip("An earlier QuickBooks write has no confirmed result. Reconcile it first."); continue; }
           const approved = review?.state === "approved" || review?.state === "vendor_created";
           if (approved && review!.approvedHash !== w.draftHash) { skip("It was approved for a different version of the draft. Reload the page."); continue; }
-          const ev = await evaluateFull(c, all, provider, review?.overrides);
+          const ev = await evaluateFull(c, all, provider, review?.overrides, review?.vendorDecision);
           if (!ev.draft || ev.hash !== w.draftHash) { skip("The draft changed after you reviewed it. Reload the page and review it again."); continue; }
           if (ev.holds.length) { skip(ev.holds.map(h => h.message).join(" ")); continue; }
           const f = ev.findings!;
@@ -600,7 +663,7 @@ export function createChecksService(deps: ChecksDeps) {
             vendor = { kind: "create", displayName: ev.draft.payeeName };
           } else { skip("No vendor can be matched or created for this payee."); continue; }
           items.push({ storeId: w.storeId, storeName: ev.draft.storeName, eventId: ev.draft.eventId, draftHash: w.draftHash,
-            payeeName: ev.draft.payeeName, printOnCheckName: ev.draft.printOnCheckName, amount: ev.draft.amount,
+            payeeName: ev.draft.payeeName, printOnCheckName: printedName(ev.draft, f.vendorPlan), amount: ev.draft.amount,
             mailingAddress: ev.draft.mailingAddress, vendor });
         } catch (e) {
           if (e instanceof ChecksError) { skip(e.message); continue; }
@@ -831,7 +894,7 @@ export function createChecksService(deps: ChecksDeps) {
       if (!bankAccountId || !expenseAccountId) throw new ChecksError(409, "accounts_missing", `${environment === "production" ? "QuickBooks" : "Sandbox"} accounts were not resolved`);
       await assertNoMarkedCheck(review, provider, d, by);
       review.sandboxCompany = ev.findings!.companyName;
-      await consumeConfirmation(review, "check", expectedHash, auth, d, ev.findings!.companyName);
+      await consumeConfirmation(review, "check", expectedHash, auth, d, ev.findings!.companyName, ev.findings!.vendorPlan);
 
       const intent = await claim(review, "check", by);
       let tid: string | null = null;
@@ -1016,6 +1079,7 @@ export interface BatchInput { requestId?: unknown; items?: unknown }
 export interface BatchApprovalInput { requestId?: unknown; items?: unknown; confirmationId?: unknown }
 
 const MAX_NOTES = 500;
+export interface VendorChoiceInput { choice?: unknown; vendorId?: unknown; reason?: unknown; expectedHash?: unknown }
 const MAX_AUDIT = 500;
 /** Internal notes keep line breaks; 3–1000 characters. Error messages never echo note text. */
 function cleanNote(v: unknown): string | null {

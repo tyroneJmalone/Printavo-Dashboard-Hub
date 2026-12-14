@@ -53,6 +53,9 @@ export interface HubStoreRow {
   de_fundraising_cents?: string | number | null;
   /** Current Data Export: row counts per "Status" / "Production Status" value (absent on older imports). */
   de_status_counts?: Record<string, Record<string, number>> | null;
+  /** Printavo customer company name and linked invoice names (vendor-suggestion evidence only). */
+  pv_customer_name?: string | null;
+  invoice_names?: string[] | null;
 }
 
 const LABELS = {
@@ -212,6 +215,10 @@ export function candidateFromStore(row: HubStoreRow, prior: ChipplyCheckCandidat
     priorChecks: prior,
     recordedPayout: null,
     sourceLinks: [{ label: "Chipply store in the Hub", url: `/chipply/${row.id}` }],
+    relatedNames: [
+      ...(row.pv_customer_name ? [{ label: "Printavo customer", value: row.pv_customer_name }] : []),
+      ...(row.invoice_names ?? []).slice(0, 20).map(value => ({ label: "Printavo invoice name", value })),
+    ],
   };
 }
 
@@ -241,7 +248,10 @@ export function createHubChipplySource(deps: {
             (SELECT d.payload->'summary'->'unitComponentsExtendedCents'->>'Fundraising' FROM chipply_data_current c
               JOIN chipply_data_snapshots d ON d.id = c.snapshot_id WHERE c.store_id = chipply_stores.id) AS de_fundraising_cents,
             (SELECT d.payload->'summary'->'lineStatusCounts' FROM chipply_data_current c
-              JOIN chipply_data_snapshots d ON d.id = c.snapshot_id WHERE c.store_id = chipply_stores.id) AS de_status_counts
+              JOIN chipply_data_snapshots d ON d.id = c.snapshot_id WHERE c.store_id = chipply_stores.id) AS de_status_counts,
+            (SELECT pc.company_name FROM pv_customers pc WHERE pc.printavo_id = chipply_stores.pv_customer_id LIMIT 1) AS pv_customer_name,
+            (SELECT array_agg(DISTINCT o.nickname) FROM pv_orders o
+              WHERE chipply_stores.event_id IS NOT NULL AND o.nickname LIKE chipply_stores.event_id || ' %') AS invoice_names
        FROM chipply_stores
       WHERE archived = false AND closed_at IS NOT NULL
       ORDER BY closed_at DESC, id

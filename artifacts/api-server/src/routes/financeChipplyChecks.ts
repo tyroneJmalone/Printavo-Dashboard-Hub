@@ -255,6 +255,7 @@ export function createFinanceChipplyChecksRouter(
     vendor: (svc, req) => svc.createVendor(storeId(req), hashOf(req), by(req), confirmationOf(req)),
     check: (svc, req) => svc.createCheck(storeId(req), hashOf(req), by(req), confirmationOf(req)),
     reconcile: (svc, req) => svc.reconcile(storeId(req), by(req)),
+    vendor_choice: (svc, req) => svc.chooseVendor(storeId(req), body(req), by(req)),
   };
   for (const action of Object.keys(CHECK_ACTION_PERMISSION) as CheckAction[]) {
     router.post(`${base}/:storeId/${action}`, requireCheckPermission(CHECK_ACTION_PERMISSION[action]), async (req, res) => {

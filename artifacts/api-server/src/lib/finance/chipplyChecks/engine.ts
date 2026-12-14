@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type {
-  Address, ChecksProvider, ChipplyCheckCandidate, DraftOverride, EditableField, Hold, PayoutDraft, ProviderVendor, Review, SourceDescription, VendorPlan,
+  Address, ChecksProvider, ChipplyCheckCandidate, DraftOverride, EditableField, Hold, PayoutDraft, ProviderVendor, Review, SourceDescription, VendorCandidate,
+  VendorDecision, VendorPlan,
 } from "./types";
 import { EDITABLE_FIELDS } from "./types";
 
@@ -143,10 +144,61 @@ export function duplicateHolds(c: ChipplyCheckCandidate, all: ChipplyCheckCandid
 
 export interface ProviderFindings {
   vendorPlan: VendorPlan;
+  /** Possible existing vendors (same address, no exact name match). Empty when an exact match exists. */
+  vendorCandidates: VendorCandidate[];
   bankAccountId: string | null;
   expenseAccountId: string | null;
   companyName: string | null;
   holds: Hold[];
+}
+
+// ---------- possible existing vendors (suggestions only; an admin must choose) ----------
+const INITIAL_SKIP = new Set(["for", "the", "of", "and", "at", "a", "an", "in", "on"]);
+const words = (s: string) => squash(s).toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+/** Initials of a name, with and without short joining words: "Gate City Charter School for the Arts" → GCCSA, GCCSFTA. */
+export function nameInitials(name: string): string[] {
+  const w = words(name);
+  if (w.length < 2) return [];
+  return [...new Set([w.filter(x => !INITIAL_SKIP.has(x)).map(x => x[0]).join(""), w.map(x => x[0]).join("")])].filter(x => x.length >= 2);
+}
+const looseSame = (a: string, b: string) => words(a).join(" ") === words(b).join(" ");
+/** True when `needle` appears as whole word(s) inside `hay` (case and punctuation ignored). */
+export function containsWords(hay: string, needle: string): boolean {
+  const n = words(needle).join(" ");
+  if (n.replace(/ /g, "").length < 3) return false;
+  return ` ${words(hay).join(" ")} `.includes(` ${n} `);
+}
+
+/**
+ * Vendors that may already be this payee under another name. Required: active and the
+ * exact mailing address. Name evidence is listed for the admin but never decides on its own.
+ */
+export function vendorCandidates(draft: PayoutDraft, vendors: ProviderVendor[], related: Array<{ label: string; value: string }> = []): VendorCandidate[] {
+  const initials = nameInitials(draft.payeeName);
+  const evidence = [{ label: "Chipply store name", value: draft.storeName }, ...(draft.organizationName ? [{ label: "Chipply organization", value: draft.organizationName }] : []), ...related];
+  const out: VendorCandidate[] = [];
+  for (const v of vendors) {
+    if (!v.active || !v.billAddr || !sameAddress(v.billAddr, draft.mailingAddress)) continue;
+    const reasons = ["Same mailing address as the payee"];
+    const names = [v.displayName, v.companyName ?? "", v.printOnCheckName ?? ""].filter(Boolean);
+    if (v.companyName && looseSame(v.companyName, draft.payeeName)) reasons.push(`Its Company field is "${v.companyName}", the payee's name`);
+    if (v.printOnCheckName && looseSame(v.printOnCheckName, draft.payeeName)) reasons.push(`It prints "${v.printOnCheckName}", the payee's name`);
+    if (initials.some(i => words(v.displayName).join("") === i)) reasons.push(`"${v.displayName}" is the payee's initials`);
+    const seen = new Set<string>();
+    for (const e of evidence) {
+      if (seen.has(e.label)) continue;
+      const hit = names.find(n => containsWords(e.value, n));
+      if (hit) { seen.add(e.label); reasons.push(`"${hit}" appears in the ${e.label.toLowerCase()} ("${e.value.slice(0, 80)}")`); }
+    }
+    out.push({ id: v.id, displayName: v.displayName, companyName: v.companyName ?? null, printOnCheckName: v.printOnCheckName ?? v.displayName,
+      billAddr: v.billAddr, reasons });
+  }
+  return out.sort((a, b) => b.reasons.length - a.reasons.length || a.displayName.localeCompare(b.displayName)).slice(0, 10);
+}
+
+/** A saved vendor decision still applies only to the payee name and address it was made for. */
+export function decisionFits(decision: VendorDecision, draft: PayoutDraft): boolean {
+  return sameText(decision.payeeName, draft.payeeName) && sameAddress(decision.mailingAddress, draft.mailingAddress);
 }
 
 export function vendorMatches(v: ProviderVendor, d: PayoutDraft): boolean {
@@ -156,9 +208,10 @@ export function vendorMatches(v: ProviderVendor, d: PayoutDraft): boolean {
 
 /** Provider lookups: vendor reuse/creation, accounts, open bills and recorded payouts. Reads only. */
 export async function providerFindings(draft: PayoutDraft, provider: ChecksProvider | null,
-  opts: { ownPaymentMarker?: string; pinnedAccounts?: { bankAccountId: string; expenseAccountId: string } | null } = {}): Promise<ProviderFindings> {
+  opts: { ownPaymentMarker?: string; pinnedAccounts?: { bankAccountId: string; expenseAccountId: string } | null;
+    vendorDecision?: VendorDecision | null; relatedNames?: Array<{ label: string; value: string }> } = {}): Promise<ProviderFindings> {
   const where = provider?.mode === "production" ? "QuickBooks company" : "sandbox company";
-  const out: ProviderFindings = { vendorPlan: { kind: "unavailable", reason: provider ? "" : "QuickBooks is not connected" }, bankAccountId: null, expenseAccountId: null, companyName: null, holds: [] };
+  const out: ProviderFindings = { vendorPlan: { kind: "unavailable", reason: provider ? "" : "QuickBooks is not connected" }, vendorCandidates: [], bankAccountId: null, expenseAccountId: null, companyName: null, holds: [] };
   if (!provider) return out;
   out.companyName = await provider.companyName();
 
@@ -180,7 +233,40 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
     out.bankAccountId = null; out.expenseAccountId = null;
   }
 
+  /** Reuse checks for an existing vendor: open bills and payouts already recorded. */
+  const reuseChecks = async (vendorId: string) => {
+    const bills = await provider.findOpenBills(vendorId);
+    if (bills.length) out.holds.push(hold("open_bill", `Vendor has ${bills.length} open bill(s) in the ${where}.`));
+    const since = draft.reportFinalizedAt?.slice(0, 10) ?? "2000-01-01";
+    const payments = (await provider.findPaymentsToVendorSince(vendorId, since))
+      .filter(p => !opts.ownPaymentMarker || !(p.privateNote ?? "").includes(opts.ownPaymentMarker));
+    if (payments.length) out.holds.push(hold("existing_recorded_payout", `A payment to this vendor is already recorded on or after ${since}.`));
+  };
+
   const vendors = (await provider.findVendorsByDisplayName(draft.payeeName)).filter(v => v.active);
+  const decision = vendors.length === 0 ? opts.vendorDecision ?? null : null;
+  const fits = !!decision && decisionFits(decision, draft);
+  if (decision && !fits) {
+    out.holds.push(hold("vendor_choice_stale", "The payee name or mailing address changed after an admin chose the vendor. Choose the vendor again."));
+  }
+  if (vendors.length === 0 && fits && decision!.kind === "link") {
+    const v = await provider.getVendor(decision!.vendorId);
+    if (!v || !v.active || !sameAddress(v.billAddr, draft.mailingAddress)) {
+      out.holds.push(hold("linked_vendor_changed", `The chosen ${provider.mode === "production" ? "QuickBooks" : "sandbox"} vendor "${decision!.displayName}" is inactive, missing, or no longer has the payee's mailing address. Choose the vendor again.`));
+      out.vendorPlan = { kind: "unavailable", reason: "Chosen vendor changed" };
+    } else {
+      out.vendorPlan = { kind: "reuse", vendorId: v.id, displayName: v.displayName, printsAs: v.printOnCheckName ?? v.displayName };
+      await reuseChecks(v.id);
+    }
+    return out;
+  }
+  if (vendors.length === 0 && provider.listActiveVendors) {
+    out.vendorCandidates = vendorCandidates(draft, await provider.listActiveVendors(), opts.relatedNames);
+    const dismissed = fits && decision!.kind === "create_new" && out.vendorCandidates.every(c => decision!.kind === "create_new" && decision!.candidateIds.includes(c.id));
+    if (out.vendorCandidates.length && !dismissed) {
+      out.holds.push(hold("possible_existing_vendor", `No vendor is named exactly "${draft.payeeName}", but ${out.vendorCandidates.length === 1 ? `vendor "${out.vendorCandidates[0].displayName}" has` : `${out.vendorCandidates.length} vendors have`} the same mailing address. Choose an existing vendor, or confirm a new one is needed.`));
+    }
+  }
   if (vendors.length > 1) {
     out.holds.push(hold("vendor_ambiguous", `More than one ${provider.mode === "production" ? "QuickBooks" : "sandbox"} vendor is named "${draft.payeeName}".`));
     out.vendorPlan = { kind: "unavailable", reason: "Ambiguous vendor" };
@@ -191,12 +277,7 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
       out.vendorPlan = { kind: "unavailable", reason: "Vendor details differ" };
     } else {
       out.vendorPlan = { kind: "reuse", vendorId: v.id, displayName: v.displayName };
-      const bills = await provider.findOpenBills(v.id);
-      if (bills.length) out.holds.push(hold("open_bill", `Vendor has ${bills.length} open bill(s) in the ${where}.`));
-      const since = draft.reportFinalizedAt?.slice(0, 10) ?? "2000-01-01";
-      const payments = (await provider.findPaymentsToVendorSince(v.id, since))
-        .filter(p => !opts.ownPaymentMarker || !(p.privateNote ?? "").includes(opts.ownPaymentMarker));
-      if (payments.length) out.holds.push(hold("existing_recorded_payout", `A payment to this vendor is already recorded on or after ${since}.`));
+      await reuseChecks(v.id);
     }
   } else if (draft.payeeSource === "chipply_notes" || draft.payeeSource === "staff_override") {
     out.vendorPlan = { kind: "create" };

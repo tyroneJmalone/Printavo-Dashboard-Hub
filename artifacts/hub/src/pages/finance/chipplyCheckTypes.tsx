@@ -10,7 +10,7 @@ export type Draft = {
   bankAccountName: string; expenseAccountName: string; memo: string; sourceLinks: { label: string; url: string }[];
   editedFields?: EditableField[]; amountAdjustment?: string;
 };
-export type VendorPlan = { kind: "reuse"; vendorId: string; displayName: string } | { kind: "create" } | { kind: "unavailable"; reason: string };
+export type VendorPlan = { kind: "reuse"; vendorId: string; displayName: string; printsAs?: string } | { kind: "create" } | { kind: "unavailable"; reason: string };
 export type Review = {
   storeId: string; state: "draft" | "held" | "approved" | "vendor_created" | "check_created" | "stopped_changed" | "uncertain";
   draft: Draft | null; draftHash: string | null; holds: Hold[]; vendorPlan: VendorPlan;
@@ -20,10 +20,17 @@ export type Review = {
   sandboxCompany: string | null; events: { at: string; by: string; action: string; detail?: string }[];
   environment?: "sandbox" | "production";
   sourceDraft?: Draft | null; overrides?: Partial<Record<EditableField, DraftOverride>>; editRevision?: number; notes?: InternalNote[]; audit?: AuditEntry[];
+  vendorDecision?: VendorDecision | null; vendorCandidates?: VendorCandidate[];
 };
+/** An active vendor at the payee's mailing address whose name differs (suggestion only). */
+export type VendorCandidate = { id: string; displayName: string; companyName: string | null; printOnCheckName: string; billAddr: Address; reasons: string[] };
+export type VendorDecision =
+  | { kind: "link"; vendorId: string; displayName: string; printOnCheckName: string; payeeName: string; mailingAddress: Address; reason: string; by: string; at: string }
+  | { kind: "create_new"; candidateIds: string[]; payeeName: string; mailingAddress: Address; reason: string; by: string; at: string };
 export type Confirmation = {
   id: string; stage: "vendor" | "check"; expiresAt: string;
-  summary: { companyName: string; payeeName: string; printOnCheckName: string; amount: string; bankAccountName: string; expenseAccountName: string };
+  summary: { companyName: string; payeeName: string; printOnCheckName: string; amount: string; bankAccountName: string; expenseAccountName: string;
+    linkedVendor?: { id: string; displayName: string; printsAs: string } };
 };
 export type Candidate = {
   storeId: string; eventId: string | null; storeName: string; organizationName: string; closedAt: string | null;

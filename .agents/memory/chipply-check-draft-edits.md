@@ -31,3 +31,9 @@ Staff edits are an overlay on the source-built draft, never a mutation of the so
 - The duplicate-check marker search spans ALL payees, so an earlier check to a different payee still blocks after Hub state loss.
 - The uncertain lock is persisted BEFORE the request is sent (attempt counted); it blocks edit/stage/approve/confirm/create across restarts. Only a read-only reconcile that finds the record clears it; not finding it keeps the lock.
 **Why:** Tyler required that an uncertain write is a stop for reconciliation, never permission to send a duplicate.
+
+## Existing vendor under a different name (Tyler approved, 2026-12-13)
+- Suggestions require an ACTIVE vendor at the payee's exact mailing address; name evidence (Company field, initials, name in Chipply/Printavo names) is shown but never decides. The Hub never auto-picks and never edits the vendor.
+- An admin choice (link or "create new anyway") needs a reason, is bound to the payee name + address, and goes stale on any change. "Create new" only dismisses the candidates listed at the time; a new candidate re-holds.
+- **Why:** GCCSA case — exact-name reuse would have created a duplicate of an existing school vendor.
+- **How to apply:** a linked vendor prints its OWN print-on-check name; every confirmation, batch item and weekly-cycle snapshot must carry that printed name, not the draft's. Summaries omit `linkedVendor` when not linked so old confirmations compare equal.

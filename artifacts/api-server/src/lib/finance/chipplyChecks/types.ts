@@ -61,6 +61,8 @@ export interface ChipplyCheckCandidate {
   sourceLinks: SourceLink[];
   /** Holds the source itself found (e.g. two Chipply reports disagree). Always blocking. */
   sourceHolds?: Hold[];
+  /** Other names for this organization (Printavo customer, invoice names), used only as vendor-suggestion evidence. */
+  relatedNames?: Array<{ label: string; value: string }>;
 }
 
 export interface SourceDescription {
@@ -164,7 +166,8 @@ export interface AuditEntry {
 }
 
 export type VendorPlan =
-  | { kind: "reuse"; vendorId: string; displayName: string }
+  /** printsAs is set when an admin linked an existing vendor: the check prints the vendor's own name. */
+  | { kind: "reuse"; vendorId: string; displayName: string; printsAs?: string | null }
   | { kind: "create" }
   | { kind: "unavailable"; reason: string };
 
@@ -174,7 +177,27 @@ export interface ProviderVendor {
   printOnCheckName: string | null;
   billAddr: Address | null;
   active: boolean;
+  /** The vendor's Company field (QuickBooks CompanyName), when present. */
+  companyName?: string | null;
 }
+
+/** An existing vendor at the payee's exact mailing address, with the evidence shown to the admin. */
+export interface VendorCandidate {
+  id: string;
+  displayName: string;
+  companyName: string | null;
+  printOnCheckName: string;
+  billAddr: Address;
+  reasons: string[];
+}
+
+/**
+ * Admin decision when no vendor matches the payee exactly. Bound to the payee name and
+ * mailing address it was made for; any change to either makes it stale (a hold).
+ */
+export type VendorDecision =
+  | { kind: "link"; vendorId: string; displayName: string; printOnCheckName: string; payeeName: string; mailingAddress: Address; reason: string; by: string; at: string }
+  | { kind: "create_new"; candidateIds: string[]; payeeName: string; mailingAddress: Address; reason: string; by: string; at: string };
 export interface ProviderAccount { id: string; name: string; accountType: string; active: boolean }
 export interface ProviderPayment { id: string; kind: "check" | "bill_payment" | "other_purchase"; amount: string; txnDate: string; privateNote: string | null }
 export interface ProviderCheck {
@@ -214,6 +237,8 @@ export interface ChecksProvider {
   /** Throws unless a sandbox company is connected; returns its name for display. */
   companyName(): Promise<string>;
   findVendorsByDisplayName(name: string): Promise<ProviderVendor[]>;
+  /** Every active vendor (reads only), for possible-match suggestions. Optional: absent = no suggestions. */
+  listActiveVendors?(): Promise<ProviderVendor[]>;
   getVendor(id: string): Promise<ProviderVendor | null>;
   createVendor(input: { displayName: string; printOnCheckName: string; billAddr: Address }, requestId: string): Promise<CreateResult>;
   findAccountsByName(name: string): Promise<ProviderAccount[]>;
@@ -271,6 +296,10 @@ export interface Review {
   pendingConfirmation?: WriteConfirmation | null;
   /** Append-only record of every production write attempt (who confirmed, intuit_tid, result). */
   writeLog?: WriteLogEntry[];
+  /** Admin choice of an existing vendor (or "create a new one") when no exact match exists. */
+  vendorDecision?: VendorDecision | null;
+  /** Possible existing vendors found at the last evaluation (same address, no exact name match). */
+  vendorCandidates?: VendorCandidate[];
 }
 
 export interface ConfirmationSummary {
@@ -280,6 +309,8 @@ export interface ConfirmationSummary {
   amount: string;
   bankAccountName: string;
   expenseAccountName: string;
+  /** Existing vendor chosen by an admin, and the name QuickBooks will print on the check. */
+  linkedVendor?: { id: string; displayName: string; printsAs: string } | null;
 }
 export interface WriteConfirmation {
   id: string;

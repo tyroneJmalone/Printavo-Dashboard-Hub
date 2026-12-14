@@ -10,6 +10,7 @@ import {
   type Action, type Draft, type Review,
 } from "./chipplyCheckTypes";
 import { StatusPill, type WeekRow } from "./ChipplyChecksThisWeek";
+import { VendorChoicePanel } from "./ChipplyVendorChoice";
 import { day } from "./ChipplyCheckWeeklyCycle";
 
 /**
@@ -99,6 +100,8 @@ function DrawerBody({ row, isProd, canWrite, staging, onStage, onAction }: {
               {review.holds.map((h, i) => <p key={i} className="text-sm text-amber-100/90">• {h.message}</p>)}
             </div>
           )}
+
+          <VendorChoicePanel review={review} qbLabel={qbLabel === "sandbox" ? "sandbox" : "QuickBooks"} canChoose={canWrite} />
 
           <DraftEditsSummary overrides={review.overrides ?? {}} notes={review.notes ?? []} canEdit={canEdit} busy={revert.isPending}
             onRevert={(f, note) => revert.mutate({ revert: [f], note })} />
@@ -190,13 +193,15 @@ function DraftDetails({ d, review }: { d: Draft; review: Review }) {
         <p className="text-xs font-semibold text-slate-300">Payee and accounts</p>
         <div className="grid grid-cols-2 gap-3">
           {field("Payee", d.payeeName)}
-          {field("Printed on check", d.printOnCheckName)}
+          {field("Printed on check", review.vendorPlan.kind === "reuse" && review.vendorPlan.printsAs && review.vendorPlan.printsAs !== d.printOnCheckName
+            ? <><span className="font-semibold">{review.vendorPlan.printsAs}</span><div className="text-xs text-slate-500">From the existing vendor (draft says “{d.printOnCheckName}”)</div></>
+            : d.printOnCheckName)}
           {field("Mailing address", <>{addressLines(d.mailingAddress).map((l, i) => <div key={i}>{l}</div>)}</>)}
           {field("Payee source", d.payeeSource === "chipply_notes" ? "Chipply notes" : d.payeeSource === "staff_override" ? "Edited by staff" : "Verified prior check")}
           {field("Printed memo", d.memo)}
           {field("Bank account", d.bankAccountName)}
           {field("Expense account", d.expenseAccountName)}
-          {field("Vendor", review.vendorPlan.kind === "reuse" ? `Reuse exact match (${review.vendorPlan.displayName})`
+          {field("Vendor", review.vendorPlan.kind === "reuse" ? review.vendorPlan.printsAs ? `Existing vendor chosen by an admin (${review.vendorPlan.displayName})` : `Reuse exact match (${review.vendorPlan.displayName})`
             : review.vendorPlan.kind === "create" ? "Missing — create after approval" : review.vendorPlan.reason)}
           {field(review.environment === "production" ? "QuickBooks company" : "Sandbox company", review.sandboxCompany ?? "—")}
         </div>

@@ -690,7 +690,7 @@ test("permissions: review/edit/notes and approval/writes are separate; nobody ne
   }
   assert.equal(canReviewChecks(undefined), false); assert.equal(canApproveChecks(null), false);
   assert.equal(canReviewChecks({ role: "admin" }), true); assert.equal(canApproveChecks({ role: "admin" }), true);
-  assert.deepEqual(CHECK_ACTION_PERMISSION, { stage: "review", edit: "review", notes: "review", approve: "approval", confirm: "approval", vendor: "approval", check: "approval", reconcile: "approval" });
+  assert.deepEqual(CHECK_ACTION_PERMISSION, { stage: "review", edit: "review", notes: "review", approve: "approval", confirm: "approval", vendor: "approval", check: "approval", reconcile: "approval", vendor_choice: "approval" });
 });
 
 test("permissions: a reviewer-only role could edit and note but never approve or write", () => {
@@ -995,4 +995,92 @@ test("one-click approval: an already-approved draft continues from its approval;
   const r = await svc.createCheck("syn-2001", h2, "admin");
   assert.equal(r.state, "check_created");
   assert.equal(provider.creates.check, 2);
+});
+
+// ---------- possible existing vendors (admin chooses; never automatic) ----------
+import { nameInitials, vendorCandidates, containsWords } from "../src/lib/finance/chipplyChecks/engine";
+
+const FALCONS_ADDR = { line1: "100 Example Way", line2: null, city: "Concord", state: "NH", postalCode: "03301" };
+function withSuggestions(p: Fake) {
+  p.listActiveVendors = async () => p.vendors.filter(v => v.active).map(v => structuredClone(v));
+  return p;
+}
+
+test("vendor suggestions: initials and name evidence need the same address", () => {
+  assert.ok(nameInitials("Gate City Charter School for the Arts").includes("gccsa"));
+  assert.ok(containsWords("643571 GCCSA Fall '26 EMB: LC - GCCSA", "GCCSA"));
+  assert.ok(!containsWords("GCCSAX store", "GCCSA"));
+  const draft = buildDraft(cand("syn-1001"), ACCOUNTS).draft!;
+  const vendors: ProviderVendor[] = [
+    { id: "1", displayName: "SFB", companyName: "Synthetic Falcons Boosters", printOnCheckName: "SFB", billAddr: FALCONS_ADDR, active: true },
+    { id: "2", displayName: "SFB", companyName: null, printOnCheckName: null, billAddr: { ...FALCONS_ADDR, line1: "1 Other St" }, active: true },
+    { id: "3", displayName: "Old SFB", companyName: null, printOnCheckName: null, billAddr: FALCONS_ADDR, active: false },
+  ];
+  const c = vendorCandidates(draft, vendors, [{ label: "Printavo invoice name", value: "900101 SFB Fall EMB" }]);
+  assert.deepEqual(c.map(x => x.id), ["1"]);
+  assert.ok(c[0].reasons.some(r => /Company field/.test(r)));
+  assert.ok(c[0].reasons.some(r => /initials/.test(r)));
+  assert.ok(c[0].reasons.some(r => /printavo invoice name/.test(r)));
+});
+
+test("possible existing vendor holds; an admin link reuses it and the check prints the vendor's name", async () => {
+  const { svc, provider } = setup({ policy: { requireWriteConfirmation: true } });
+  withSuggestions(provider);
+  provider.vendors.push({ id: "77", displayName: "SFB", companyName: "SYNTHETIC Falcons Boosters", printOnCheckName: "SFB", billAddr: FALCONS_ADDR, active: true });
+  const s = await svc.stage("syn-1001", "admin");
+  assert.equal(s.state, "held");
+  assert.ok(s.holds.some(h => h.code === "possible_existing_vendor"));
+  assert.deepEqual(s.vendorCandidates!.map(v => v.id), ["77"]);
+  await assert.rejects(svc.chooseVendor("syn-1001", { choice: "link", vendorId: "77", expectedHash: s.draftHash }, "admin"), /reason/);
+  await assert.rejects(svc.chooseVendor("syn-1001", { choice: "link", vendorId: "99", reason: "Trying a wrong one", expectedHash: s.draftHash }, "admin"), /not an active vendor/);
+  const linked = await svc.chooseVendor("syn-1001", { choice: "link", vendorId: "77", reason: "We pay them as SFB", expectedHash: s.draftHash }, "admin");
+  assert.equal(linked.state, "draft");
+  assert.deepEqual(linked.vendorPlan, { kind: "reuse", vendorId: "77", displayName: "SFB", printsAs: "SFB" });
+  assert.ok(linked.notes!.some(n => n.text.includes("We pay them as SFB")));
+  // Re-staging keeps the choice.
+  const again = await svc.stage("syn-1001", "admin");
+  assert.equal(again.state, "draft");
+  await svc.approve("syn-1001", again.draftHash!, "admin");
+  const { confirmation } = await svc.confirmWrite("syn-1001", "check", again.draftHash!, "admin");
+  assert.equal(confirmation.summary.printOnCheckName, "SFB");
+  assert.deepEqual(confirmation.summary.linkedVendor, { id: "77", displayName: "SFB", printsAs: "SFB" });
+  const c = await svc.createCheck("syn-1001", again.draftHash!, "admin", confirmation.id);
+  assert.equal(c.state, "check_created");
+  assert.equal(provider.purchases[0].vendorId, "77");
+  assert.deepEqual(provider.creates, { vendor: 0, check: 1 });
+});
+
+test("a linked vendor that changes address, or a payee edit, stops the link", async () => {
+  const { svc, provider } = setup();
+  withSuggestions(provider);
+  provider.vendors.push({ id: "77", displayName: "SFB", companyName: null, printOnCheckName: "SFB", billAddr: FALCONS_ADDR, active: true });
+  const s = await svc.stage("syn-1001", "admin");
+  await svc.chooseVendor("syn-1001", { choice: "link", vendorId: "77", reason: "Same org", expectedHash: s.draftHash }, "admin");
+  provider.vendors[0].billAddr = { ...FALCONS_ADDR, line1: "5 Moved Rd" };
+  const moved = await svc.stage("syn-1001", "admin");
+  assert.ok(moved.holds.some(h => h.code === "linked_vendor_changed"));
+  provider.vendors[0].billAddr = FALCONS_ADDR;
+  const back = await svc.stage("syn-1001", "admin");
+  assert.equal(back.state, "draft");
+  const edited = await svc.editDraft("syn-1001", { expectedRevision: 0, changes: { payeeName: "SYNTHETIC Falcons Booster Club" }, note: "Legal name" }, "admin");
+  assert.ok(edited.holds.some(h => h.code === "vendor_choice_stale"));
+});
+
+test("confirming a new vendor sets suggestions aside until a new suggestion appears", async () => {
+  const { svc, provider } = setup();
+  withSuggestions(provider);
+  provider.vendors.push({ id: "77", displayName: "SFB", companyName: null, printOnCheckName: "SFB", billAddr: FALCONS_ADDR, active: true });
+  const s = await svc.stage("syn-1001", "admin");
+  const r = await svc.chooseVendor("syn-1001", { choice: "create_new", reason: "SFB is a different club", expectedHash: s.draftHash }, "admin");
+  assert.equal(r.state, "draft");
+  assert.deepEqual(r.vendorPlan, { kind: "create" });
+  provider.vendors.push({ id: "78", displayName: "Falcons", companyName: null, printOnCheckName: null, billAddr: FALCONS_ADDR, active: true });
+  const later = await svc.stage("syn-1001", "admin");
+  assert.ok(later.holds.some(h => h.code === "possible_existing_vendor"));
+  const cleared = await svc.chooseVendor("syn-1001", { choice: "clear", expectedHash: later.draftHash }, "admin");
+  assert.equal(cleared.vendorDecision, null);
+});
+
+test("choosing a vendor needs the approval permission", () => {
+  assert.equal(CHECK_ACTION_PERMISSION.vendor_choice, "approval");
 });
