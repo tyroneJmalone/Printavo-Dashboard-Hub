@@ -210,8 +210,18 @@ function singleControl(labels: string[], icons: string[], title: string): string
   if (t.closest("input,textarea,select,option,label,form button[type=submit]")) return stop("control-is-form-control");
   if (t.matches("[disabled],[aria-disabled=true]")) return stop("control-disabled");
   const lp = linkProblem(t, ID); if (lp) return stop(lp);
+  const tr = t.getBoundingClientRect();
+  d.controls = [(labelsOf(t)[0] || innermostText(t) || iconName(t) || t.tagName.toLowerCase()).replace(/[^a-z0-9 _-]/g, "").slice(0, 30), "at y" + Math.round(tr.top) + " x" + Math.round(tr.left)];
   t.click();
   return Object.assign(d, { clicked: true });`;
+}
+
+/** Read-only look at the page (never clicks): used after a click that did not start a download. */
+export function pageProbeScript(salesId: string): string {
+  return script("probe", salesId, `
+  stop("no-control");
+  d.blocked = null;
+  return d;`);
 }
 
 /** Data Export page: click the one top-right "Export" control (opens Chipply's export menu). */

@@ -9,7 +9,7 @@ import {
   type DownloadedFile, type FetchRequest, type PageSnapshot, type PilotProvider, type ReportDownloader, type ReportDownloadResult,
 } from "./chipplyReportProvider";
 import {
-  allResultsChoiceScript, checkReportDestination, downloadHost, exportControlScript, REPORT_MENU_LABEL, sanitizeDownloadStep, storeMenuItemScript, summaryDownloadScript,
+  allResultsChoiceScript, pageProbeScript, checkReportDestination, downloadHost, exportControlScript, REPORT_MENU_LABEL, sanitizeDownloadStep, storeMenuItemScript, summaryDownloadScript,
   type DownloadStepResult, type ReportKind,
 } from "./chipplyDownloadPage";
 import { readZipEntries } from "./zipEntries";
@@ -112,7 +112,7 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
     const page = (targets.targetInfos ?? []).find((t: { type?: string }) => t.type === "page");
     if (!page?.targetId) { cdp.close(); throw new ReportBrowserError("cdp_error", "Browser has no tab to open"); }
     const { sessionId: tab } = await cdp.call("Target.attachToTarget", { targetId: page.targetId, flatten: true });
-    return { cdp, tab: tab as string };
+    return { cdp, tab: tab as string, targetId: page.targetId as string };
   }
 
   async function waitEnded(sessionId: string): Promise<boolean> {
@@ -463,7 +463,7 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
   // ---------------- Report downloads (Data Export + Account Summary) ----------------
 
   type Dl = { name: string; host: string; state: "inProgress" | "completed" | "canceled" };
-  type DlCtx = { steps: Inspection["steps"]; diagnostics: ReportDownloadResult["diagnostics"]; downloads: Map<string, Dl> };
+  type DlCtx = { steps: Inspection["steps"]; diagnostics: ReportDownloadResult["diagnostics"]; downloads: Map<string, Dl>; newTabs: string[] };
 
   async function clickStep(cdp: Cdp, tab: string, expression: string, step: string, ctx: DlCtx): Promise<DownloadStepResult> {
     const r = sanitizeDownloadStep((await cdp.call("Runtime.evaluate", { expression, returnByValue: true }, tab))?.result?.value);
@@ -495,12 +495,13 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
   }
 
   /** Waits for a download that began after `before` known downloads, until it completes or is canceled. */
-  async function awaitDownload(before: Set<string>, what: string, ctx: DlCtx, where: string): Promise<Stop | null> {
+  async function awaitDownload(before: Set<string>, what: string, ctx: DlCtx, where: string, startWithinSeconds = 20): Promise<Stop | null> {
     let guid: string | null = null;
+    const tabsBefore = ctx.newTabs.length;
     for (let k = 0; k < 240; k++) {
       await sleep(500);
       if (!guid) guid = [...ctx.downloads.keys()].find(g => !before.has(g)) ?? null;
-      if (!guid) { if (k >= 40) break; continue; }
+      if (!guid) { if (k >= startWithinSeconds * 2) break; continue; }
       const d = ctx.downloads.get(guid)!;
       if (d.state === "completed") { ctx.steps.push({ page: where, note: `${what} downloaded (from ${d.host})` }); return null; }
       if (d.state === "canceled") {
@@ -508,7 +509,8 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
         return { code: "provider_policy", message: `The ${what} download was canceled by the browser (source: ${d.host}). If the source is not manage.chipply.com, the browser's site allowlist blocked it.` };
       }
     }
-    ctx.steps.push({ page: where, note: guid ? `${what} download did not finish` : `No ${what} download started` });
+    const opened = ctx.newTabs.slice(tabsBefore);
+    ctx.steps.push({ page: where, note: guid ? `${what} download did not finish` : `No ${what} download started within ${startWithinSeconds} seconds${opened.length ? `; a new tab opened instead (${opened.join(", ")}) and was not used` : "; no new tab opened"}` });
     return { code: "missing_report", message: guid ? `The ${what} download did not finish in time. Stopped.` : `Clicking the control did not start a ${what} download. Stopped.` };
   }
 
@@ -540,7 +542,7 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
       ctx.steps.push({ page: deWhere, note: `Export control not clicked (${why})` });
       return { code: "path_not_verified", message: `The Data Export page's Export control could not be singled out safely (${why}). Nothing was clicked.` };
     }
-    ctx.steps.push({ page: deWhere, note: "Clicked the Data Export page's Export control, once" });
+    ctx.steps.push({ page: deWhere, note: `Clicked the Data Export page's Export control, once (${exp.controls.join(", ")})` });
     const before1 = new Set(ctx.downloads.keys());
     let choice: DownloadStepResult | null = null;
     for (let k = 0; k < 4; k++) {
@@ -585,8 +587,14 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
       ctx.steps.push({ page: asWhere, note: `Download icon not clicked (${why})` });
       return { code: "path_not_verified", message: `The Account Summary's download icon could not be singled out safely (${why}). Nothing was clicked.` };
     }
-    ctx.steps.push({ page: asWhere, note: "Clicked the Account Summary's download icon, once" });
-    return awaitDownload(before2, "Account Summary", ctx, asWhere);
+    ctx.steps.push({ page: asWhere, note: `Clicked the Account Summary's download icon, once (${dl.controls.join(", ")})` });
+    const s2 = await awaitDownload(before2, "Account Summary", ctx, asWhere, 60);
+    if (s2) {
+      // Read-only look at what the page shows now (no clicks), so the next fix is based on evidence.
+      const probe = sanitizeDownloadStep((await cdp.call("Runtime.evaluate", { expression: pageProbeScript(salesId), returnByValue: true }, tab).catch(() => null))?.result?.value);
+      ctx.diagnostics.push({ step: "after_summary_click", blocked: null, matches: 0, controls: probe.controls, page: probe.page });
+    }
+    return s2;
   }
 
   /** Picks exactly one CSV/XLSX and one PDF from the session's downloaded files. */
@@ -604,7 +612,7 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
       guard();
       if (!/^\d{5,7}$/.test(req.salesId)) throw new ReportBrowserError("bad_request", "The Sales ID must be 5–7 digits", 400);
       const s = await newSession(reportDownloadSessionBody(contextId));
-      const ctx: DlCtx = { steps: [], diagnostics: [], downloads: new Map() };
+      const ctx: DlCtx = { steps: [], diagnostics: [], downloads: new Map(), newTabs: [] };
       let stop: Stop | null = null;
       let cdp: Cdp | null = null;
       try {
@@ -617,10 +625,15 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
           } else if (method === "Browser.downloadProgress" || method === "Page.downloadProgress") {
             const d = ctx.downloads.get(String(params?.guid ?? ""));
             if (d && (params?.state === "completed" || params?.state === "canceled")) d.state = params.state;
+          } else if (method === "Target.targetCreated" && params?.targetInfo?.type === "page" && params?.targetInfo?.targetId !== a.targetId) {
+            // Noted only (host + path, no query); the Hub never uses or opens other tabs.
+            let u = "unknown"; try { const x = new URL(String(params.targetInfo.url || "about:blank")); u = x.protocol === "about:" ? "about:blank" : x.protocol === "blob:" ? "blob (made in the page)" : (x.hostname + x.pathname).slice(0, 80); } catch { /* keep unknown */ }
+            if (ctx.newTabs.length < 5) ctx.newTabs.push(u);
           }
         };
         // Browserbase keeps files saved to "downloads" and returns them through its API.
         await cdp.call("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: "downloads", eventsEnabled: true });
+        await cdp.call("Target.setDiscoverTargets", { discover: true }).catch(() => undefined);
         stop = await withDeadline(downloadWalk(cdp, a.tab, req, ctx), (DOWNLOAD_SESSION_SECONDS - 30) * 1000);
       } catch (e) {
         if (!(e instanceof ReportBrowserError)) throw e;

@@ -1259,6 +1259,17 @@ test("downloads: a canceled download (e.g. blocked domain) stops and names only 
   assert.doesNotMatch(JSON.stringify(r), /SECRET|\/x\/y\.pdf/);
 });
 
+test("downloads: a summary click that starts no download stops, says what was clicked, and only looks (never clicks again)", async () => {
+  const env = downloadSetup({ selects: { [`summary_download@${ASUM}`]: { value: { matches: 1, clicked: true, controls: ["icon mdi-download", "at y60 x2500"] } } } });
+  const r = await env.live.downloadReports("ctx_1", { salesId: SID, storeName: STORE });
+  assert.equal(r.stop?.code, "missing_report");
+  assert.equal(stepCalls(env, "summary_download"), 1, "the download icon is clicked exactly once");
+  assert.ok(r.steps.some(s => /Clicked the Account Summary's download icon, once \(icon mdi-download, at y60 x2500\)/.test(s.note)), JSON.stringify(r.steps));
+  assert.ok(r.steps.some(s => /No Account Summary download started within 60 seconds/.test(s.note)));
+  assert.ok(r.diagnostics.some(d => d.step === "after_summary_click"));
+  assert.ok(env.browser.sent.some(m => m.method === "Target.setDiscoverTargets"));
+});
+
 test("downloads: a Data Export page for another store stops", async () => {
   const env = downloadSetup({ dePage: page(DE, { lines: ["Data Export", "Sales ID: 777777"] }) });
   const r = await env.live.downloadReports("ctx_1", { salesId: SID, storeName: STORE });
