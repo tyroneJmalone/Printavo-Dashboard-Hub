@@ -46,7 +46,7 @@ const HELPERS = `
   };
   // Where the page's content may live: the page itself, open shadow roots, and
   // visible same-site frames (Chipply may embed a report in a frame). Never another site's frame.
-  const scan = { frames: 0, sameSiteFrames: 0, shadowRoots: 0 };
+  const scan = { frames: 0, sameSiteFrames: 0, shadowRoots: 0, frameInfo: [] };
   const roots = (() => {
     const out = [];
     const walk = (doc, depth) => {
@@ -58,7 +58,12 @@ const HELPERS = `
           scan.frames++;
           let fd = null; try { fd = el.contentDocument; } catch (_) { fd = null; }
           let host = null; try { host = fd && fd.location ? fd.location.hostname : null; } catch (_) { host = null; }
-          if (fd && host === HOST && depth < 2 && shown(el)) { scan.sameSiteFrames++; walk(fd, depth + 1); }
+          const ok = !!(fd && host === HOST && depth < 2 && shown(el));
+          // Address of the frame without its query (no tokens), plus its size: tells whether the report lives there.
+          let src = ""; try { const u = new URL(el.getAttribute("src") || "about:blank", el.baseURI || location.href); src = u.protocol === "about:" ? "about:blank" : u.hostname + u.pathname; } catch (_) {}
+          const r = el.getBoundingClientRect();
+          if (scan.frameInfo.length < 6) scan.frameInfo.push({ src, width: r.width, height: r.height, shown: shown(el), readable: ok });
+          if (ok) { scan.sameSiteFrames++; walk(fd, depth + 1); }
         }
       }
     };
@@ -67,7 +72,20 @@ const HELPERS = `
   })();
   const qa = (sel) => roots.flatMap((r) => Array.from(r.querySelectorAll(sel)));
   const allText = () => roots.map((r) => String((r.innerText ?? r.textContent) || "")).join("\\n");
-  const shape = () => ({ elements: Math.min(99999, qa("*").length), textChars: Math.min(999999, allText().length), frames: scan.frames, sameSiteFrames: scan.sameSiteFrames, shadowRoots: scan.shadowRoots });
+  // Short visible words on the page (never long text): what the page offers, e.g. a differently worded Export button.
+  const words = () => {
+    const seen = new Set();
+    for (const e of qa("*")) {
+      if (/^(script|style|option|td|th)$/i.test(e.tagName) || !shown(e)) continue;
+      const t = innermostText(e);
+      if (!t || t.length > 30 || /\\d{3,}|@/.test(t)) continue;
+      const pointer = (e.ownerDocument.defaultView || window).getComputedStyle(e).cursor === "pointer";
+      if (pointer || /export|download|result|csv|excel|report/.test(t)) seen.add((pointer ? "* " : "") + t);
+      if (seen.size >= 40) break;
+    }
+    return Array.from(seen);
+  };
+  const shape = () => ({ elements: Math.min(99999, qa("*").length), textChars: Math.min(999999, allText().length), frames: scan.frames, sameSiteFrames: scan.sameSiteFrames, shadowRoots: scan.shadowRoots, frameInfo: scan.frameInfo, words: words() });
   const ATTRS = ["aria-label", "title", "mattooltip", "ng-reflect-message", "data-original-title", "data-tooltip", "uib-tooltip", "alt"];
   const labelsOf = (e) => ATTRS.map((a) => n(e.getAttribute(a))).filter(Boolean);
   const innermostText = (e) => !Array.from(e.children).some((c) => n(c.textContent) === n(e.textContent)) ? n(e.textContent) : "";
@@ -206,7 +224,13 @@ export interface DownloadStepResult {
   /** Page structure counts on a stop (no content): helps tell "still loading" from "inside a frame". */
   page: PageShape | null;
 }
-export interface PageShape { elements: number; textChars: number; frames: number; sameSiteFrames: number; shadowRoots: number }
+export interface PageShape {
+  elements: number; textChars: number; frames: number; sameSiteFrames: number; shadowRoots: number;
+  /** Each frame's host + path (no query), size, and whether it could be read. */
+  frameInfo: Array<{ src: string; width: number; height: number; shown: boolean; readable: boolean }>;
+  /** Short visible words; "* " marks clickable-looking ones. Digits runs and emails are never included. */
+  words: string[];
+}
 export function sanitizeDownloadStep(x: unknown): DownloadStepResult {
   const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
   const controls = Array.isArray(o.controls) ? o.controls : [];
@@ -222,7 +246,12 @@ function sanitizeShape(x: unknown): PageShape | null {
   if (!x || typeof x !== "object") return null;
   const o = x as Record<string, unknown>;
   const k = (v: unknown, max: number) => Math.max(0, Math.min(max, Math.floor(Number(v) || 0)));
-  return { elements: k(o.elements, 99999), textChars: k(o.textChars, 999999), frames: k(o.frames, 99), sameSiteFrames: k(o.sameSiteFrames, 99), shadowRoots: k(o.shadowRoots, 999) };
+  const frameInfo = (Array.isArray(o.frameInfo) ? o.frameInfo : []).slice(0, 6).map((f: any) => ({
+    src: String(f?.src ?? "").toLowerCase().replace(/[^a-z0-9./:_-]/g, "").slice(0, 100),
+    width: k(f?.width, 9999), height: k(f?.height, 9999), shown: f?.shown === true, readable: f?.readable === true,
+  }));
+  const words = [...new Set((Array.isArray(o.words) ? o.words : []).map(w => String(w).toLowerCase().replace(/[^a-z0-9 *_-]/g, "").trim().slice(0, 32)).filter(w => w && !/\d{3,}/.test(w)))].slice(0, 40);
+  return { elements: k(o.elements, 99999), textChars: k(o.textChars, 999999), frames: k(o.frames, 99), sameSiteFrames: k(o.sameSiteFrames, 99), shadowRoots: k(o.shadowRoots, 999), frameInfo, words };
 }
 
 const path = (u: string) => { try { return new URL(u).pathname.toLowerCase(); } catch { return ""; } };

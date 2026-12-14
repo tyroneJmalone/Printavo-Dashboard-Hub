@@ -321,3 +321,13 @@ test("export control inside an open shadow root is found and clicked once", () =
   const d = sanitizeDownloadStep(JSON.parse(JSON.stringify(w.eval(exportControlScript(SID)))));
   assert.equal(d.clicked, true, JSON.stringify(d)); assert.deepEqual(clicks, ["exp"]);
 });
+
+test("stop diagnostics: frame address without query, sizes, and short words; no long text or numbers", () => {
+  const r = run(DE_URL, `<h1>Data Export</h1><iframe src="https://reports.example.com/x/export.aspx?token=SECRET"></iframe>
+    <div style="cursor:pointer">Export Data</div><p>Customer note with order 123456 and lots of words beyond thirty characters here</p>`, exportControlScript(SID));
+  assert.equal(r.d.blocked, "no-control"); assert.deepEqual(r.clicks, []);
+  const f = r.d.page!.frameInfo[0];
+  assert.equal(f.src, "reports.example.com/x/export.aspx"); assert.equal(f.readable, false);
+  assert.ok(r.d.page!.words.includes("* export data"), JSON.stringify(r.d.page!.words));
+  assert.ok(!JSON.stringify(r.d.page).includes("secret") && !JSON.stringify(r.d.page).includes("123456"));
+});
