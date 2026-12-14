@@ -116,6 +116,8 @@ export function ImportReview({ expectedStoreId, onSaved, onBusyChange }: { expec
       client.invalidateQueries({ queryKey: getGetChipplyStoreQueryKey(data.storeId) });
       client.invalidateQueries({ queryKey: ["chipply-detailed-data", data.storeId] });
       client.invalidateQueries({ queryKey: getGetChipplySetupQueryKey(data.storeId) });
+      client.invalidateQueries({ queryKey: ["chipply-store-check-holds", data.storeId] });
+      client.invalidateQueries({ queryKey: ["chipply-store-check-cycle", data.storeId] });
       onSaved?.(data.storeId);
     },
   });
@@ -138,15 +140,19 @@ export function ImportReview({ expectedStoreId, onSaved, onBusyChange }: { expec
     </>}
   </div>;
 }
-export function DetailedStoreData({ storeId, onBusyChange }: { storeId: string; onBusyChange?: (busy: boolean) => void }) {
-  const client = useQueryClient();
-  const query = useQuery({ queryKey: ["chipply-detailed-data", storeId], queryFn: async () => {
+/** The store's current Data Export snapshot (null when none is imported). Shared query key. */
+export function useStoreDataExport(storeId: string) {
+  return useQuery({ queryKey: ["chipply-detailed-data", storeId], queryFn: async () => {
     try { return await apiFetch<Detail>(`/chipply/data/stores/${encodeURIComponent(storeId)}`); }
     catch (error) {
       if (error instanceof Error && error.message === "No detailed Data Export imported for this store") return null;
       throw error;
     }
   }, refetchInterval: 30_000 });
+}
+export function DetailedStoreData({ storeId, onBusyChange }: { storeId: string; onBusyChange?: (busy: boolean) => void }) {
+  const client = useQueryClient();
+  const query = useStoreDataExport(storeId);
   const [review, setReview] = useState<Line | null>(null);
   const [reviewSnapshot, setReviewSnapshot] = useState("");
   const [invoiceId, setInvoiceId] = useState("");
@@ -163,7 +169,7 @@ export function DetailedStoreData({ storeId, onBusyChange }: { storeId: string; 
     <p className="text-xs text-slate-400">Compared against current locally mirrored Printavo details on each refresh, not a live external fetch. No writeback or automatic category changes. Mixed methods remain a separate bucket, never allocated to single methods.</p>
     <Link href="/chipply?tab=categories" className="inline-block text-xs text-emerald-400 underline">Open existing invoice category tool</Link>
     {query.isLoading && <p role="status">Loading detailed snapshot…</p>}<ErrorNotice error={query.error} />
-    {!query.isLoading && !query.error && !data && <p className="text-sm text-slate-400">No detailed snapshot imported. Import a detailed CSV or XLSX from Chipply Stores; missing financials are not zero.</p>}
+    {!query.isLoading && !query.error && !data && <p className="text-sm text-slate-400">No Data Export imported yet. Upload it with “Upload Data Export” in the Chipply reports box at the top of the store page; missing financials are not zero.</p>}
     {data && <>
       <p className="text-xs text-slate-400">{data.sourceName} · Imported {new Date(data.importedAt).toLocaleString()} · Event {data.salesOrder}</p><p className="break-all text-xs text-slate-500">SHA-256: {data.sourceHash}</p>
       <Totals summary={data.summary} />

@@ -30,7 +30,7 @@ function Row({ label, value, strong }: { label: string; value: string; strong?: 
   );
 }
 
-export function AccountSummaryPanel({ storeId }: { storeId: string }) {
+export function AccountSummaryPanel({ storeId, bare }: { storeId: string; bare?: boolean }) {
   const client = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -58,10 +58,10 @@ export function AccountSummaryPanel({ storeId }: { storeId: string }) {
   const saved = current.data?.accountSummary ?? null;
   const s = saved?.summary;
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 space-y-2 text-sm" data-testid="panel-account-summary">
+    <div className={bare ? "space-y-2 text-sm" : "bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 space-y-2 text-sm"} data-testid="panel-account-summary">
       <div className="flex items-center gap-2 flex-wrap">
         <FileText size={15} className="text-[#059669]" />
-        <h2 className="text-sm font-semibold text-white">Chipply Account Summary</h2>
+        <h2 className="text-sm font-semibold text-white">Account Summary <span className="font-normal text-slate-500">· PDF</span></h2>
         <input ref={input} type="file" accept="application/pdf,.pdf" className="hidden" data-testid="input-account-summary"
           onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload.mutate(f); }} />
         <Button size="sm" variant="outline" className="ml-auto border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white"

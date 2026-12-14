@@ -5,7 +5,7 @@ import { DetailedStoreData } from "@/components/chipply/DetailedData";
 import { SummaryPanel, summaryStoreKey } from "@/components/chipply/SummaryImport";
 import { StoreCheckCycle } from "@/components/chipply/StoreCheckCycle";
 import { StoreCheckHolds } from "@/components/chipply/StoreCheckHolds";
-import { AccountSummaryPanel } from "@/components/chipply/AccountSummaryPanel";
+import { StoreReportUploads } from "@/components/chipply/StoreReportUploads";
 import { ThreadLinks } from "@/components/merchPipeline/ThreadLinks";
 import {
   useGetChipplyStore,
@@ -216,6 +216,7 @@ export default function ChipplyStoreDetail() {
           return;
         }
         setMarginPreview(data.marginRows);
+        requestAnimationFrame(() => document.getElementById("section-margins")?.scrollIntoView({ behavior: "smooth", block: "start" }));
       },
       onError: (err) =>
         toast({
@@ -253,6 +254,17 @@ export default function ChipplyStoreDetail() {
     if (!file) return;
     try {
       const fileText = await readCsvFile(file);
+      // A Data Export picked here by mistake: point to the right uploader instead of a parse error.
+      const header = fileText.split(/\r?\n/, 1)[0] ?? "";
+      if (/Sales Order/i.test(header) && /Item Total/i.test(header)) {
+        toast({
+          title: "That's a Data Export, not a Margin Report",
+          description: "Use “Upload Data Export” in the Chipply reports box at the top of this page.",
+          variant: "destructive",
+        });
+        document.getElementById("section-report-uploads")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
       parseFileMutation.mutate({ data: { fileText } });
     } catch (err) {
       toast({
@@ -440,6 +452,7 @@ export default function ChipplyStoreDetail() {
           </div>
         </div>
 
+        <StoreReportUploads storeId={id} marginCount={marginStyles.length} onUploadMargin={() => marginFileRef.current?.click()} />
         <StoreCheckCycle storeId={id} invalidateKey={getGetChipplyStoreQueryKey(id)} />
         <SummaryPanel storeId={id} readOnly compact />
         <DetailedStoreData storeId={id} />
@@ -477,7 +490,6 @@ export default function ChipplyStoreDetail() {
               </div>
             </div>
             <StoreCheckHolds storeId={id} notesVersion={store.notes ?? null} />
-            <AccountSummaryPanel storeId={id} />
 
             {store.orderTotal !== null && (
               <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3">
@@ -933,10 +945,8 @@ export default function ChipplyStoreDetail() {
               </Button>
             )}
           </div>
-          <p className="text-xs text-slate-400">
-            For a “Data-Export-All-Results” file, use{" "}
-            <Link href="/chipply" className="text-emerald-400 underline">Chipply Stores → Import detailed data · CSV / XLSX</Link>
-            {" "}instead. This uploader expects the separate Margin Report with per-style total sales, costs, and profit.
+          <p className="px-4 py-2 text-xs text-slate-400">
+            For a “Data-Export-All-Results” file, use “Upload Data Export” in the Chipply reports box at the top of this page. This uploader expects the separate Margin Report with per-style total sales, costs, and profit.
           </p>
           {marginPreview && marginStyles.length > 0 && (
             <p className="px-4 py-2 text-xs text-amber-200 bg-amber-950/40 border-b border-amber-800/50">
