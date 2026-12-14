@@ -6,6 +6,13 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 14 — Automatic Chipply report downloads (store button + Wednesday run)
+- **Tyler's request:** have the published Hub fetch each store's Chipply reports with his Chipply sign-in, both from a button on the store page and automatically each week before the Wednesday check cycle.
+- **What was built:** Finance → Chipply Checks → Admin & setup has a new "Automatic Chipply report downloads" panel. It has an on/off switch (off by default) and a one-time Chipply sign-in. Tyler types his password in a private Chipply window, the Hub never sees it, and the sign-in is kept for 30 days or until Chipply ends it. Each store page gets a **Download from Chipply** button (admins only). The Hub opens the store in Chipply, goes Data Export → Export → All Results, returns to the store, then opens Account Summary → download icon, the same clicks shown in Tyler's recordings.
+- **Safety checks before anything is imported:** both files must carry this store's Sales ID, and the Data Export must agree with the Account Summary on order count, Total and Fundraising. Any difference stops the run and imports nothing. Imports work like a manual upload, and earlier versions are kept. The browser reaches manage.chipply.com only, never types a password, and stops at any sign-in page or verification challenge. Recording and logging are off. A run is refused if Browserbase's included minutes are nearly used up, so there is no overage.
+- **Weekly run:** Wednesdays at 7:00 AM Eastern, before the check cycle, published Hub only. It handles up to 10 stores that closed in the last 60 days and are still missing either report. If Chipply asks to sign in again, the run stops and says so.
+- **Caveat:** the exact Export and Account Summary download controls have not been seen by the Hub yet. If the first live run cannot find exactly one matching control, it stops without clicking and lists the control labels it saw, so the match can be tightened. Production data check: Hollis and GCCSA already agree on all three cross-check figures.
+
 ### Dec 14 — Held check with no button to continue (vendor difference)
 - **What Tyler saw:** after editing the Hollis Brookline draft, the check sat on hold and no button moved it forward.
 - **Why:** QuickBooks already has a vendor named exactly "Hollis Brookline Cal Ripken", but its printed name or address differs from the draft. A check prints the vendor's own name and address, so the Hub holds rather than print something different from what was reviewed. That hold only said "fix it"; it offered no action and did not show what differed.

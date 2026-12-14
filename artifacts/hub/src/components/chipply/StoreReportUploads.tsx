@@ -3,6 +3,7 @@ import { FileSpreadsheet, FolderUp, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DetailedDataImport, useStoreDataExport } from "./DetailedData";
 import { AccountSummaryPanel } from "./AccountSummaryPanel";
+import { StoreAutoFetchRow } from "./ChipplyAutoFetch";
 
 /**
  * Store page: every Chipply report upload for this store in one place, near the top.
@@ -25,6 +26,8 @@ export function StoreReportUploads({ storeId, marginCount, onUploadMargin }: {
         </h2>
         <p className="text-xs text-slate-500">For the check, upload the Data Export and the Account Summary. The Margin Report is optional.</p>
       </div>
+
+      <StoreAutoFetchRow storeId={storeId} />
 
       <div className="space-y-1 border-t border-slate-800 pt-3" data-testid="row-data-export">
         <div className="flex items-center gap-2 flex-wrap">

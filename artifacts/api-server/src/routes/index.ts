@@ -16,6 +16,7 @@ import { createLegalDraftsRouter, shouldMountLegalDraftPreview } from "./legalDr
 import { createFinanceChipplyChecksRouter } from "./financeChipplyChecks";
 import { createChipplyCheckCycleRouter } from "./chipplyCheckCycle";
 import { createFinanceReportBrowserRouter } from "./financeReportBrowser";
+import { createChipplyReportFetchRouter } from "./financeChipplyReportFetch";
 import adminUpdatesRouter from "./adminUpdates";
 import reportsRouter from "./reports";
 import orderActivityLogRouter from "./orderActivityLog";
@@ -125,6 +126,8 @@ if (shouldMountLegalDraftPreview()) router.use(createLegalDraftsRouter());
 router.use(createFinanceChipplyChecksRouter());
 // Weekly Wednesday cycle (admin-only; Hub bookkeeping only, never QuickBooks).
 router.use(createChipplyCheckCycleRouter());
+// Automatic Chipply report downloads (admin-only; off until an admin turns it on; all environments).
+router.use(createChipplyReportFetchRouter());
 // Development-only Browserbase report-browser pilot (admin-only per route; isolated
 // from QuickBooks). Never mounted in a published deployment.
 if (process.env.REPLIT_DEPLOYMENT !== "1") router.use(createFinanceReportBrowserRouter());

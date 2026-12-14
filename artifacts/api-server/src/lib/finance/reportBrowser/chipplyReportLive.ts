@@ -5,9 +5,14 @@ import {
   READ_PAGE_SCRIPT, READY_SCRIPT, REPORT_PATH, surveySalesReport, type SalesReportSurvey, resultDiagnosticsScript, resultSelectScript, resultSelectionVerdict, sanitizeSelectResult, selectionAllowedVerdict, sanitizeResultDiagnostics, sanitizeSearchDiagnostics, SEARCH_CONTROL_LABEL, SEARCH_FIELD_LABEL, searchBlocker, toSnapshot, type Inspection, type PageRead, type ParsedReport,
 } from "./chipplyReportPage";
 import {
-  FETCH_SESSION_SECONDS, PILOT_SIGNIN_URL, pilotFetchSessionBody, pilotSignInSessionBody,
-  type FetchRequest, type PageSnapshot, type PilotProvider,
+  DOWNLOAD_SESSION_SECONDS, FETCH_SESSION_SECONDS, PILOT_SIGNIN_URL, pilotFetchSessionBody, pilotSignInSessionBody, reportDownloadSessionBody,
+  type DownloadedFile, type FetchRequest, type PageSnapshot, type PilotProvider, type ReportDownloader, type ReportDownloadResult,
 } from "./chipplyReportProvider";
+import {
+  allResultsChoiceScript, checkReportDestination, downloadHost, exportControlScript, REPORT_MENU_LABEL, sanitizeDownloadStep, storeMenuItemScript, summaryDownloadScript,
+  type DownloadStepResult, type ReportKind,
+} from "./chipplyDownloadPage";
+import { readZipEntries } from "./zipEntries";
 
 /**
  * LIVE provider for the saved-session Chipply report test.
@@ -38,9 +43,15 @@ class Cdp {
   private n = 0;
   closed = false;
   onClose: (() => void) | null = null;
+  /** Protocol events (messages without an id), e.g. download progress. */
+  onEvent: ((method: string, params: any) => void) | null = null;
   constructor(private socket: CdpSocket) {
     socket.onMessage((d) => {
-      try { const m = JSON.parse(d); if (typeof m.id === "number") { this.pending.get(m.id)?.(m); this.pending.delete(m.id); } } catch { /* not JSON */ }
+      try {
+        const m = JSON.parse(d);
+        if (typeof m.id === "number") { this.pending.get(m.id)?.(m); this.pending.delete(m.id); }
+        else if (typeof m.method === "string") this.onEvent?.(m.method, m.params ?? {});
+      } catch { /* not JSON */ }
     });
     socket.onError(() => {
       if (this.closed) return;
@@ -67,16 +78,21 @@ export interface LiveProviderDeps {
   fetch: typeof fetch;
   openSocket: OpenSocket;
   isDeployment?: boolean;
+  /**
+   * Lets the published Hub use this provider. Only the automatic report
+   * download feature sets it (behind its own admin switch); the pilot never does.
+   */
+  allowDeployment?: boolean;
   sleep?: (ms: number) => Promise<void>;
 }
 
-export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotProvider {
+export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotProvider & ReportDownloader {
   const bb = createBrowserbaseClient({ apiKey: deps.apiKey, fetch: deps.fetch, openSocket: deps.openSocket, isDeployment: deps.isDeployment });
   const sleep = deps.sleep ?? ((ms: number) => new Promise(r => setTimeout(r, ms)));
   const signIns = new Map<string, Cdp>();
   const guard = () => {
-    if (deps.isDeployment) throw new ReportBrowserError("unavailable", "Not available outside development", 404);
-    if (!deps.apiKey) throw new ReportBrowserError("not_configured", "BROWSERBASE_API_KEY is not set in development Secrets");
+    if (deps.isDeployment && !deps.allowDeployment) throw new ReportBrowserError("unavailable", "Not available outside development", 404);
+    if (!deps.apiKey) throw new ReportBrowserError("not_configured", "BROWSERBASE_API_KEY is not set in Secrets");
   };
 
   async function newSession(body: unknown) {
@@ -345,7 +361,7 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
     let survey: SalesReportSurvey | null = null;
     let storeOpenUsed = false;
     let menuUsed = false;
-    const stopWith = (stop: Stop) => ({ steps, chain, last, report: null as PageRead | null, summary: null as PageRead | null, stop, nameOnly, offSite, search, survey });
+    const stopWith = (stop: Stop) => ({ steps, chain, last, report: null as PageRead | null, summary: null as PageRead | null, storePage: null as PageRead | null, stop, nameOnly, offSite, search, survey });
 
     for (let i = 0; i < MAX_PAGES; i++) {
       if (landed) { last = landed; landed = null; chain.push(last.url); }
@@ -366,6 +382,10 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
         steps.push({ page: where, note: "Landed on a page for a different Sales ID" });
         return stopWith({ code: "changed_store", message: "Following the link landed on a page for a different Sales ID. Stopped." });
       }
+      if (req.untilStorePage && search?.storeOpen?.destinationVerified) {
+        // Download runs stop the walk on the verified store page; the report menus are clicked from there.
+        return { ...stopWith({ code: "path_not_verified", message: "" }), stop: null as Stop | null, storePage: last };
+      }
       nameOnly += countNameOnlyLinks(last, req.storeName, req.salesId);
       survey = surveySalesReport(survey, last, req.salesId);
       const onReport = new URL(last.url).pathname.toLowerCase() === REPORT_PATH;
@@ -384,7 +404,8 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
             last = report;
           }
         }
-        return { steps, chain, last, report: last, summary, stop: null as Stop | null, nameOnly, offSite, search, survey };
+        if (req.untilStorePage) return stopWith({ code: "path_not_verified", message: "A site link went straight to the Fundraising page instead of the store page. Stopped; the downloads start from the store page." });
+        return { steps, chain, last, report: last, summary, storePage: null as PageRead | null, stop: null as Stop | null, nameOnly, offSite, search, survey };
       }
       const hop = planHop(last, req.salesId, chain);
       offSite += hop.offSiteIgnored;
@@ -439,7 +460,190 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
     return stopWith({ code: "path_not_verified", message: `The Fundraising page was not reached within ${MAX_PAGES} pages. Stopped.` });
   }
 
+  // ---------------- Report downloads (Data Export + Account Summary) ----------------
+
+  type Dl = { name: string; host: string; state: "inProgress" | "completed" | "canceled" };
+  type DlCtx = { steps: Inspection["steps"]; diagnostics: ReportDownloadResult["diagnostics"]; downloads: Map<string, Dl> };
+
+  async function clickStep(cdp: Cdp, tab: string, expression: string, step: string, ctx: DlCtx): Promise<DownloadStepResult> {
+    const r = sanitizeDownloadStep((await cdp.call("Runtime.evaluate", { expression, returnByValue: true }, tab))?.result?.value);
+    if (!r.clicked) ctx.diagnostics.push({ step, blocked: r.blocked, matches: r.matches, controls: r.controls });
+    return r;
+  }
+
+  /** Store page → one report menu item → its verified page. */
+  async function openReportPage(cdp: Cdp, tab: string, salesId: string, from: PageRead, kind: ReportKind, ctx: DlCtx): Promise<{ page: PageRead } | { stop: Stop }> {
+    const what = REPORT_MENU_LABEL[kind];
+    const where = describeUrl(from.url, salesId);
+    const r = await clickStep(cdp, tab, storeMenuItemScript(salesId, kind), `menu:${kind}`, ctx);
+    if (!r.clicked) {
+      const why = (r.blocked ?? "not clicked").replace(/-/g, " ");
+      ctx.steps.push({ page: where, note: `${what} menu not clicked (${why})` });
+      return { stop: { code: "path_not_verified", message: `The store page's "${what}" menu item could not be singled out safely (${why}). Nothing was clicked.` } };
+    }
+    ctx.steps.push({ page: where, note: `Clicked the store page's "${what}" menu item, once` });
+    let last = from;
+    for (let k = 0; k < 15; k++) {
+      await sleep(k === 0 ? 1500 : 1000);
+      last = await read(cdp, tab);
+      const d = checkReportDestination(last, salesId, from.url, kind);
+      if (d.kind === "stop") { ctx.steps.push({ page: describeUrl(last.url, salesId), note: `${what} page not accepted` }); return { stop: d.stop }; }
+      if (d.kind === "verified") { ctx.steps.push({ page: describeUrl(last.url, salesId), note: `${what} page shows this exact Sales ID` }); return { page: last }; }
+    }
+    ctx.steps.push({ page: describeUrl(last.url, salesId), note: `The ${what} page did not open` });
+    return { stop: { code: "path_not_verified", message: `Clicking "${what}" did not open its page for this Sales ID in this tab. Stopped.` } };
+  }
+
+  /** Waits for a download that began after `before` known downloads, until it completes or is canceled. */
+  async function awaitDownload(before: Set<string>, what: string, ctx: DlCtx, where: string): Promise<Stop | null> {
+    let guid: string | null = null;
+    for (let k = 0; k < 240; k++) {
+      await sleep(500);
+      if (!guid) guid = [...ctx.downloads.keys()].find(g => !before.has(g)) ?? null;
+      if (!guid) { if (k >= 40) break; continue; }
+      const d = ctx.downloads.get(guid)!;
+      if (d.state === "completed") { ctx.steps.push({ page: where, note: `${what} downloaded (from ${d.host})` }); return null; }
+      if (d.state === "canceled") {
+        ctx.steps.push({ page: where, note: `${what} download was canceled (from ${d.host})` });
+        return { code: "provider_policy", message: `The ${what} download was canceled by the browser (source: ${d.host}). If the source is not manage.chipply.com, the browser's site allowlist blocked it.` };
+      }
+    }
+    ctx.steps.push({ page: where, note: guid ? `${what} download did not finish` : `No ${what} download started` });
+    return { code: "missing_report", message: guid ? `The ${what} download did not finish in time. Stopped.` : `Clicking the control did not start a ${what} download. Stopped.` };
+  }
+
+  async function downloadWalk(cdp: Cdp, tab: string, req: { salesId: string; storeName: string }, ctx: DlCtx): Promise<Stop | null> {
+    const { salesId } = req;
+    const w = await walk(cdp, tab, {
+      salesId, storeName: req.storeName, mode: "inspect", accountMarker: null, scenario: null,
+      allowSearch: true, allowSelect: true, openAfterSelect: true, openStoreRow: true, untilStorePage: true,
+    });
+    ctx.steps.push(...w.steps);
+    if (!w.storePage) return w.stop ?? { code: "path_not_verified", message: "The store page for this Sales ID was not reached. Stopped." };
+    const storeUrl = w.storePage.url;
+
+    // 1. Data Export → Export → All Results.
+    const de = await openReportPage(cdp, tab, salesId, w.storePage, "data_export", ctx);
+    if ("stop" in de) return de.stop;
+    const deWhere = describeUrl(de.page.url, salesId);
+    await sleep(3000); // let Chipply fill the page (dates are prefilled by the site)
+    const exp = await clickStep(cdp, tab, exportControlScript(salesId), "export_control", ctx);
+    if (!exp.clicked) {
+      const why = (exp.blocked ?? "not clicked").replace(/-/g, " ");
+      ctx.steps.push({ page: deWhere, note: `Export control not clicked (${why})` });
+      return { code: "path_not_verified", message: `The Data Export page's Export control could not be singled out safely (${why}). Nothing was clicked.` };
+    }
+    ctx.steps.push({ page: deWhere, note: "Clicked the Data Export page's Export control, once" });
+    const before1 = new Set(ctx.downloads.keys());
+    let choice: DownloadStepResult | null = null;
+    for (let k = 0; k < 4; k++) {
+      await sleep(800);
+      choice = sanitizeDownloadStep((await cdp.call("Runtime.evaluate", { expression: allResultsChoiceScript(salesId), returnByValue: true }, tab))?.result?.value);
+      if (choice.clicked || choice.blocked !== "no-choice") break;
+    }
+    if (!choice?.clicked) {
+      const why = (choice?.blocked ?? "not clicked").replace(/-/g, " ");
+      ctx.diagnostics.push({ step: "all_results", blocked: choice?.blocked ?? null, matches: choice?.matches ?? 0, controls: choice?.controls ?? [] });
+      ctx.steps.push({ page: deWhere, note: `"All Results" not clicked (${why})` });
+      return { code: "path_not_verified", message: `The Export menu's "All Results" choice could not be singled out safely (${why}). Nothing else was clicked.` };
+    }
+    ctx.steps.push({ page: deWhere, note: "Chose \"All Results\" in the Export menu, once" });
+    const s1 = await awaitDownload(before1, "Data Export", ctx, deWhere);
+    if (s1) return s1;
+
+    // 2. Back to the verified store page → Account Summary → its download icon.
+    await navigate(cdp, tab, storeUrl);
+    let store: PageRead | null = null;
+    for (let k = 0; k < 10 && !store; k++) {
+      const p = await read(cdp, tab);
+      const d = checkStorePageDestination(p, salesId, de.page.url);
+      if (d.kind === "stop") { ctx.steps.push({ page: describeUrl(p.url, salesId), note: "Store page not accepted on return" }); return d.stop; }
+      if (d.kind === "verified") store = p; else await sleep(1000);
+    }
+    if (!store) return { code: "path_not_verified", message: "The store page did not show this exact Sales ID when returning to it. Stopped." };
+    ctx.steps.push({ page: describeUrl(store.url, salesId), note: "Returned to the store page (same address as before)" });
+    const as = await openReportPage(cdp, tab, salesId, store, "account_summary", ctx);
+    if ("stop" in as) return as.stop;
+    const asWhere = describeUrl(as.page.url, salesId);
+    const before2 = new Set(ctx.downloads.keys());
+    let dl: DownloadStepResult | null = null;
+    for (let k = 0; k < 6; k++) {
+      await sleep(k === 0 ? 2000 : 1000);
+      dl = sanitizeDownloadStep((await cdp.call("Runtime.evaluate", { expression: summaryDownloadScript(salesId), returnByValue: true }, tab))?.result?.value);
+      if (dl.clicked || dl.blocked !== "no-control") break;
+    }
+    if (!dl?.clicked) {
+      const why = (dl?.blocked ?? "not clicked").replace(/-/g, " ");
+      ctx.diagnostics.push({ step: "summary_download", blocked: dl?.blocked ?? null, matches: dl?.matches ?? 0, controls: dl?.controls ?? [] });
+      ctx.steps.push({ page: asWhere, note: `Download icon not clicked (${why})` });
+      return { code: "path_not_verified", message: `The Account Summary's download icon could not be singled out safely (${why}). Nothing was clicked.` };
+    }
+    ctx.steps.push({ page: asWhere, note: "Clicked the Account Summary's download icon, once" });
+    return awaitDownload(before2, "Account Summary", ctx, asWhere);
+  }
+
+  /** Picks exactly one CSV/XLSX and one PDF from the session's downloaded files. */
+  function pickFiles(zip: Buffer): { dataExport: DownloadedFile | null; accountSummary: DownloadedFile | null; problem: string | null } {
+    const entries = readZipEntries(zip);
+    const sheets = entries.filter(e => /\.(csv|xlsx)$/i.test(e.name));
+    const pdfs = entries.filter(e => /\.pdf$/i.test(e.name) || e.data.subarray(0, 5).toString("latin1") === "%PDF-");
+    if (sheets.length > 1) return { dataExport: null, accountSummary: null, problem: "More than one spreadsheet was downloaded, so the Data Export could not be singled out." };
+    if (pdfs.length > 1) return { dataExport: null, accountSummary: null, problem: "More than one PDF was downloaded, so the Account Summary could not be singled out." };
+    return { dataExport: sheets[0] ?? null, accountSummary: pdfs[0] ?? null, problem: null };
+  }
+
+  const downloader: ReportDownloader = {
+    async downloadReports(contextId, req) {
+      guard();
+      if (!/^\d{5,7}$/.test(req.salesId)) throw new ReportBrowserError("bad_request", "The Sales ID must be 5–7 digits", 400);
+      const s = await newSession(reportDownloadSessionBody(contextId));
+      const ctx: DlCtx = { steps: [], diagnostics: [], downloads: new Map() };
+      let stop: Stop | null = null;
+      let cdp: Cdp | null = null;
+      try {
+        const a = await attach(s.connectUrl);
+        cdp = a.cdp;
+        cdp.onEvent = (method, params) => {
+          if (method === "Browser.downloadWillBegin" || method === "Page.downloadWillBegin") {
+            const guid = String(params?.guid ?? "");
+            if (guid && !ctx.downloads.has(guid)) ctx.downloads.set(guid, { name: String(params?.suggestedFilename ?? "").slice(0, 120), host: downloadHost(params?.url), state: "inProgress" });
+          } else if (method === "Browser.downloadProgress" || method === "Page.downloadProgress") {
+            const d = ctx.downloads.get(String(params?.guid ?? ""));
+            if (d && (params?.state === "completed" || params?.state === "canceled")) d.state = params.state;
+          }
+        };
+        // Browserbase keeps files saved to "downloads" and returns them through its API.
+        await cdp.call("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: "downloads", eventsEnabled: true });
+        stop = await withDeadline(downloadWalk(cdp, a.tab, req, ctx), (DOWNLOAD_SESSION_SECONDS - 30) * 1000);
+      } catch (e) {
+        if (!(e instanceof ReportBrowserError)) throw e;
+        stop = { code: "provider_error", message: e.message };
+      } finally {
+        cdp?.close();
+        await bb.release(s.id).catch(() => undefined);
+      }
+      const base = { sessionId: s.id, steps: ctx.steps, diagnostics: ctx.diagnostics, downloadHosts: [...new Set([...ctx.downloads.values()].map(d => d.host))] };
+      if (stop) return { ...base, stop, dataExport: null, accountSummary: null };
+      // Files sync to Browserbase shortly after the browser finishes them.
+      let picked: ReturnType<typeof pickFiles> = { dataExport: null, accountSummary: null, problem: null };
+      for (let k = 0; k < 15; k++) {
+        const zip = await bb.downloads(s.id);
+        if (zip.length) {
+          picked = pickFiles(zip);
+          if (picked.problem || (picked.dataExport && picked.accountSummary)) break;
+        }
+        await sleep(2000);
+      }
+      if (picked.problem) return { ...base, stop: { code: "ambiguous", message: picked.problem }, dataExport: null, accountSummary: null };
+      if (!picked.dataExport || !picked.accountSummary) {
+        return { ...base, stop: { code: "missing_report", message: `The browser finished the downloads, but Browserbase did not return ${!picked.dataExport && !picked.accountSummary ? "either file" : !picked.dataExport ? "the Data Export" : "the Account Summary"}. Try again in a few minutes.` }, dataExport: null, accountSummary: null };
+      }
+      return { ...base, stop: null, dataExport: picked.dataExport, accountSummary: picked.accountSummary };
+    },
+  };
+
   return {
+    ...downloader,
     mode: "live",
     async browserTime() { guard(); const p = await bb.checkPlan(); return { used: p.browserMinutesUsed, included: p.includedMinutes, plan: p.planName }; },
     async createContext() {

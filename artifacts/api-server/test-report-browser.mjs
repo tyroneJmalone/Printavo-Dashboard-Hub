@@ -7,7 +7,7 @@ import path from "node:path";
 const dir = path.join(import.meta.dirname, ".report-browser-test");
 mkdirSync(dir, { recursive: true });
 try {
-  await build({ entryPoints: ["tests/reportBrowser.test.ts", "tests/chipplyReportPilot.test.ts", "tests/chipplyReportLive.test.ts"], absWorkingDir: import.meta.dirname,
+  await build({ entryPoints: ["tests/reportBrowser.test.ts", "tests/chipplyReportPilot.test.ts", "tests/chipplyReportLive.test.ts", "tests/chipplyAutoFetch.test.ts"], absWorkingDir: import.meta.dirname,
     outdir: dir, outExtension: { ".js": ".mjs" }, bundle: true, platform: "node", format: "esm", packages: "external",
     plugins: [{ name: "no-live-side-effects", setup(build) {
       build.onResolve({ filter: /^(@workspace\/db|\.\.\/middlewares\/requireStaff|\.\.\/lib\/logger)$/ }, args => ({ path: args.path, namespace: "blocked" }));
@@ -18,6 +18,6 @@ try {
       }));
     }}],
   });
-  const result = spawnSync(process.execPath, ["--test", `${dir}/reportBrowser.test.mjs`, `${dir}/chipplyReportPilot.test.mjs`, `${dir}/chipplyReportLive.test.mjs`], { stdio: "inherit" });
+  const result = spawnSync(process.execPath, ["--test", `${dir}/reportBrowser.test.mjs`, `${dir}/chipplyReportPilot.test.mjs`, `${dir}/chipplyReportLive.test.mjs`, `${dir}/chipplyAutoFetch.test.mjs`], { stdio: "inherit" });
   process.exitCode = result.status ?? 1;
 } finally { rmSync(dir, { recursive: true, force: true }); }

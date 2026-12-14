@@ -23,6 +23,7 @@ import { startQuoteQueueMonitor } from "./lib/quoteIntake/quoteQueue";
 import { createPgDirectDeps } from "./lib/quoteIntake/pgDirect";
 import { startCloseEmailImportScheduler } from "./lib/chipply/closeEmailAutoImport";
 import { startWeeklyCycleScheduler } from "./lib/finance/chipplyChecks/weeklyCycleRuntime";
+import { startChipplyAutoFetchScheduler } from "./lib/finance/reportBrowser/chipplyAutoFetchRuntime";
 
 const rawPort = process.env["PORT"];
 
@@ -79,6 +80,8 @@ initializePrintavoConnection().then(() => app.listen(port, (err) => {
     { name: "chipply-close-email-import", start: () => startCloseEmailImportScheduler(logger) },
     // Chipply checks weekly cycle: published Hub only, Wednesdays 8 AM Eastern.
     { name: "chipply-checks-weekly-cycle", start: () => startWeeklyCycleScheduler(logger) },
+    // Chipply report downloads: published Hub only, Wednesdays 7 AM Eastern, only when an admin turned it on.
+    { name: "chipply-report-auto-download", start: () => startChipplyAutoFetchScheduler(logger) },
     { name: "knowledge-drive-sync", start: () => startKnowledgeDriveScheduler(logger) },
     { name: "shipment-tracking-refresh", start: () => {
       if (process.env.NODE_ENV !== "production") return;

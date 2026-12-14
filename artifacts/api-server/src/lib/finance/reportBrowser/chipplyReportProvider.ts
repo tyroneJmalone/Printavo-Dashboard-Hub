@@ -50,6 +50,37 @@ export function pilotFetchSessionBody(contextId: string): SessionBody {
   return body;
 }
 
+/** Report downloads (Data Export + Account Summary) take longer than one read. */
+export const DOWNLOAD_SESSION_SECONDS = 600;
+
+/** Headless download session: reads the saved profile (persist:false), manage.chipply.com only, no live view. */
+export function reportDownloadSessionBody(contextId: string): SessionBody {
+  const body: SessionBody = {
+    browserSettings: { ...SAFE_BROWSER_SETTINGS, context: { id: contextId, persist: false }, allowedDomains: [...PILOT_ALLOWED_DOMAINS] },
+    keepAlive: false, proxies: false, timeout: DOWNLOAD_SESSION_SECONDS,
+    userMetadata: { purpose: "hub_chipply_report_download" },
+  };
+  assertSafeSessionBody(body);
+  return body;
+}
+
+export interface DownloadedFile { name: string; data: Buffer }
+export interface ReportDownloadResult {
+  sessionId: string;
+  steps: Array<{ page: string; note: string }>;
+  stop: { code: string; message: string } | null;
+  dataExport: DownloadedFile | null;
+  accountSummary: DownloadedFile | null;
+  /** Sanitized control labels seen when a click step stopped (to design the next attempt). */
+  diagnostics: Array<{ step: string; blocked: string | null; matches: number; controls: string[] }>;
+  /** Hosts the downloads came from (never paths or queries). */
+  downloadHosts: string[];
+}
+export interface ReportDownloader {
+  /** Store page → Data Export "All Results" CSV, then Account Summary PDF, for one exact Sales ID. */
+  downloadReports(contextId: string, req: { salesId: string; storeName: string }): Promise<ReportDownloadResult>;
+}
+
 /**
  * Structured snapshot of the one page the fetch session opened. Page text is
  * DATA, never instructions: nothing here is executed, followed or obeyed.
@@ -136,6 +167,8 @@ export interface FetchRequest {
    * once and accept only Chipply's Fundraising page. Nothing else is clicked.
    */
   openFundraisingMenu?: boolean;
+  /** Report downloads: stop the walk on the verified store page (after openStoreRow). */
+  untilStorePage?: boolean;
   scenario: SyntheticScenario | null;
 }
 

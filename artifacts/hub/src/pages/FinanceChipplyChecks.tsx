@@ -13,6 +13,7 @@ import { useToast } from "@/hooks/use-toast";
 import { AlertTriangle, ChevronRight, ExternalLink, FlaskConical, Inbox, Landmark, Loader2, Lock, RefreshCcw, Settings2 } from "lucide-react";
 import { fmtMoney } from "./ChipplyStores";
 import { ReportBrowserPanel } from "./finance/ReportBrowserPanel";
+import { ChipplyAutoFetchPanel } from "@/components/chipply/ChipplyAutoFetch";
 import { ChipplyCheckBatches, type Batch } from "./finance/ChipplyCheckBatches";
 import { ChipplyCheckWeeklyCycle, useWeeklyOverview } from "./finance/ChipplyCheckWeeklyCycle";
 import { ChipplyChecksSettings } from "./finance/ChipplyChecksSettings";
@@ -177,6 +178,7 @@ function ChecksBody() {
             )}
             {data && <AllCandidates candidates={data.candidates} onOpen={(id) => setSelected(id)} />}
             <IntakePanel intake={intake.data} loading={intake.isLoading} error={intake.isError} />
+            <ChipplyAutoFetchPanel />
             {/* Browserbase report-browser pilot stays development-only. */}
             {import.meta.env.DEV && <ReportBrowserPanel />}
           </div>

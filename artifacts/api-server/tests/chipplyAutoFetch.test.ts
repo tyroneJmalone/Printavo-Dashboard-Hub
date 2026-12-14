@@ -1,0 +1,297 @@
+// Fake-only tests for automatic Chipply report downloads. No network, no browser, no database.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { deflateRawSync, crc32 } from "node:zlib";
+import { JSDOM } from "jsdom";
+import {
+  allResultsChoiceScript, checkReportDestination, downloadHost, exportControlScript, sanitizeDownloadStep, storeMenuItemScript, summaryDownloadScript,
+} from "../src/lib/finance/reportBrowser/chipplyDownloadPage";
+import type { PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
+import { readZipEntries } from "../src/lib/finance/reportBrowser/zipEntries";
+import { createChipplyAutoFetch, crossCheck, type AutoFetchRecord } from "../src/lib/finance/reportBrowser/chipplyAutoFetch";
+import type { ReportDownloadResult } from "../src/lib/finance/reportBrowser/chipplyReportProvider";
+
+const SID = "643571";
+const M = "https://manage.chipply.com";
+
+// ── Page scripts against Chipply-shaped markup (jsdom). Click listeners prove what is activated. ──
+function run(url: string, body: string, script: string) {
+  const dom = new JSDOM(`<!doctype html><body>${body}</body>`, { runScripts: "outside-only", pretendToBeVisual: true, url });
+  const w = dom.window as any;
+  w.HTMLElement.prototype.getBoundingClientRect = function () { return { width: 100, height: 20 }; };
+  const clicks: string[] = [];
+  w.document.addEventListener("click", (e: any) => clicks.push(e.target.id || e.target.tagName), true);
+  const d = sanitizeDownloadStep(JSON.parse(JSON.stringify(w.eval(script))));
+  return { d, clicks };
+}
+const storeBody = (extra = "") => `<div>Sales ID: ${SID}</div><nav><div class="title">Reports</div>
+  <a id="as" href="javascript:void(0)">Account Summary</a><span id="fund">Fundraising</span><span id="de"><span>Data Export</span></span></nav>
+  <label><input type="checkbox"> Hide Data Export on dashboard</label>${extra}`;
+
+test("store menu script: clicks only the one exact report item, once", () => {
+  const de = run(`${M}/ng/store-settings.html?state=z`, storeBody(), storeMenuItemScript(SID, "data_export"));
+  assert.equal(de.d.clicked, true); assert.deepEqual(de.clicks, ["SPAN"]);
+  const as = run(`${M}/ng/store-settings.html?state=z`, storeBody(), storeMenuItemScript(SID, "account_summary"));
+  assert.equal(as.d.blocked, "link-script", "javascript: links are refused"); assert.deepEqual(as.clicks, []);
+  const two = run(`${M}/ng/store-settings.html`, storeBody(`<span>Data Export</span>`), storeMenuItemScript(SID, "data_export"));
+  assert.equal(two.d.blocked, "items-ambiguous"); assert.deepEqual(two.clicks, []);
+  assert.ok(two.d.controls.length > 0, "sanitized control labels returned on a stop");
+  const other = run(`${M}/ng/store-settings.html`, storeBody(`<div>Sales ID: 777777</div>`), storeMenuItemScript(SID, "data_export"));
+  assert.equal(other.d.blocked, "page-not-this-store"); assert.deepEqual(other.clicks, []);
+});
+
+const deBody = (controls: string) => `<h1>Data Export</h1><div class="toolbar">${controls}</div><input id="start" type="date">`;
+const DE_URL = `${M}/ng/data-export.html?eventid=${SID}&v=x`;
+
+test("export control script: one Export control (label or icon) is clicked; anything else stops", () => {
+  const byLabel = run(DE_URL, deBody(`<button id="exp" aria-label="Export"><mat-icon>more_vert</mat-icon></button><button id="search">Search</button>`), exportControlScript(SID));
+  assert.equal(byLabel.d.clicked, true); assert.deepEqual(byLabel.clicks, ["exp"]);
+  const byIcon = run(DE_URL, deBody(`<button id="exp"><mat-icon>file_download</mat-icon></button>`), exportControlScript(SID));
+  assert.equal(byIcon.d.clicked, true); assert.deepEqual(byIcon.clicks, ["exp"]);
+  const two = run(DE_URL, deBody(`<button aria-label="Export">x</button><button title="Export">y</button>`), exportControlScript(SID));
+  assert.equal(two.d.blocked, "controls-ambiguous"); assert.deepEqual(two.clicks, []);
+  const none = run(DE_URL, deBody(`<button>Search</button>`), exportControlScript(SID));
+  assert.equal(none.d.blocked, "no-control"); assert.ok(none.d.controls.includes("search"));
+  const wrongStore = run(`${M}/ng/data-export.html?eventid=777777`, deBody(`<button aria-label="Export">x</button>`), exportControlScript(SID));
+  assert.equal(wrongStore.d.blocked, "page-other-store"); assert.deepEqual(wrongStore.clicks, []);
+  const wrongPage = run(`${M}/ng/fundraising.html?eventid=${SID}`, deBody(`<button aria-label="Export">x</button>`), exportControlScript(SID));
+  assert.equal(wrongPage.d.blocked, "wrong-page");
+  const offsite = run(DE_URL, deBody(`<a href="https://evil.example/x" aria-label="Export">x</a>`), exportControlScript(SID));
+  assert.equal(offsite.d.blocked, "link-off-site"); assert.deepEqual(offsite.clicks, []);
+});
+
+test("All Results script: clicks the one menu choice; 'All Results' inside a longer label is not it", () => {
+  const ok = run(DE_URL, `<div role="menu"><button id="cur" role="menuitem">Current Page</button><button id="all" role="menuitem"><span>All Results</span></button></div>`, allResultsChoiceScript(SID));
+  assert.equal(ok.d.clicked, true); assert.deepEqual(ok.clicks, ["all"]);
+  const none = run(DE_URL, `<button>Export All Results now</button>`, allResultsChoiceScript(SID));
+  assert.equal(none.d.blocked, "no-choice"); assert.deepEqual(none.clicks, []);
+});
+
+test("Account Summary download script: one download icon is clicked; two stop", () => {
+  const url = `${M}/ng/account-summary.html?state=a`;
+  const body = (icons: string) => `<h2>Full Store Account Summary</h2><div>Sales ID: ${SID}</div>${icons}`;
+  const ok = run(url, body(`<button id="dl"><mat-icon>file_download</mat-icon></button><button id="p"><mat-icon>print</mat-icon></button>`), summaryDownloadScript(SID));
+  assert.equal(ok.d.clicked, true); assert.deepEqual(ok.clicks, ["dl"]);
+  const fa = run(url, body(`<a id="dl" href="#"><i class="fa fa-download"></i></a>`), summaryDownloadScript(SID));
+  assert.equal(fa.d.clicked, true); assert.deepEqual(fa.clicks, ["dl"]);
+  const two = run(url, body(`<button><mat-icon>file_download</mat-icon></button><button><mat-icon>download</mat-icon></button>`), summaryDownloadScript(SID));
+  assert.equal(two.d.blocked, "controls-ambiguous"); assert.deepEqual(two.clicks, []);
+  const noId = run(url, `<h2>Account Summary</h2><button><mat-icon>file_download</mat-icon></button>`, summaryDownloadScript(SID));
+  assert.equal(noId.d.blocked, "page-not-this-store");
+});
+
+test("scripts reject a malformed Sales ID and sanitize hostile output", () => {
+  assert.throws(() => exportControlScript("12; alert(1)"));
+  const s = sanitizeDownloadStep({ matches: 1e9, blocked: "<script>", clicked: "yes", controls: ["<b>Export</b>", "x".repeat(99)] });
+  assert.deepEqual(s, { matches: 99, blocked: null, clicked: false, controls: ["bexportb", "x".repeat(30)] });
+  assert.equal(downloadHost("https://files.cdn.com/a/b?sig=1"), "files.cdn.com");
+  assert.equal(downloadHost("blob:https://manage.chipply.com/1"), "blob (made in the page)");
+});
+
+const pg = (url: string, p: Partial<PageRead> = {}): PageRead => ({ url, title: "", lines: [], headings: [], links: [], passwordFields: 0, challenge: false, ...p });
+test("report destinations: exact Sales ID, expected page, no sign-in", () => {
+  const from = `${M}/ng/store-settings.html?state=z`;
+  assert.equal(checkReportDestination(pg(DE_URL), SID, from, "data_export").kind, "verified");
+  assert.equal(checkReportDestination(pg(`${M}/ng/data-export.html?state=q`), SID, from, "data_export").kind, "wait", "no proof of the store yet");
+  assert.equal(checkReportDestination(pg(`${M}/ng/data-export.html?state=q`, { lines: [`Sales ID: ${SID}`] }), SID, from, "data_export").kind, "verified");
+  assert.equal(checkReportDestination(pg(`${M}/ng/sales.html?eventid=${SID}`), SID, from, "data_export").kind, "stop");
+  assert.equal(checkReportDestination(pg(`${M}/ng/data-export.html?eventid=777777`), SID, from, "data_export").kind, "stop");
+  assert.equal(checkReportDestination(pg(`https://evil.example/ng/data-export.html?eventid=${SID}`), SID, from, "data_export").kind, "stop");
+  assert.equal(checkReportDestination(pg(`${M}/login`, { passwordFields: 1 }), SID, from, "account_summary").kind, "stop");
+  assert.equal(checkReportDestination(pg(`${M}/ng/as.html?x=1`, { headings: ["Full Store Account Summary"], lines: [`Sales ID: ${SID}`] }), SID, from, "account_summary").kind, "verified");
+  assert.equal(checkReportDestination(pg(`${M}/ng/as.html?x=1`, { lines: [`Sales ID: ${SID}`] }), SID, from, "account_summary").kind, "wait");
+  assert.equal(checkReportDestination(pg(from, { lines: [`Sales ID: ${SID}`] }), SID, from, "account_summary").kind, "wait", "still the store page");
+});
+
+// ── ZIP reader ──
+function zip(files: Array<{ name: string; data: Buffer; deflate?: boolean; flags?: number }>) {
+  const parts: Buffer[] = []; const cds: Buffer[] = []; let off = 0;
+  for (const f of files) {
+    const name = Buffer.from(f.name); const body = f.deflate ? deflateRawSync(f.data) : f.data;
+    const l = Buffer.alloc(30); l.writeUInt32LE(0x04034b50, 0); l.writeUInt16LE(f.flags ?? 0, 6); l.writeUInt16LE(f.deflate ? 8 : 0, 8); l.writeUInt32LE(crc32(f.data), 14); l.writeUInt32LE(body.length, 18); l.writeUInt32LE(f.data.length, 22); l.writeUInt16LE(name.length, 26);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(f.flags ?? 0, 8); c.writeUInt16LE(f.deflate ? 8 : 0, 10); c.writeUInt32LE(body.length, 20); c.writeUInt32LE(f.data.length, 24); c.writeUInt16LE(name.length, 28); c.writeUInt32LE(off, 42);
+    parts.push(l, name, body); cds.push(c, name); off += 30 + name.length + body.length;
+  }
+  const cd = Buffer.concat(cds); const e = Buffer.alloc(22);
+  e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 8); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(off, 16);
+  return Buffer.concat([...parts, cd, e]);
+}
+test("zip reader: stored + deflated entries, basenames only, refuses encrypted/garbage", () => {
+  const big = Buffer.from("a,b\n".repeat(5000));
+  const out = readZipEntries(zip([{ name: "downloads/../x/Data.csv", data: big, deflate: true }, { name: "s.pdf", data: Buffer.from("%PDF-1") }]));
+  assert.deepEqual(out.map(e => e.name), ["Data.csv", "s.pdf"]);
+  assert.deepEqual(out[0].data, big);
+  assert.throws(() => readZipEntries(zip([{ name: "a", data: Buffer.from("x"), flags: 1 }])), /encrypted/);
+  assert.throws(() => readZipEntries(Buffer.from("not a zip at all, definitely not")), /could not be read/);
+  assert.deepEqual(readZipEntries(Buffer.alloc(0)), []);
+});
+
+// ── Cross-check (production GCCSA figures, 2026-12-14) ──
+const summary = (o: Partial<any> = {}): any => ({ salesOrder: SID, storeName: "GCCSA", totalOrders: 32, totalsCents: { Total: 202589 }, fundraisingCents: 31600, orgFeesCents: 0, netTotalCents: 31600, profitCheck: {}, ...o });
+const data = (o: Partial<any> = {}): any => ({ salesOrder: SID, storeName: "GCCSA", sourceHash: "h", lines: [], orders: [], safeHeaders: [],
+  summary: { lineCount: 40, orderCount: 32, quantity: 50, itemTotalCents: 0, orderTotalCents: 202589, orderComponentsCents: {}, unitComponentsExtendedCents: { Fundraising: 31600 }, ...o } });
+test("cross-check: orders, Total and Fundraising must all agree", () => {
+  assert.ok(crossCheck(data(), summary()).every(c => c.ok));
+  assert.deepEqual(crossCheck(data({ orderCount: 31 }), summary()).filter(c => !c.ok).map(c => c.label), ["Orders"]);
+  assert.deepEqual(crossCheck(data(), summary({ totalsCents: {} })).filter(c => !c.ok).map(c => c.label), ["Total"]);
+  assert.deepEqual(crossCheck(data({ unitComponentsExtendedCents: { Fundraising: 31599 } }), summary()).filter(c => !c.ok).map(c => c.label), ["Fundraising"]);
+  assert.equal(crossCheck(data(), summary({ totalOrders: null }))[0].ok, false);
+});
+
+// ── Service ──
+const A = "tyler@mintprintworks.com";
+function env(o: { dl?: Partial<ReportDownloadResult>; used?: number; summary?: any; data?: any; stores?: Record<string, any>; importFail?: "data" | "summary" } = {}) {
+  let saved: AutoFetchRecord | null = null;
+  const calls: string[] = []; const imports: Array<{ kind: string; storeId: string; actor: string }> = [];
+  const t = { now: new Date("2026-12-16T12:00:00Z") };
+  const stores: Record<string, any> = o.stores ?? { st1: { storeId: "st1", salesId: SID, storeName: "GCCSA Fall '26", archived: false } };
+  const provider: any = {
+    mode: "live",
+    async browserTime() { calls.push("time"); return { used: o.used ?? 10, included: 6000, plan: "Developer" }; },
+    async createContext() { calls.push("createContext"); return "ctx_1"; },
+    async deleteContext(id: string) { calls.push(`deleteContext:${id}`); return { confirmed: true }; },
+    async startSignIn(id: string) { calls.push(`startSignIn:${id}`); return { sessionId: "sess_s" }; },
+    isSignInOpen: () => true,
+    async takeoverLink() { return "https://www.browserbase.com/devtools-fullscreen/x"; },
+    async closeSignIn(id: string) { calls.push(`closeSignIn:${id}`); return { ended: true }; },
+    async fetchReport() { throw new Error("not used"); },
+    async downloadReports(ctx: string, req: any) {
+      calls.push(`download:${ctx}:${req.salesId}`);
+      return { sessionId: "sess_d", steps: [{ page: "x", note: "y" }], stop: null, diagnostics: [], downloadHosts: ["manage.chipply.com"],
+        dataExport: { name: "Data-Export-All-Results.csv", data: Buffer.from("csv") }, accountSummary: { name: "Account Summary.pdf", data: Buffer.from("%PDF-") }, ...o.dl };
+    },
+  };
+  const svc = createChipplyAutoFetch({
+    provider, now: () => t.now,
+    store: { load: async () => (saved ? structuredClone(saved) : null), save: async (r) => { saved = structuredClone(r); } },
+    getStore: async (id) => stores[id] ?? null,
+    countSalesId: async (sid) => Object.values(stores).filter((s: any) => s.salesId === sid && !s.archived).length,
+    parseSummary: async () => o.summary ?? summary(),
+    parseData: async () => o.data ?? data(),
+    importData: async (storeId, _p, actor) => { if (o.importFail === "data") throw new Error("db down"); imports.push({ kind: "data", storeId, actor }); },
+    importSummary: async (storeId, _b, _n, actor) => { if (o.importFail === "summary") throw new Error("db down"); imports.push({ kind: "summary", storeId, actor }); },
+    lock: async (fn) => fn(),
+  });
+  return { svc, calls, imports, t, saved: () => saved };
+}
+async function ready(e: ReturnType<typeof env>) {
+  await e.svc.setEnabled(A, true);
+  const s = await e.svc.startSignIn(A);
+  await e.svc.finishSignIn(A);
+  return s;
+}
+
+test("service: off by default; nothing contacts Browserbase until an admin turns it on and signs in", async () => {
+  const e = env();
+  const st = await e.svc.status(A);
+  assert.equal(st.enabled, false); assert.equal(st.signIn.saved, false);
+  await assert.rejects(e.svc.startStore("st1", A), /turned off/);
+  await e.svc.setEnabled(A, true);
+  await assert.rejects(e.svc.startStore("st1", A), /Sign in to Chipply first/);
+  assert.deepEqual(e.calls, []);
+});
+
+test("service: sign-in saves for 30 days; link only for the opener and never stored", async () => {
+  const e = env();
+  await e.svc.setEnabled(A, true);
+  const s = await e.svc.startSignIn(A);
+  assert.match(s.takeover.url, /^https:\/\/www\.browserbase\.com\//);
+  await assert.rejects(e.svc.reissueLink("other@mintprintworks.com"), /Only the admin/);
+  await assert.rejects(e.svc.finishSignIn("other@mintprintworks.com"), /Only the admin/);
+  const st = await e.svc.finishSignIn(A);
+  assert.equal(st.signIn.saved, true); assert.equal(st.signIn.expiresAt, "2027-01-15T12:00:00.000Z");
+  assert.doesNotMatch(JSON.stringify(e.saved()), /devtools|browserbase\.com/);
+  e.t.now = new Date("2027-01-16T12:00:00Z");
+  assert.equal((await e.svc.status(A)).signIn.saved, false);
+  await assert.rejects(e.svc.startStore("st1", A), /expired/);
+});
+
+test("service: store button downloads, cross-checks and imports both reports as the clicking admin", async () => {
+  const e = env();
+  await ready(e);
+  const run = await e.svc.startStore("st1", A);
+  assert.equal(run.state, "running");
+  await e.svc.idle();
+  const [done] = await e.svc.storeRuns("st1");
+  assert.equal(done.state, "imported", done.message);
+  assert.match(done.message, /32 orders, Fundraising \$316\.00/);
+  assert.deepEqual(e.imports.map(i => i.kind), ["data", "summary"]);
+  assert.ok(e.imports.every(i => i.actor === `chipply-auto-fetch:${A}`));
+  assert.ok(e.calls.includes(`download:ctx_1:${SID}`));
+  assert.ok(done.crossCheck.every(c => c.ok));
+});
+
+test("service: any disagreement or wrong Sales ID imports nothing", async () => {
+  for (const [o, re] of [
+    [{ data: data({ orderTotalCents: 1 }) }, /disagree on Total/],
+    [{ summary: summary({ salesOrder: "777777" }) }, /Account Summary is for Sales ID 777777/],
+    [{ data: { ...data(), salesOrder: "777777" } }, /Data Export is for Sales ID 777777/],
+    [{ dl: { stop: { code: "login_challenge", message: "Chipply asked to sign in." }, dataExport: null, accountSummary: null } }, /Sign in to Chipply again/],
+    [{ dl: { accountSummary: null } }, /not downloaded/],
+  ] as const) {
+    const e = env(o as any);
+    await ready(e);
+    await e.svc.startStore("st1", A); await e.svc.idle();
+    const [r] = await e.svc.storeRuns("st1");
+    assert.equal(r.state, "stopped"); assert.match(r.message, re);
+    assert.deepEqual(e.imports, []);
+  }
+});
+
+test("service: one run at a time, unknown/ambiguous stores refused, browser time protected", async () => {
+  const e = env({ stores: { st1: { storeId: "st1", salesId: SID, storeName: "A", archived: false }, st2: { storeId: "st2", salesId: SID, storeName: "B", archived: false }, st3: { storeId: "st3", salesId: null, storeName: "C", archived: false } } });
+  await ready(e);
+  await assert.rejects(e.svc.startStore("st1", A), /More than one Hub store/);
+  await assert.rejects(e.svc.startStore("st3", A), /no Chipply Sales ID/);
+  await assert.rejects(e.svc.startStore("nope", A), /not found/);
+  const low = env({ used: 5990 });
+  await low.svc.setEnabled(A, true);
+  await assert.rejects(low.svc.startSignIn(A), /no overage/);
+  const one = env();
+  await ready(one);
+  await one.svc.startStore("st1", A);
+  await assert.rejects(one.svc.startStore("st1", A), /Another Chipply download/);
+  await one.svc.idle();
+});
+
+test("service: a partial import failure is reported honestly", async () => {
+  const e = env({ importFail: "summary" });
+  await ready(e);
+  await e.svc.startStore("st1", A); await e.svc.idle();
+  const [r] = await e.svc.storeRuns("st1");
+  assert.equal(r.state, "failed"); assert.match(r.message, /Data Export was imported, but the Account Summary could not be/);
+});
+
+test("service: turning off deletes the saved sign-in", async () => {
+  const e = env();
+  await ready(e);
+  await e.svc.setEnabled(A, false);
+  assert.ok(e.calls.includes("deleteContext:ctx_1"));
+  assert.equal(e.saved()!.context, null);
+});
+
+test("weekly: skipped when off or signed out; runs due stores once per slot, capped", async () => {
+  const off = env();
+  const w0 = await off.svc.runWeekly("2026-12-16", async () => ["st1"]);
+  assert.equal(w0.skippedReason, "Automatic downloads are turned off"); assert.deepEqual(off.calls, []);
+  const stores: Record<string, any> = {};
+  for (let i = 0; i < 12; i++) stores[`s${i}`] = { storeId: `s${i}`, salesId: String(600000 + i), storeName: `S${i}`, archived: false };
+  const e = env({ stores, summary: undefined });
+  await ready(e);
+  let n = 0;
+  const w = await e.svc.runWeekly("2026-12-16", async () => { n++; return Object.keys(stores); });
+  assert.equal(w.picked, 10); assert.equal(e.calls.filter(c => c.startsWith("download:")).length, 10);
+  // Sales ID differs from the parsed fixture, so every run stops safely without importing.
+  assert.equal(w.stopped, 10); assert.deepEqual(e.imports, []);
+  const again = await e.svc.runWeekly("2026-12-16", async () => { n++; return []; });
+  assert.equal(again.picked, 10); assert.equal(n, 1, "the same slot never runs twice");
+});
+
+test("weekly: a sign-in page stops the rest of the run", async () => {
+  const stores: Record<string, any> = { a: { storeId: "a", salesId: SID, storeName: "A", archived: false }, b: { storeId: "b", salesId: "600001", storeName: "B", archived: false } };
+  const e = env({ stores, dl: { stop: { code: "login_challenge", message: "Chipply asked to sign in." }, dataExport: null, accountSummary: null } });
+  await ready(e);
+  const w = await e.svc.runWeekly("2026-12-16", async () => ["a", "b"]);
+  assert.equal(e.calls.filter(c => c.startsWith("download:")).length, 1);
+  assert.equal(w.imported, 0);
+});

@@ -10,6 +10,7 @@ import { parseReport, toSnapshot, reportFilled, checkSelectionDestination, check
 import { describeUrl, FOCUS_SEARCH_SCRIPT, isResultDiagnosticsScript, planHop, resultDiagnosticsScript, resultSelectionVerdict, sanitizeResultDiagnostics, READ_PAGE_SCRIPT, READY_SCRIPT, sanitizeSearchDiagnostics, searchBlocker, type PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { createChipplyReportPilot, type PilotRecord } from "../src/lib/finance/reportBrowser/chipplyReportPilot";
 import { createSyntheticPilotProvider } from "../src/lib/finance/reportBrowser/chipplyReportProvider";
+import { downloadStepOf, isDownloadStepScript } from "../src/lib/finance/reportBrowser/chipplyDownloadPage";
 
 const KEY = "bb_live_FAKEKEY_000000000000000000";
 const SID = "123456";
@@ -50,7 +51,7 @@ function site(over: { root?: Partial<PageRead>; report?: Partial<PageRead>; repo
 
 type Field = Record<string, unknown>;
 /** fields[url] = what the focus script finds; results[url] = page read after digits are typed there. */
-type Select = { value: Field; goTo?: string };
+type Select = { value: Field; goTo?: string; download?: { url: string; name: string; state?: "completed" | "canceled" } };
 function fakeBrowser(pages: Record<string, PageRead>, fields: Record<string, Field> = {}, results: Record<string, PageRead | ((text: string) => PageRead)> = {}, rows: Record<string, Field> = {}, selects: Record<string, Select> = {}) {
   const sent: Array<{ method: string; params: any }> = [];
   const sockets: Array<{ fail: () => void; closed: boolean }> = [];
@@ -73,6 +74,18 @@ function fakeBrowser(pages: Record<string, PageRead>, fields: Record<string, Fie
           const res = results[current];
           const p = typed !== null && res ? (typeof res === "function" ? res(typed) : res) : (pages[current] ?? page(current, { lines: ["Not found"] }));
           const ex = m.params.expression;
+          if (isDownloadStepScript(ex)) {
+            const sel = selects[`${downloadStepOf(ex)}@${current}`] ?? { value: {} };
+            result = { result: { value: sel.value } };
+            if (sel.value.clicked === true && sel.goTo) { current = sel.goTo; typed = null; }
+            queueMicrotask(() => onMsg(JSON.stringify({ id: m.id, result })));
+            if (sel.value.clicked === true && sel.download) {
+              const guid = `g${sent.length}`; const dl = sel.download;
+              queueMicrotask(() => onMsg(JSON.stringify({ method: "Browser.downloadWillBegin", params: { guid, url: dl.url, suggestedFilename: dl.name } })));
+              queueMicrotask(() => onMsg(JSON.stringify({ method: "Browser.downloadProgress", params: { guid, state: dl.state ?? "completed" } })));
+            }
+            return;
+          }
           if (isResultSelectScript(ex) || isStoreOpenScript(ex) || isMenuOpenScript(ex)) {
             const sel = (isStoreOpenScript(ex) ? selects[`store:${current}`] : isMenuOpenScript(ex) ? selects[`menu:${current}`] : selects[current]) ?? { value: {} };
             result = { result: { value: sel.value } };
@@ -90,7 +103,7 @@ function fakeBrowser(pages: Record<string, PageRead>, fields: Record<string, Fie
   return { open, sent, sockets };
 }
 
-function fakeApi(opts: { contextStillThere?: boolean } = {}) {
+function fakeApi(opts: { contextStillThere?: boolean; zip?: Buffer } = {}) {
   const calls: Array<{ method: string; path: string; body: any }> = [];
   const contexts = new Set<string>(); let n = 0;
   const sessions = new Map<string, string>();
@@ -109,6 +122,7 @@ function fakeApi(opts: { contextStillThere?: boolean } = {}) {
       return contexts.has(c[1]) ? json(200, { id: c[1] }) : json(404, {});
     }
     if (path === "/v1/sessions" && method === "POST") { const id = `sess_${++n}xyz789`; sessions.set(id, "RUNNING"); return json(201, { id, projectId: "proj1", connectUrl: `wss://connect.invalid/?signingKey=SIGNKEY${n}` }); }
+    if (/^\/v1\/sessions\/[^/?]+\/downloads$/.test(path)) return opts.zip ? new Response(new Uint8Array(opts.zip), { status: 200 }) : new Response(null, { status: 404 });
     const s = path.match(/^\/v1\/sessions\/([^/?]+)(\/debug)?/);
     if (s) {
       if (s[2]) return json(200, { debuggerFullscreenUrl: `https://www.browserbase.com/devtools-fullscreen/inspector.html?wss=TAKEOVER${s[1]}` });
@@ -1168,4 +1182,100 @@ test("reportFilled: the empty first draw ($0.00 placeholders, no store number) d
   const filled = page(LIVE_FUND, { title: "", headings: [], lines: ["Fundraising Report for", "Fuel Summer", "Sale Order", "553498", "Fundraising", "$668.85"], links: [] });
   assert.equal(reportFilled(filled, "553498"), true);
   assert.equal(reportFilled(filled, "777777"), false);
+});
+
+
+// ── Report downloads (Tyler, 2026-12-14): store page → Data Export "All Results" CSV, then Account Summary PDF ──
+import { crc32 } from "node:zlib";
+function makeZip(files: Array<{ name: string; data: Buffer }>): Buffer {
+  const locals: Buffer[] = []; const centrals: Buffer[] = []; let off = 0;
+  for (const f of files) {
+    const name = Buffer.from(f.name); const crc = crc32(f.data);
+    const l = Buffer.alloc(30); l.writeUInt32LE(0x04034b50, 0); l.writeUInt16LE(20, 4); l.writeUInt32LE(crc, 14); l.writeUInt32LE(f.data.length, 18); l.writeUInt32LE(f.data.length, 22); l.writeUInt16LE(name.length, 26);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt32LE(crc, 16); c.writeUInt32LE(f.data.length, 20); c.writeUInt32LE(f.data.length, 24); c.writeUInt16LE(name.length, 28); c.writeUInt32LE(off, 42);
+    locals.push(l, name, f.data); centrals.push(c, name); off += 30 + name.length + f.data.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 8); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(off, 16);
+  return Buffer.concat([...locals, cd, e]);
+}
+const DE = `${M}/ng/data-export.html?eventid=${SID}&v=${V}`;
+const ASUM = `${M}/ng/account-summary.html?state=a1&v=${V}`;
+const CSV = Buffer.from("Sales Order,Name\n123456,Lincoln\n");
+const PDF = Buffer.from("%PDF-1.7 fake");
+function downloadSetup(o: { zip?: Buffer | null; selects?: Record<string, Select>; dePage?: PageRead; asPage?: PageRead } = {}) {
+  const pages = { ...site(), ...dash() };
+  pages[LIST] = listPage({ links: [] });
+  pages[SETTINGS] = settingsPage({ links: [] });
+  pages[DE] = o.dePage ?? page(DE, { title: "Data Export", headings: ["Data Export"], lines: ["Data Export", "Export"] });
+  pages[ASUM] = o.asPage ?? page(ASUM, { title: "Account Summary", headings: ["Full Store Account Summary"], lines: ["Account Summary", `Sales ID: ${SID}`] });
+  const api = fakeApi({ zip: o.zip === null ? undefined : (o.zip ?? makeZip([{ name: "downloads/Data-Export-All-Results.csv", data: CSV }, { name: "downloads/Account Summary.pdf", data: PDF }])) });
+  return setup({ api, pages, fields: { [ROOT]: OK_FIELD }, results: { [ROOT]: textResult() }, rows: { [ROOT]: OK_ROW, [LIST]: OK_ROW },
+    selects: {
+      [ROOT]: { value: { ...OK_ROW, clicked: true }, goTo: LIST },
+      [`store:${LIST}`]: { value: { labels: 1, rowsWithId: 1, nameMatches: 1, clicked: true }, goTo: SETTINGS },
+      [`menu:data_export@${SETTINGS}`]: { value: { matches: 1, clicked: true }, goTo: DE },
+      [`export_control@${DE}`]: { value: { matches: 1, clicked: true } },
+      [`all_results@${DE}`]: { value: { matches: 1, clicked: true }, download: { url: `${M}/api/export?x=SECRET`, name: "Data-Export-All-Results.csv" } },
+      [`menu:account_summary@${SETTINGS}`]: { value: { matches: 1, clicked: true }, goTo: ASUM },
+      [`summary_download@${ASUM}`]: { value: { matches: 1, clicked: true }, download: { url: "blob:https://manage.chipply.com/abc", name: "Account Summary.pdf" } },
+      ...o.selects,
+    } });
+}
+const stepCalls = (env: ReturnType<typeof setup>, step: string) => env.browser.sent.filter(m => m.method === "Runtime.evaluate" && downloadStepOf(m.params.expression) === step).length;
+
+test("downloads: walks to the store page, downloads both reports once each and returns both files", async () => {
+  const env = downloadSetup();
+  const r = await env.live.downloadReports("ctx_1", { salesId: SID, storeName: STORE });
+  assert.equal(r.stop, null, JSON.stringify(r.stop) + JSON.stringify(r.steps));
+  assert.equal(r.dataExport?.name, "Data-Export-All-Results.csv"); assert.deepEqual(r.dataExport?.data, CSV);
+  assert.equal(r.accountSummary?.name, "Account Summary.pdf"); assert.deepEqual(r.accountSummary?.data, PDF);
+  for (const s of ["menu:data_export", "export_control", "all_results", "menu:account_summary", "summary_download"]) assert.equal(stepCalls(env, s), 1, s);
+  assert.deepEqual(r.downloadHosts.sort(), ["blob (made in the page)", "manage.chipply.com"]);
+  const navs = navsOf(env);
+  assert.equal(navs.filter(u => u === SETTINGS).length, 1, "returns once to the already-verified store page");
+  assert.ok(!navs.some(u => u === DE || u === ASUM), "report addresses are never constructed or opened directly");
+  const sess = env.api.calls.find(c => c.path === "/v1/sessions" && c.method === "POST")!.body;
+  assert.equal(sess.browserSettings.context.persist, false); assert.deepEqual(sess.browserSettings.allowedDomains, ["manage.chipply.com"]);
+  assert.equal(sess.browserSettings.recordSession, false);
+  assert.ok(env.browser.sent.some(m => m.method === "Browser.setDownloadBehavior" && m.params.behavior === "allow"));
+  assert.ok(env.api.calls.some(c => c.method === "POST" && /^\/v1\/sessions\/sess_/.test(c.path) && c.body?.status === "REQUEST_RELEASE"), "browser released");
+  assert.doesNotMatch(JSON.stringify(r.steps), /SECRET|v=SECRETV/);
+});
+
+test("downloads: an ambiguous Export control stops before anything else is clicked", async () => {
+  const env = downloadSetup({ selects: { [`export_control@${DE}`]: { value: { matches: 2, blocked: "controls-ambiguous", clicked: false, controls: ["export", "export"] } } } });
+  const r = await env.live.downloadReports("ctx_1", { salesId: SID, storeName: STORE });
+  assert.equal(r.stop?.code, "path_not_verified"); assert.match(r.stop!.message, /controls ambiguous/);
+  assert.equal(stepCalls(env, "all_results"), 0); assert.equal(stepCalls(env, "menu:account_summary"), 0);
+  assert.deepEqual(r.diagnostics[0], { step: "export_control", blocked: "controls-ambiguous", matches: 2, controls: ["export"] });
+  assert.equal(r.dataExport, null);
+});
+
+test("downloads: a canceled download (e.g. blocked domain) stops and names only the host", async () => {
+  const env = downloadSetup({ selects: { [`summary_download@${ASUM}`]: { value: { matches: 1, clicked: true }, download: { url: "https://files.example-cdn.com/x/y.pdf?sig=SECRET", name: "a.pdf", state: "canceled" } } } });
+  const r = await env.live.downloadReports("ctx_1", { salesId: SID, storeName: STORE });
+  assert.equal(r.stop?.code, "provider_policy"); assert.match(r.stop!.message, /files\.example-cdn\.com/);
+  assert.doesNotMatch(JSON.stringify(r), /SECRET|\/x\/y\.pdf/);
+});
+
+test("downloads: a Data Export page for another store stops", async () => {
+  const env = downloadSetup({ dePage: page(DE, { lines: ["Data Export", "Sales ID: 777777"] }) });
+  const r = await env.live.downloadReports("ctx_1", { salesId: SID, storeName: STORE });
+  assert.equal(r.stop?.code, "changed_store");
+  assert.equal(stepCalls(env, "export_control"), 0);
+});
+
+test("downloads: two PDFs in the session cannot be told apart, so nothing is returned", async () => {
+  const env = downloadSetup({ zip: makeZip([{ name: "a.csv", data: CSV }, { name: "a.pdf", data: PDF }, { name: "b.pdf", data: PDF }]) });
+  const r = await env.live.downloadReports("ctx_1", { salesId: SID, storeName: STORE });
+  assert.equal(r.stop?.code, "ambiguous"); assert.equal(r.accountSummary, null);
+});
+
+test("downloads: refused in the published Hub unless the automatic-download feature allows it", async () => {
+  const api = fakeApi(); const browser = fakeBrowser(site());
+  const pub = createLiveChipplyReportProvider({ apiKey: KEY, fetch: api.fetchImpl, openSocket: browser.open, isDeployment: true, sleep: async () => {} });
+  await assert.rejects(pub.downloadReports("ctx_1", { salesId: SID, storeName: STORE }), /outside development/);
+  await assert.rejects(pub.createContext(), /outside development/);
+  assert.equal(api.calls.length, 0);
 });

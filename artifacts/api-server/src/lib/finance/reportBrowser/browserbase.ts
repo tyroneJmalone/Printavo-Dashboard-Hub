@@ -196,6 +196,27 @@ export function createBrowserbaseClient(deps: BrowserbaseDeps) {
     await call("POST", `/v1/sessions/${encodeURIComponent(id)}`, { status: "REQUEST_RELEASE" });
   }
 
+  /**
+   * Files the browser downloaded in one session, as the ZIP archive Browserbase
+   * returns (empty buffer = nothing synced yet). Capped at 20 MB.
+   */
+  async function downloads(id: string): Promise<Buffer> {
+    if (!deps.apiKey) throw new ReportBrowserError("not_configured", "BROWSERBASE_API_KEY is not set in Secrets");
+    let res: Response;
+    try {
+      res = await deps.fetch(`${BROWSERBASE_API}/v1/sessions/${encodeURIComponent(id)}/downloads`, {
+        method: "GET", headers: { "X-BB-API-Key": deps.apiKey }, signal: AbortSignal.timeout(30_000),
+      });
+    } catch { throw new ReportBrowserError("network", "Browserbase could not be reached", 502); }
+    if (res.status === 404) return Buffer.alloc(0);
+    if (!res.ok) throw new ReportBrowserError("api_error", `Browserbase returned ${res.status} for the downloaded files`, 502);
+    const declared = Number(res.headers.get("content-length") ?? 0);
+    if (declared > 20 * 1024 * 1024) throw new ReportBrowserError("too_large", "The downloaded files are larger than 20 MB", 502);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > 20 * 1024 * 1024) throw new ReportBrowserError("too_large", "The downloaded files are larger than 20 MB", 502);
+    return buf;
+  }
+
   /** One neutral blank-browser connection: create → CDP Browser.getVersion → release. Never navigates. */
   async function smokeTest(): Promise<SmokeResult> {
     const started = now();
@@ -277,7 +298,7 @@ export function createBrowserbaseClient(deps: BrowserbaseDeps) {
     return finish();
   }
 
-  return { checkPlan, smokeTest, release, request: call };
+  return { checkPlan, smokeTest, release, downloads, request: call };
 }
 
 async function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
