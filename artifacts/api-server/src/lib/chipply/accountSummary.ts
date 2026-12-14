@@ -103,12 +103,16 @@ export function parseAccountSummaryText(text: string): AccountSummary {
 
   // PROFIT CHECK: the payee on the next line (or the same line), then address lines.
   const notes = notesStart >= 0 ? lines.slice(notesStart, notesEnd >= 0 ? notesEnd : lines.length) : [];
-  const markers = notes.map((l, i) => (/^PROFIT CHECK\s*:?/i.test(l) ? i : -1)).filter(i => i >= 0);
+  // The whole label is consumed, including wordings like "Profit checks made to:" or
+  // "Profit check payable to:". (Hollis Brookline Fall '26: the old pattern stopped at
+  // "check", so "s made to:" became the payee and every line shifted by one.)
+  const MARKER = /^PROFIT CHECKS?\b(?:\s+(?:(?:made|written|mailed|sent)(?:\s+out)?|payable|addressed)\s+to\b)?\s*:?\s*/i;
+  const markers = notes.map((l, i) => (MARKER.test(l) ? i : -1)).filter(i => i >= 0);
   const profitCheck: AccountSummary["profitCheck"] = { payeeName: null, addressLines: [], mailTo: null, problem: null };
   if (markers.length === 0) profitCheck.problem = "No PROFIT CHECK note on the Account Summary.";
   else if (markers.length > 1) profitCheck.problem = "More than one PROFIT CHECK note on the Account Summary.";
   else {
-    const rest = notes[markers[0]].replace(/^PROFIT CHECK\s*:?\s*/i, "");
+    const rest = notes[markers[0]].replace(MARKER, "");
     const after: string[] = [];
     for (const l of notes.slice(markers[0] + 1)) {
       if (!l) { if (after.length) break; continue; }
@@ -120,6 +124,9 @@ export function parseAccountSummaryText(text: string): AccountSummary {
     profitCheck.addressLines = block.slice(1, 4);
     const joined = profitCheck.addressLines.join(", ").replace(/\s*,\s*/g, ", ");
     if (!profitCheck.payeeName) profitCheck.problem = "The PROFIT CHECK note has no payee.";
+    // Fail closed on a payee that still looks like part of a label rather than a name.
+    else if (/:\s*$/.test(profitCheck.payeeName) || /^[a-z]/.test(profitCheck.payeeName) || /\b(made|payable)\s+to\b/i.test(profitCheck.payeeName))
+      profitCheck.problem = `The PROFIT CHECK payee "${profitCheck.payeeName}" looks like part of a label, not a name. Check the note wording.`;
     else if (!/,\s*[A-Za-z]{2}\s+\d{5}(?:-\d{4})?$/.test(joined)) profitCheck.problem = "The PROFIT CHECK address is missing or not in a street, city, ST ZIP form.";
     else profitCheck.mailTo = joined;
   }
@@ -166,9 +173,12 @@ export async function saveAccountSummary(storeId: string, buffer: Buffer, source
     if (store.rows[0].event_id !== parsed.salesOrder) {
       throw new Error(`This Account Summary is for Sales Order ${parsed.salesOrder}, not this store (${store.rows[0].event_id ?? "no Sales ID"}).`);
     }
-    const latest = await client.query<{ source_hash: string }>(
-      "SELECT source_hash FROM chipply_account_summaries WHERE store_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1", [storeId]);
-    if (latest.rows[0]?.source_hash !== sourceHash) {
+    const latest = await client.query<{ source_hash: string; same_parse: boolean }>(
+      "SELECT source_hash, parsed = $2::jsonb AS same_parse FROM chipply_account_summaries WHERE store_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1",
+      [storeId, JSON.stringify(parsed)]);
+    // The same file uploaded again is saved as a new version when an improved parser reads it
+    // differently (e.g. a corrected PROFIT CHECK payee); the earlier version stays in history.
+    if (latest.rows[0]?.source_hash !== sourceHash || !latest.rows[0].same_parse) {
       await client.query(`INSERT INTO chipply_account_summaries(store_id,source_hash,source_name,parsed,actor) VALUES($1,$2,$3,$4,$5)`,
         [storeId, sourceHash, sourceName, JSON.stringify(parsed), actor]);
     }

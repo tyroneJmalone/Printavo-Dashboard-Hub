@@ -6,6 +6,11 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 14 — Why the Hollis Brookline check pulled the wrong payee
+- **What Tyler saw:** the Account Summary note read "Profit checks made to: / Hollis Brookline Cal Ripken / PO Box 112 / Hollis, NH 03049", but the check draft showed the payee as "s made to:" and put the payee's name in the first address line. Every field was one line off. Tyler corrected it by hand, and the check is held only because the QuickBooks vendor's printed name/address differs.
+- **Cause:** the reader looked for the label "PROFIT CHECK". It stopped after "check", so the leftover "s made to:" became the payee. GCCSA worked because its note said "PROFIT CHECK:".
+- **Fix:** the reader now takes the whole label, including "Profit check(s) made to / payable to / mailed to / written out to". If an unfamiliar wording still leaves a label piece (anything ending in ":" or starting lowercase), the check is held with a plain message instead of using it. Uploading the same PDF again now saves a corrected reading as a new version, with the old one kept in history.
+
 ### Dec 14 — Does the Data Export make the Margin Report upload (Guided Setup step 8) unnecessary? (feasibility question)
 - **Question (Tyler, while setting up Hollis Brookline Fall '26):** with the Data Export uploaded, is the optional Margin Report still needed, or does the Data Export have what the Hub needs for margin reporting? He also said the guided setup is easy but clunky with many steps, and he'd like it more automated eventually.
 - **Answer: the Data Export has everything the Margin Report has, and more.** The Margin Report is one row per style: vendor, style, product, number of purchases, total sale, total cost, total profit. The Data Export has every sold item with vendor, style, product, color, size, quantity, order, decoration, and separate price and cost columns: garment price/cost, decoration price/cost, options price/cost, oversize charge, fundraising and item price. Per-style totals can be added up from it, and it can also split margin by color, size, decoration and order.

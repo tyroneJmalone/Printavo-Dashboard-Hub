@@ -186,8 +186,13 @@ export function candidateFromStore(row: HubStoreRow, prior: ChipplyCheckCandidat
   // Payee: Hub Notes lines win field by field; otherwise the Account Summary's PROFIT CHECK note.
   // When both give a value and they differ, the check holds until someone fixes one of them.
   const notesMail = parseMailTo(n.mailTo);
-  const asPayee = as?.profitCheck.payeeName ?? null;
-  const asMail = parseMailTo(as?.profitCheck.mailTo ?? undefined);
+  // A PROFIT CHECK note the parser flagged is never used, even partly.
+  const asProblem = as?.profitCheck.problem ?? null;
+  const asPayee = asProblem ? null : as?.profitCheck.payeeName ?? null;
+  const asMail = asProblem ? null : parseMailTo(as?.profitCheck.mailTo ?? undefined);
+  if (asProblem && !(n.payee && parseMailTo(n.mailTo))) {
+    sourceHolds.push({ code: "profit_check_note_problem", message: `Account Summary: ${asProblem} Add "Payee:" and "Mail to:" lines to the store Notes, or fix the note in Chipply and upload the Account Summary again.` });
+  }
   if (n.payee && asPayee && !sameText(n.payee, asPayee)) {
     sourceHolds.push({ code: "payee_sources_disagree", message: "The payee in the Hub Notes differs from the Account Summary's PROFIT CHECK note. Fix one, or delete the Notes line to use the Account Summary." });
   }

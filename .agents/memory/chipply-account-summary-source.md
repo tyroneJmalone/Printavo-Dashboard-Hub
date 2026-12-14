@@ -8,3 +8,5 @@ Checks use the Account Summary PDF (org fee, net, PROFIT CHECK payee) cross-chec
 
 Ready + Complete are automatic for Account-Summary stores (all DE rows Status and Production Status "Complete", AS printed on/after close); Notes "Check status: <not ready>" can only stop, never force.
 **Why:** Tyler asked (2026-12-13) to drop those Notes lines unless automatable; admin approval in Chipply Checks remains the human gate.
+
+**PROFIT CHECK label wording varies** (2026-12-14): stores write "Profit checks made to:" etc. Consume the whole label; a payee that still looks like a label fragment must become a hold, never the payee. A parser-flagged `problem` means the Account Summary payee/address is not used at all.
