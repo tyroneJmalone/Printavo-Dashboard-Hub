@@ -6,6 +6,13 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 14 — Does the Data Export make the Margin Report upload (Guided Setup step 8) unnecessary? (feasibility question)
+- **Question (Tyler, while setting up Hollis Brookline Fall '26):** with the Data Export uploaded, is the optional Margin Report still needed, or does the Data Export have what the Hub needs for margin reporting? He also said the guided setup is easy but clunky with many steps, and he'd like it more automated eventually.
+- **Answer: the Data Export has everything the Margin Report has, and more.** The Margin Report is one row per style: vendor, style, product, number of purchases, total sale, total cost, total profit. The Data Export has every sold item with vendor, style, product, color, size, quantity, order, decoration, and separate price and cost columns: garment price/cost, decoration price/cost, options price/cost, oversize charge, fundraising and item price. Per-style totals can be added up from it, and it can also split margin by color, size, decoration and order.
+- **Facts checked in the published Hub:** no store has a Margin Report imported yet, and the Hub doesn't show any margin figures from the Data Export yet, so dropping step 8 loses nothing that exists today. In every imported Data Export (GCCSA, Fuel and one more), the decoration cost column is $0. Chipply only knows garment cost; decoration labor isn't in either file, and the Margin Report wouldn't add it.
+- **Caveat:** Chipply's exact Margin Report formula isn't confirmed (for example whether "total sale" includes the fundraising share, and whether "purchases" counts orders or pieces). A one-time comparison of both files for one store would confirm the Hub's figures match Chipply's.
+- **Recommendation (proposal, not yet decided):** remove step 8 from the guided setup, keep the Margin Report upload only as a rarely used option on the store page (or remove it), and build margin figures from the Data Export.
+
 ### Dec 14 — First real Chipply check (GCCSA, $316): why Reconcile did nothing, and what's fixed
 - **Result:** QuickBooks created check 70472 for GCCSA PTO, $316.00, Print Later. Tyler confirmed it is staged and ready to print.
 - **Why the Hub said "uncertain":** after writing, the Hub reads the check back. QuickBooks stores the mailing address with the payee name on line 1 and the street on line 2, and the strict comparison treated that as a mismatch. Fixed: the read-back compares street, city, state and ZIP wherever they appear, and any future mismatch names the exact field.
