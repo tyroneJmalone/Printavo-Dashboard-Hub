@@ -344,12 +344,17 @@ function runAt(url: string, body: string, script: string, rects: Record<string, 
   w.document.addEventListener("click", (e: any) => clicks.push(e.target.id || e.target.tagName), true);
   return { d: sanitizeDownloadStep(JSON.parse(JSON.stringify(w.eval(script)))), clicks };
 }
-const header = (btns: string) => `<h1>Data Export</h1>${btns}<label>Order Start Date</label><input id="d1"><button id="nav" style="">Dashboard</button>`;
+const header = (btns: string) => `<h1 id="title">Data Export</h1>${btns}<label>Order Start Date</label><input id="d1"><button id="nav" style="">Dashboard</button>`;
 
 test("export control: the one unlabeled top-right icon button is clicked; two such buttons or one elsewhere stop", () => {
-  const one = runAt(DE_URL, header(`<button id="dl"><svg><path d="M0"/></svg></button>`), exportControlScript(SID), { dl: { top: 30, left: 1240 } });
+  // Real layout: dark top bar (gear, help) at y≈5, then the page title row "Data Export" with the arrow at y≈60.
+  const real = runAt(DE_URL, `<header><button id="gear"><i class="v-icon"></i></button><button id="help"><i class="v-icon"></i></button></header>
+    <h1 id="title">Data Export</h1><button id="dl"><i class="v-icon black-icon"></i></button><button id="nav">Dashboard</button>`,
+    exportControlScript(SID), { gear: { top: 4, left: 1200 }, help: { top: 4, left: 1230 }, title: { top: 58, left: 10 }, dl: { top: 58, left: 1250 } });
+  assert.equal(real.d.clicked, true, JSON.stringify(real.d)); assert.deepEqual(real.clicks, ["dl"]);
+  const one = runAt(DE_URL, header(`<button id="dl"><svg><path d="M0"/></svg></button>`), exportControlScript(SID), { title: { top: 30, left: 10 }, dl: { top: 30, left: 1240 } });
   assert.equal(one.d.clicked, true, JSON.stringify(one.d)); assert.deepEqual(one.clicks, ["dl"]);
-  const two = runAt(DE_URL, header(`<button id="dl"><svg></svg></button><button id="x"><svg></svg></button>`), exportControlScript(SID), { dl: { top: 30, left: 1240 }, x: { top: 30, left: 1200 } });
+  const two = runAt(DE_URL, header(`<button id="dl"><svg></svg></button><button id="x"><svg></svg></button>`), exportControlScript(SID), { title: { top: 30, left: 10 }, dl: { top: 30, left: 1240 }, x: { top: 30, left: 1200 } });
   assert.equal(two.d.blocked, "controls-ambiguous"); assert.deepEqual(two.clicks, []);
   const low = runAt(DE_URL, header(`<button id="dl"><svg></svg></button>`), exportControlScript(SID), { dl: { top: 600, left: 1240 } });
   assert.equal(low.d.blocked, "no-control"); assert.deepEqual(low.clicks, []);

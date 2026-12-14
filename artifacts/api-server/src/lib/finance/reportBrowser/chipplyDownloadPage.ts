@@ -168,31 +168,44 @@ const ICON_CLASSES = /\b(fa-(download|file-export|cloud-download|cloud-download-
  * Finds the ONE control to click: by exact label (attribute or own text) or by
  * a download-style icon. More than one candidate stops.
  */
-function singleControl(labels: string[], icons: string[]): string {
+function singleControl(labels: string[], icons: string[], title: string): string {
   return `
   const LABELS = ${JSON.stringify(labels)};
   const ICONS = ${JSON.stringify(icons)};
+  const TITLE = ${JSON.stringify(title)};
   const all = qa("*").filter((e) => !/^(script|style|html|body)$/i.test(e.tagName) && shown(e));
   const uniq = (els) => Array.from(new Set(els.map(targetOf)));
   // Every control that matches by label OR by download-style icon counts; more than one stops.
   let targets = uniq(all.filter((e) => labelsOf(e).some((l) => LABELS.includes(l)) || LABELS.includes(innermostText(e))
     || ICONS.includes(innermostText(e)) || ICONS.includes(n(e.getAttribute("data-icon")))
     || ${ICON_CLASSES.toString()}.test(String(e.getAttribute("class") || ""))));
+  let where = [];
   if (targets.length === 0) {
-    // Chipply's page header shows one unlabeled download-arrow button at the top right
-    // (Tyler's screenshots, Dec 14). Accept it only if it is the ONE icon-only button
-    // in the top-right corner of the page; anything else stops.
+    // Chipply's page header shows one unlabeled download-arrow button at the top right,
+    // on the same line as the page title (Tyler's screenshots, Dec 14). The site's dark
+    // top bar above it has its own icon buttons (settings, help), so only buttons level
+    // with the page title count. Accept it only if it is the ONE such button; anything else stops.
     const W = window.innerWidth || 1280;
-    targets = uniq(qa("button,[role=button],a[href]").filter((e) => {
+    const corner = qa("button,[role=button],a[href]").filter((e) => {
       if (!shown(e) || n(e.textContent) || labelsOf(e).length) return false;
       if (!e.querySelector("svg,i,mat-icon,[class*=icon]")) return false;
       const r = e.getBoundingClientRect();
-      return r.top < 160 && r.left > W * 0.8;
-    }));
+      return r.top < 200 && r.left > W * 0.8;
+    });
+    const titles = qa("*").filter((e) => !/^(script|style)$/i.test(e.tagName) && shown(e) && innermostText(e) === TITLE)
+      .map((e) => e.getBoundingClientRect()).filter((r) => r.top < 200);
+    const level = (e) => {
+      const r = e.getBoundingClientRect(); const c = r.top + r.height / 2;
+      return titles.some((t) => Math.abs(c - (t.top + t.height / 2)) <= Math.max(16, t.height));
+    };
+    targets = uniq(titles.length ? corner.filter(level) : []);
+    where = corner.map((e) => { const r = e.getBoundingClientRect(); return "at y" + Math.round(r.top) + " x" + Math.round(r.left) + (level(e) ? " level" : ""); });
+    if (!titles.length && corner.length) where.unshift("no page title " + TITLE + " near top");
   }
   d.matches = targets.length;
-  if (targets.length === 0) return stop("no-control");
-  if (targets.length > 1) return stop("controls-ambiguous");
+  const stopAt = (why) => { stop(why); d.controls = where.concat(d.controls).slice(0, 30); return d; };
+  if (targets.length === 0) return stopAt("no-control");
+  if (targets.length > 1) return stopAt("controls-ambiguous");
   const t = targets[0];
   if (t.closest("input,textarea,select,option,label,form button[type=submit]")) return stop("control-is-form-control");
   if (t.matches("[disabled],[aria-disabled=true]")) return stop("control-disabled");
@@ -206,7 +219,7 @@ export function exportControlScript(salesId: string): string {
   return script("export_control", salesId, `
   const ps = pageStore(ID); if (ps) return stop(ps);
   if (location.pathname.toLowerCase() !== ${JSON.stringify(DATA_EXPORT_PATH)}) return stop("wrong-page");
-  ${singleControl(EXPORT_LABELS, DOWNLOAD_ICONS)}`);
+  ${singleControl(EXPORT_LABELS, DOWNLOAD_ICONS, "data export")}`);
 }
 
 /** Export menu (open): click its one visible choice whose whole text is "All Results". */
@@ -231,7 +244,7 @@ export function allResultsChoiceScript(salesId: string): string {
 export function summaryDownloadScript(salesId: string): string {
   return script("summary_download", salesId, `
   const ps = pageStore(ID); if (ps) return stop(ps);
-  ${singleControl(["download", "download pdf", "export pdf", "save pdf", "pdf", "download report"], DOWNLOAD_ICONS)}`);
+  ${singleControl(["download", "download pdf", "export pdf", "save pdf", "pdf", "download report"], DOWNLOAD_ICONS, "account summary")}`);
 }
 
 export const DOWNLOAD_STEP_BLOCKS = [
