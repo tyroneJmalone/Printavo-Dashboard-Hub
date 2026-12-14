@@ -60,6 +60,8 @@ export interface ChecksTransport {
 
 /** QuickBooks caps one query page at 1000 rows; a full page cannot prove absence, so it fails closed. */
 const QUERY_PAGE = 1000;
+/** Up to 50,000 rows per lookup; beyond that the read fails closed (nothing is written). */
+const MAX_PAGES = 50;
 
 /** QuickBooks ids arrive as strings (occasionally numbers); anything else is unreadable. */
 const refId = (v: unknown): string | null =>
@@ -103,9 +105,23 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
     if (!Array.isArray(v)) throw t.readError(502);
     return v;
   };
-  const complete = (rows: Json[]) => {
-    if (rows.length >= QUERY_PAGE) throw t.readError(413);
-    return rows;
+  /**
+   * Every row matching `where`, read page by page (QuickBooks returns at most 1000 per query).
+   * Rows are de-duplicated by Id in case a page boundary shifts mid-read; a row without an Id
+   * cannot be verified. Past MAX_PAGES it fails closed rather than guess.
+   */
+  const queryAll = async (entity: string, where: string): Promise<Json[]> => {
+    const seen = new Map<string, Json>();
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const batch = rows(await query(`select * from ${entity} where ${where} STARTPOSITION ${page * QUERY_PAGE + 1} MAXRESULTS ${QUERY_PAGE}`), entity);
+      for (const r of batch) {
+        const id = refId(r?.Id);
+        if (!id) throw t.readError(502);
+        seen.set(id, r);
+      }
+      if (batch.length < QUERY_PAGE) return [...seen.values()];
+    }
+    throw t.readError(413);
   };
   const paymentFrom = (p: Json, kind: ProviderPayment["kind"]): ProviderPayment => {
     const id = refId(p?.Id), amount = amountOf(p?.TotalAmt);
@@ -133,13 +149,7 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
       return (rows(await query(`select * from Vendor where DisplayName = '${q(name)}'`), "Vendor")).map(vendorFrom);
     },
     async listActiveVendors() {
-      const all: ProviderVendor[] = [];
-      for (let start = 1; start <= 20 * QUERY_PAGE; start += QUERY_PAGE) {
-        const page = rows(await query(`select * from Vendor where Active = true STARTPOSITION ${start} MAXRESULTS ${QUERY_PAGE}`), "Vendor");
-        for (const v of page) { if (!refId(v?.Id)) throw t.readError(502); all.push(vendorFrom(v)); }
-        if (page.length < QUERY_PAGE) return all;
-      }
-      throw t.readError(413);
+      return (await queryAll("Vendor", "Active = true")).map(vendorFrom);
     },
     async getVendor(id) {
       const res = await t.request("GET", `/vendor/${encodeURIComponent(id)}`);
@@ -160,7 +170,7 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
         ({ id: String(a.Id), name: a.Name ?? "", accountType: a.AccountType ?? "", active: a.Active !== false }));
     },
     async findOpenBills(vendorId) {
-      const bills = complete(rows(await query(`select * from Bill where VendorRef = '${q(vendorId)}' MAXRESULTS 1000`), "Bill"));
+      const bills = await queryAll("Bill", `VendorRef = '${q(vendorId)}'`);
       // Every bill returned for this vendor is relevant: an unreadable balance or vendor cannot prove "not open".
       const out: Array<{ id: string; balance: string }> = [];
       for (const b of bills) {
@@ -172,14 +182,14 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
     },
     async findPaymentsToVendorSince(vendorId, since) {
       const out: ProviderPayment[] = [];
-      const purchases = complete(rows(await query(`select * from Purchase where TxnDate >= '${q(since)}' MAXRESULTS 1000`), "Purchase"));
+      const purchases = await queryAll("Purchase", `TxnDate >= '${q(since)}'`);
       for (const p of purchases) {
         const payee = purchasePayee(p);
         if (payee === UNVERIFIABLE) throw t.readError(502);
         if (payee !== vendorId) continue;
         out.push(paymentFrom(p, p.PaymentType === "Check" ? "check" : "other_purchase"));
       }
-      const payments = complete(rows(await query(`select * from BillPayment where TxnDate >= '${q(since)}' MAXRESULTS 1000`), "BillPayment"));
+      const payments = await queryAll("BillPayment", `TxnDate >= '${q(since)}'`);
       for (const p of payments) {
         // A bill payment always names its vendor; one that does not could be a payment to this payee.
         const payee = refId(p?.VendorRef?.value);
@@ -190,7 +200,7 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
       return out;
     },
     async findMarkedChecksSince(marker, since) {
-      const purchases = complete(rows(await query(`select * from Purchase where TxnDate >= '${q(since)}' MAXRESULTS 1000`), "Purchase"));
+      const purchases = await queryAll("Purchase", `TxnDate >= '${q(since)}'`);
       const out: ProviderPayment[] = [];
       for (const p of purchases) {
         const note = p?.PrivateNote;

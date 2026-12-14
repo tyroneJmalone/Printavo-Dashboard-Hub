@@ -1100,3 +1100,28 @@ test("vendor address match tolerates QuickBooks layouts; name-only vendors are n
   assert.ok(r.candidates[0].reasons.some(x => /initials/.test(x)));
   assert.deepEqual(r.nearMisses.map(c => c.id), ["10"]);
 });
+
+test("payment-history reads page through more than 1000 QuickBooks rows instead of failing", async () => {
+  const total = 2345;
+  const seen: string[] = [];
+  const service = {
+    async accountingRequest(_m: string, path: string) {
+      const q = decodeURIComponent(path.replace(/^\/query\?query=/, ""));
+      seen.push(q);
+      assert.ok(isAllowedAccountingRequest("GET", path));
+      const start = Number(/STARTPOSITION (\d+)/.exec(q)![1]), max = Number(/MAXRESULTS (\d+)/.exec(q)![1]);
+      const entity = /from (\w+)/.exec(q)![1];
+      if (entity !== "Purchase") return { status: 200, body: { QueryResponse: {} } };
+      const rows = [];
+      for (let i = start; i < start + max && i <= total; i++) {
+        rows.push({ Id: String(i), TotalAmt: 10, TxnDate: "2026-12-01", PaymentType: "Check", EntityRef: { value: i === 2300 ? "77" : "5" } });
+      }
+      return { status: 200, body: { QueryResponse: { Purchase: rows } } };
+    },
+    async verifyCompany() { return { companyName: "Test" }; },
+  } as unknown as SandboxService;
+  const p = createQuickBooksSandboxProvider(service);
+  const pays = await p.findPaymentsToVendorSince("77", "2026-01-01");
+  assert.deepEqual(pays.map(x => x.id), ["2300"]);
+  assert.equal(seen.filter(q => q.includes("from Purchase")).length, 3);
+});
