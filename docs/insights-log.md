@@ -6,6 +6,13 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 14 — First real Chipply check (GCCSA, $316): why Reconcile did nothing, and what's fixed
+- **Result:** QuickBooks created check 70472 for GCCSA PTO, $316.00, Print Later. Tyler confirmed it is staged and ready to print.
+- **Why the Hub said "uncertain":** after writing, the Hub reads the check back. QuickBooks stores the mailing address with the payee name on line 1 and the street on line 2, and the strict comparison treated that as a mismatch. Fixed: the read-back compares street, city, state and ZIP wherever they appear, and any future mismatch names the exact field.
+- **Why Reconcile found nothing:** Tyler approved at 11:19 PM Eastern on Dec 13, which is already Dec 14 in UTC (the clock the Hub uses). QuickBooks dated the check Dec 13 (company local date). Reconcile searched only from Dec 14 onward, so it missed the check. Fixed: Reconcile searches the 30-day window, also reads the check id QuickBooks returned at creation, and requires the Hub marker, Print Later, the approved amount and the approved vendor.
+- **Why there was no message:** Reconcile answered "still needs reconcile" without saying why. Fixed: it now shows a red message with the reason (for example "No Hub-marked check was found") and a green "Reconciled" message on success.
+- **Lesson:** any comparison between a Hub timestamp and a QuickBooks date must allow for the evening hours when UTC is already on the next day.
+
 ### Dec 14 — Chipply Checks: how far back to look for an earlier payout
 - **Question/decision (Tyler):** Before linking a check to an existing vendor, the Hub makes sure that vendor wasn't already paid. Can it look back only 30 days? **Answer: yes — done.** Stores are paid only after they close, so a payout for the store would be recent.
 - **Why it mattered:** stores without a report date were searched all the way back to 2000. Your company file has more than 1,000 such records, and some old ones can't be read safely (for example a check with no payee). That caused the "too many records" and "QuickBooks returned 502" errors.

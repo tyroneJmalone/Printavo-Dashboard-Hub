@@ -100,7 +100,15 @@ function ChecksBody() {
     mutationFn: ({ action, storeId, hash, confirmationId }: { action: Action; storeId: string; hash: string | null; confirmationId?: string }) =>
       customFetch<Review>(`${base}/${storeId}/${action}`, { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(action === "reconcile" ? {} : { draftHash: hash, ...(confirmationId ? { confirmationId } : {}) }) }),
-    onSuccess: (r) => { toast({ title: STATE_LABEL[r.state].text }); cache.invalidateQueries({ queryKey: KEY }); },
+    onSuccess: (r, v) => {
+      const last = r.events?.[r.events.length - 1];
+      if (v.action === "reconcile" && r.state === "uncertain") {
+        toast({ title: "Reconcile could not confirm the check", description: `${last?.detail ?? "No matching check was found."} Nothing was written. Do not create the check again.`, variant: "destructive" });
+      } else if (v.action === "reconcile") {
+        toast({ title: "Reconciled", description: last?.detail ?? STATE_LABEL[r.state].text });
+      } else toast({ title: STATE_LABEL[r.state].text });
+      cache.invalidateQueries({ queryKey: KEY });
+    },
     onError,
     onSettled: () => { setPending(null); setConfirmation(null); },
   });

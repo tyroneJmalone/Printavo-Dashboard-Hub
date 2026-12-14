@@ -1157,3 +1157,19 @@ test("check read-back accepts QuickBooks' remit-to layout (payee name on line 1)
   assert.equal(bad.length, 2);
   assert.match(bad[0], /amount is 315\.00/);
 });
+
+test("reconcile finds a check QuickBooks dated the evening before the UTC approval date, and explains failures", async () => {
+  const { svc, provider } = setup({ now: () => new Date("2026-12-05T04:19:00Z") }); // 11:19 PM Eastern on Dec 4
+  const s = await svc.stage("syn-1001", "admin"); await svc.approve("syn-1001", s.draftHash!, "admin");
+  await svc.createVendor("syn-1001", s.draftHash!, "admin");
+  provider.failNextCheck = "uncertain_but_created"; // fake dates the check 2026-12-04
+  await assert.rejects(svc.createCheck("syn-1001", s.draftHash!, "admin"));
+  provider.purchases[0].amount = "1.00";
+  const bad = await svc.reconcile("syn-1001", "admin");
+  assert.equal(bad.state, "uncertain");
+  assert.match(bad.events.at(-1)!.detail!, /amount is 1\.00, approved 1175\.00/);
+  provider.purchases[0].amount = "1175.00";
+  const r = await svc.reconcile("syn-1001", "admin");
+  assert.equal(r.state, "check_created");
+  assert.equal(provider.creates.check, 1);
+});

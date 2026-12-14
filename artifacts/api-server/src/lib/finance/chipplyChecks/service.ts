@@ -812,11 +812,31 @@ export function createChecksService(deps: ChecksDeps) {
           review.vendorPlan = { kind: "reuse", vendorId: v.id, displayName: v.displayName };
           review.state = "vendor_created";
         } else {
-          const since = review.approvedAt?.slice(0, 10) ?? "2000-01-01";
-          const found = (await provider.findMarkedChecksSince(paymentMarker(storeId), since)).filter(p => p.kind === "check");
-          const chk = found.length === 1 ? await provider.getCheck(found[0].id) : null;
-          if (!chk || chk.totalAmt !== d.amount || chk.printStatus !== "NeedToPrint") {
-            event(review, by, "reconcile_unresolved", `${found.length} marked check(s) found`);
+          // QuickBooks dates checks in the company's local day, which can be the day BEFORE the
+          // UTC approval date (an evening approval in Eastern time), so search the full lookback.
+          const marker = paymentMarker(storeId);
+          const found = (await provider.findMarkedChecksSince(marker, markerLookbackSince(now(), review.approvedAt))).filter(p => p.kind === "check");
+          const logged = [...(review.writeLog ?? [])].reverse().find(w => w.stage === "check" && w.resultId)?.resultId ?? null;
+          const ids = [...new Set([...found.map(f => f.id), ...(logged ? [logged] : [])])];
+          let chk: Awaited<ReturnType<typeof provider.getCheck>> = null;
+          let why = "";
+          if (ids.length !== 1) why = ids.length ? `${ids.length} Hub-marked checks found (${ids.join(", ")}); expected exactly one` : "No Hub-marked check was found in QuickBooks";
+          else {
+            chk = await provider.getCheck(ids[0]);
+            const off: string[] = [];
+            if (!chk) off.push(`check ${ids[0]} could not be read`);
+            else {
+              if (!(chk.privateNote ?? "").includes(marker)) off.push("its private note does not carry this store's Hub marker");
+              if (chk.paymentType !== "Check") off.push(`payment type is "${chk.paymentType}"`);
+              if (chk.printStatus !== "NeedToPrint") off.push(`print status is "${chk.printStatus ?? "none"}", not Print Later`);
+              if (chk.totalAmt !== d.amount) off.push(`amount is ${chk.totalAmt}, approved ${d.amount}`);
+              const wantVendor = review.vendor?.id ?? (review.vendorPlan.kind === "reuse" ? review.vendorPlan.vendorId : null);
+              if (wantVendor && chk.vendorId !== wantVendor) off.push(`payee vendor is ${chk.vendorId ?? "none"}, approved ${wantVendor}`);
+            }
+            if (off.length) { why = `Check ${ids[0]}: ${off.join("; ")}`; chk = null; }
+          }
+          if (!chk) {
+            event(review, by, "reconcile_unresolved", why);
             await deps.store.saveReview(review);
             return review;
           }
