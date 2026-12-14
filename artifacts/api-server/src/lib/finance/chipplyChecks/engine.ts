@@ -125,7 +125,7 @@ export function buildDraft(c: ChipplyCheckCandidate, accounts: SourceDescription
     },
     payeeSource: payee.source,
     bankAccountName: squash(accounts.bankAccountName), expenseAccountName: squash(accounts.expenseAccountName),
-    memo: `Chipply fundraiser payout — ${squash(c.storeName)}${c.eventId ? ` (#${c.eventId})` : ""}`.slice(0, 4000),
+    memo: DEFAULT_CHECK_MEMO,
     sourceLinks: c.sourceLinks,
   };
   return { draft, holds };
@@ -245,6 +245,20 @@ export function payoutLookbackSince(now: Date = new Date()): string {
 export function markerLookbackSince(now: Date, approvedAt?: string | null): string {
   const a = payoutLookbackSince(now), b = approvedAt?.slice(0, 10);
   return b && b < a ? b : a;
+}
+
+/** Default printed memo on every fundraiser check (Tyler, Dec 2026). Staff can still edit it per draft. */
+export const DEFAULT_CHECK_MEMO = "Merch Sales Proceeds - Nice Work!";
+
+/**
+ * Key-order-independent JSON. Stored reviews live in JSONB, which reorders object keys,
+ * so values read back from the database must never be compared with plain JSON.stringify.
+ */
+export function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const rec = value as Record<string, unknown>;
+  return `{${Object.keys(rec).filter(k => rec[k] !== undefined).sort().map(k => `${JSON.stringify(k)}:${canonicalJson(rec[k])}`).join(",")}}`;
 }
 
 /** A saved vendor decision still applies only to the payee name and address it was made for. */

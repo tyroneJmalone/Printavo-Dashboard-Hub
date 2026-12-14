@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   activeOverrides, applyOverrides, buildDraft, completeAddress, draftHash, duplicateHolds, FIELD_LABEL, fromCents, overrideHolds,
   decisionFits, providerFindings, sameAddress, sameFieldValue, sameText, toCents, vendorMatches,
-  markerLookbackSince,
+  markerLookbackSince, canonicalJson,
 } from "./engine";
 import {
   ProviderRejectedError, ProviderUncertainError,
@@ -193,7 +193,7 @@ export function createChecksService(deps: ChecksDeps) {
       await deps.store.saveReview(review);
       throw new ChecksError(409, "confirmation_expired", "The confirmation expired. Nothing was written; confirm again.");
     }
-    if (JSON.stringify(summaryOf(d, companyName, plan)) !== JSON.stringify(pc.summary)) {
+    if (canonicalJson(summaryOf(d, companyName, plan)) !== canonicalJson(pc.summary)) {
       event(review, "system", "confirmation_stale", "Live values changed after confirmation");
       await deps.store.saveReview(review);
       throw new ChecksError(409, "confirmation_stale", "The live company, payee, amount or accounts changed after you confirmed. Nothing was written.");

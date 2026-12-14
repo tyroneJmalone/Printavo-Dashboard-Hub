@@ -54,6 +54,13 @@ function connStore() {
   };
   return s;
 }
+/** Mimics PostgreSQL JSONB: object keys come back sorted by length, then bytes (and undefined keys drop). */
+function jsonbRoundTrip<T>(v: T): T {
+  const re = (x: any): any => Array.isArray(x) ? x.map(re) : x && typeof x === "object"
+    ? Object.fromEntries(Object.keys(x).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)).map(k => [k, re(x[k])]))
+    : x;
+  return re(JSON.parse(JSON.stringify(v)));
+}
 /** Pass the maps of an earlier store to simulate a restart: same saved data, no held locks. */
 function checksStore(shared?: { reviews: Map<string, Review>; intents: Map<string, Intent> }): ChecksStore & { reviews: Map<string, Review>; intents: Map<string, Intent> } {
   const reviews = shared?.reviews ?? new Map<string, Review>(); const intents = shared?.intents ?? new Map<string, Intent>(); const batches = new Map<string, CheckBatch>();
@@ -69,7 +76,7 @@ function checksStore(shared?: { reviews: Map<string, Review>; intents: Map<strin
     async listBatches() { return [...batches.values()]; },
     async getReview(id) { return structuredClone(reviews.get(id) ?? null); },
     async listReviews() { return [...reviews.values()].map(r => structuredClone(r)); },
-    async saveReview(r) { reviews.set(r.storeId, structuredClone(r)); },
+    async saveReview(r) { reviews.set(r.storeId, jsonbRoundTrip(r)); },
     async claimIntent(i) { if (intents.has(i.id)) return { claimed: false, intent: structuredClone(intents.get(i.id)!) }; intents.set(i.id, structuredClone(i)); return { claimed: true, intent: i }; },
     async saveIntent(i) { intents.set(i.id, structuredClone(i)); },
     async getIntent(id) { return structuredClone(intents.get(id) ?? null); },

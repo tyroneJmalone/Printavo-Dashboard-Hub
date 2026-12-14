@@ -411,7 +411,7 @@ test("every check-detail change needs an internal reason note, including memo an
   assert.equal(r.draft!.memo, "New memo");
   assert.equal(r.overrides!.memo!.noteId, r.notes![0].id);
   assert.equal(r.audit![0].noteId, r.notes![0].id);
-  assert.deepEqual(r.audit![0].changes[0], { field: "memo", action: "edited", before: "Chipply fundraiser payout — Synthetic Falcons Booster Store (#900101)", after: "New memo" });
+  assert.deepEqual(r.audit![0].changes[0], { field: "memo", action: "edited", before: "Merch Sales Proceeds - Nice Work!", after: "New memo" });
   await assert.rejects(svc.editDraft("syn-1001", { expectedRevision: 1, revert: ["memo"] }, "admin"), /internal reason note/, "restores need a note too");
   assert.equal((await svc.getReview("syn-1001")).draft!.memo, "New memo");
 });
