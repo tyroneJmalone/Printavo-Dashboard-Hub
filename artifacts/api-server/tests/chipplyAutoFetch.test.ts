@@ -332,3 +332,33 @@ test("stop diagnostics: frame address without query, sizes, and short words; no 
   assert.equal(r.d.page!.hiddenExport, 1);
   assert.ok(!JSON.stringify(r.d.page).includes("secret") && !JSON.stringify(r.d.page).includes("123456"));
 });
+
+// Chipply's real Data Export header (Tyler's screenshots): one unlabeled download-arrow button at the top right.
+function runAt(url: string, body: string, script: string, rects: Record<string, { top: number; left: number }>) {
+  const dom = new JSDOM(`<!doctype html><body>${body}</body>`, { runScripts: "outside-only", pretendToBeVisual: true, url });
+  const w = dom.window as any;
+  Object.defineProperty(w, "innerWidth", { value: 1280 });
+  w.HTMLElement.prototype.getBoundingClientRect = function () { const p = rects[this.id] ?? { top: 300, left: 300 }; return { width: 24, height: 24, ...p }; };
+  w.SVGElement.prototype.getBoundingClientRect = function () { return { width: 16, height: 16, top: 0, left: 0 }; };
+  const clicks: string[] = [];
+  w.document.addEventListener("click", (e: any) => clicks.push(e.target.id || e.target.tagName), true);
+  return { d: sanitizeDownloadStep(JSON.parse(JSON.stringify(w.eval(script)))), clicks };
+}
+const header = (btns: string) => `<h1>Data Export</h1>${btns}<label>Order Start Date</label><input id="d1"><button id="nav" style="">Dashboard</button>`;
+
+test("export control: the one unlabeled top-right icon button is clicked; two such buttons or one elsewhere stop", () => {
+  const one = runAt(DE_URL, header(`<button id="dl"><svg><path d="M0"/></svg></button>`), exportControlScript(SID), { dl: { top: 30, left: 1240 } });
+  assert.equal(one.d.clicked, true, JSON.stringify(one.d)); assert.deepEqual(one.clicks, ["dl"]);
+  const two = runAt(DE_URL, header(`<button id="dl"><svg></svg></button><button id="x"><svg></svg></button>`), exportControlScript(SID), { dl: { top: 30, left: 1240 }, x: { top: 30, left: 1200 } });
+  assert.equal(two.d.blocked, "controls-ambiguous"); assert.deepEqual(two.clicks, []);
+  const low = runAt(DE_URL, header(`<button id="dl"><svg></svg></button>`), exportControlScript(SID), { dl: { top: 600, left: 1240 } });
+  assert.equal(low.d.blocked, "no-control"); assert.deepEqual(low.clicks, []);
+  assert.ok(low.d.controls.some(c => c.startsWith("icon")), JSON.stringify(low.d.controls));
+  const mdi = runAt(DE_URL, header(`<button id="dl"><i class="v-icon mdi mdi-download"></i></button>`), exportControlScript(SID), { dl: { top: 600, left: 100 } });
+  assert.equal(mdi.d.clicked, true); assert.deepEqual(mdi.clicks, ["dl"]);
+});
+
+test("all results: menu item with a download icon plus the words is clicked once", () => {
+  const r = run(DE_URL, deBody(`<div role="menu"><div role="menuitem" id="ar"><i class="mdi mdi-download"></i><span>All Results</span></div><div role="menuitem"><i class="mdi mdi-download"></i><span>Shipping Results</span></div></div>`), allResultsChoiceScript(SID));
+  assert.equal(r.d.clicked, true); assert.equal(r.clicks.length, 1);
+});

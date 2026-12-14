@@ -103,9 +103,17 @@ const HELPERS = `
     if (ev !== null && ev !== ID) return "link-other-store";
     return null;
   };
+  // Icon-only controls: describe them by their icon's name/class so a stop still says what was there.
+  const iconName = (e) => {
+    const ic = e.matches("svg,i,mat-icon,[class*=icon]") ? e : e.querySelector("svg,i,mat-icon,[class*=icon]");
+    if (!ic) return "";
+    const di = n(ic.getAttribute("data-icon"));
+    const cls = n(ic.getAttribute("class")).split(" ").filter((c) => /download|export|arrow|mdi-|fa-|icon/.test(c) && c.length < 30);
+    return "icon " + (di || cls.slice(0, 2).join(" ") || ic.tagName.toLowerCase());
+  };
   const visibleControls = () => qa("button,[role=button],[role=menuitem],a[href],mat-icon,i[class*=fa-],svg[aria-label],[mattooltip],[ng-reflect-message]")
     .filter(shown).slice(0, 200)
-    .map((e) => (labelsOf(e)[0] || innermostText(e) || "").replace(/[^a-z0-9 _-]/g, "").slice(0, 30))
+    .map((e) => (labelsOf(e)[0] || innermostText(e) || iconName(e) || "").replace(/[^a-z0-9 _-]/g, "").slice(0, 30))
     .filter(Boolean).slice(0, 30);
   const pageStore = (ID) => {
     let ev = null; try { ev = new URL(location.href).searchParams.get("eventid"); } catch (_) {}
@@ -154,7 +162,7 @@ export function storeMenuItemScript(salesId: string, kind: ReportKind): string {
 /** Labels / icon names that identify the Data Export page's top-right Export control. */
 const EXPORT_LABELS = ["export"];
 const DOWNLOAD_ICONS = ["file_download", "download", "get_app", "cloud_download", "save_alt", "ios_share", "picture_as_pdf"];
-const ICON_CLASSES = /\bfa-(download|file-export|cloud-download|cloud-download-alt|file-download|file-pdf)\b/;
+const ICON_CLASSES = /\b(fa-(download|file-export|cloud-download|cloud-download-alt|file-download|file-pdf)|mdi-(download|download-outline|tray-arrow-down|file-download|file-download-outline|cloud-download|file-export|export)|bi-download|icon-download)\b/;
 
 /**
  * Finds the ONE control to click: by exact label (attribute or own text) or by
@@ -167,8 +175,21 @@ function singleControl(labels: string[], icons: string[]): string {
   const all = qa("*").filter((e) => !/^(script|style|html|body)$/i.test(e.tagName) && shown(e));
   const uniq = (els) => Array.from(new Set(els.map(targetOf)));
   // Every control that matches by label OR by download-style icon counts; more than one stops.
-  const targets = uniq(all.filter((e) => labelsOf(e).some((l) => LABELS.includes(l)) || LABELS.includes(innermostText(e))
-    || ICONS.includes(innermostText(e)) || ${ICON_CLASSES.toString()}.test(String(e.getAttribute("class") || ""))));
+  let targets = uniq(all.filter((e) => labelsOf(e).some((l) => LABELS.includes(l)) || LABELS.includes(innermostText(e))
+    || ICONS.includes(innermostText(e)) || ICONS.includes(n(e.getAttribute("data-icon")))
+    || ${ICON_CLASSES.toString()}.test(String(e.getAttribute("class") || ""))));
+  if (targets.length === 0) {
+    // Chipply's page header shows one unlabeled download-arrow button at the top right
+    // (Tyler's screenshots, Dec 14). Accept it only if it is the ONE icon-only button
+    // in the top-right corner of the page; anything else stops.
+    const W = window.innerWidth || 1280;
+    targets = uniq(qa("button,[role=button],a[href]").filter((e) => {
+      if (!shown(e) || n(e.textContent) || labelsOf(e).length) return false;
+      if (!e.querySelector("svg,i,mat-icon,[class*=icon]")) return false;
+      const r = e.getBoundingClientRect();
+      return r.top < 160 && r.left > W * 0.8;
+    }));
+  }
   d.matches = targets.length;
   if (targets.length === 0) return stop("no-control");
   if (targets.length > 1) return stop("controls-ambiguous");
