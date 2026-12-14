@@ -6,6 +6,18 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 13 — Does the Chipply Data Export cover everything the Hub needs? (Tyler asked)
+- **Finding (checked against GCCSA Fall '26's real upload and the Hub's import code):** no. It covers the money and order detail, but not the store-level facts.
+- **In the Data Export:** order and line detail (32 orders / 62 items for GCCSA), process names (used to match Printavo invoices and decoration methods), item total ($1,945 = "total dollars"), **Fundraising ($316.00)**, product cost, product, process and combined price, oversize charges, option price, tax, shipping, handling, manual adjustments, promo, e-cert, PO, order total, Chipply fees, credit card fees.
+- **Not in the Data Export:**
+  - **Organization fee.** This blocks checks; a missing fee is never assumed to be $0.
+  - The **"Complete"** status and the **"PROFIT CHECK:"** payee and address, which come from the Account Summary.
+  - Organization name, salesperson, and store open and close dates. Today these come from the close email or the Store Summary import.
+  - The card versus Klarna payment split. There's only one combined payment total.
+  - Vendor name and total profit per style, which come from the separate Margin Report.
+- **Why the check said "no report":** the check builder reads the SalesReport CSV fields only, and a Data Export upload doesn't fill those fields.
+- **Options given:** (1) also import the SalesReport, which carries the org fee; or (2) have checks use the Data Export's fundraising figure, with staff typing the org fee from Chipply's Fundraising page into Notes (explicit, never assumed). Store dates still come from the close email; the payee still comes from Notes.
+
 ### Dec 13 — Why the automations can't load a store's Chipply report yet (Tyler: "why can't the automations we have set up run step 1?")
 - **Question:** after republishing, Tyler asked why the existing automations can't do the first real-check step themselves, which is getting the store's SalesReport/Data Export figures into the store record.
 - **Answer: partly, but not end to end yet.** Three separate gaps:
