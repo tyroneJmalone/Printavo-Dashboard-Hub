@@ -59,6 +59,8 @@ export interface ChipplyCheckCandidate {
   /** A payout already recorded against this store by the source. */
   recordedPayout: { reference: string } | null;
   sourceLinks: SourceLink[];
+  /** Holds the source itself found (e.g. two Chipply reports disagree). Always blocking. */
+  sourceHolds?: Hold[];
 }
 
 export interface SourceDescription {

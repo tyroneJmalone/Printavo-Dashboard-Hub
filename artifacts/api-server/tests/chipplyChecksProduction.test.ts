@@ -645,3 +645,52 @@ test("store page holds: read-only, matched by exact Hub store id, current source
   assert.ok(now.reviewHolds.length > 0);
   assert.equal(q.posts.length, 0);
 });
+
+// ---------------- Data Export + Account Summary source ----------------
+import { readFileSync } from "node:fs";
+import { parseAccountSummaryText } from "../src/lib/chipply/accountSummary";
+const AS_TEXT = readFileSync("tests/fixtures/chipply-account-summary-sample.txt", "utf8");
+const ACCTS = { bankAccountName: "Checking", expenseAccountName: "Miscellaneous" };
+const AS_ROW: HubStoreRow = { ...ROW, fundraising: "316.00", org_fee: null, order_total: null, cc_processing_fee: null,
+  notes: "Check status: ready\nReport finalized: Complete", account_summary: parseAccountSummaryText(AS_TEXT), de_sales_order: "123456", de_fundraising_cents: "31600" };
+
+test("account summary: real layout parses org fee, net total and PROFIT CHECK payee/address", () => {
+  const s = parseAccountSummaryText(AS_TEXT);
+  assert.equal(s.salesOrder, "123456"); assert.equal(s.storeName, "Lincoln Spirit Wear");
+  assert.equal(s.fundraisingCents, 31600); assert.equal(s.orgFeesCents, 0); assert.equal(s.netTotalCents, 31600);
+  assert.equal(s.cardFeesCents, 6836); assert.equal(s.chipplyFeesCents, 5640);
+  assert.equal(s.profitCheck.payeeName, "Lincoln PTO"); assert.equal(s.profitCheck.mailTo, "1 Main St, Concord, NH 03301");
+  assert.equal(s.collectedCents["Credit Card"], 202589);
+});
+
+test("account summary: fails closed on a broken Net Total, a missing fee line, or the wrong report", () => {
+  assert.throws(() => parseAccountSummaryText(AS_TEXT.replace("Net Total\n$316.00", "Net Total\n$300.00")), /does not equal Net Total/);
+  assert.throws(() => parseAccountSummaryText(AS_TEXT.replace("Organization Fees\n$0.00", "")), /Organization Fees/);
+  assert.throws(() => parseAccountSummaryText(AS_TEXT.replace("Full Store Account Summary", "Sales Order Summary")), /not a Chipply Full Store Account Summary/);
+  const none = parseAccountSummaryText(AS_TEXT.replace("PROFIT CHECK:", "PAYOUT:"));
+  assert.equal(none.profitCheck.payeeName, null); assert.ok(none.profitCheck.problem);
+});
+
+test("hub source: Data Export + Account Summary builds the draft with no SalesReport and no Notes payee", () => {
+  const { draft, holds } = buildDraft(candidateFromStore(AS_ROW, []), ACCTS);
+  assert.deepEqual(holds, []);
+  assert.equal(draft!.amount, "316.00"); assert.equal(draft!.orgFeesDeducted, "0.00"); assert.equal(draft!.cardFeesNotDeducted, "68.36");
+  assert.equal(draft!.payeeName, "Lincoln PTO"); assert.equal(draft!.mailingAddress.postalCode, "03301");
+});
+
+test("hub source: account-summary org fee is deducted; card fees never are", () => {
+  const s = parseAccountSummaryText(AS_TEXT.replace("Organization Fees\n$0.00", "Organization Fees\n$25.00").replace("Net Total\n$316.00", "Net Total\n$291.00"));
+  const { draft, holds } = buildDraft(candidateFromStore({ ...AS_ROW, account_summary: s }, []), ACCTS);
+  assert.deepEqual(holds, []); assert.equal(draft!.amount, "291.00"); assert.equal(draft!.orgFeesDeducted, "25.00");
+});
+
+test("hub source: Data Export missing or disagreeing, and Notes/Account Summary payee conflicts, all hold", () => {
+  const codes = (r: HubStoreRow) => buildDraft(candidateFromStore(r, []), ACCTS).holds.map(h => h.code);
+  assert.ok(codes({ ...AS_ROW, de_sales_order: null, de_fundraising_cents: null }).includes("data_export_missing"));
+  assert.ok(codes({ ...AS_ROW, de_fundraising_cents: "30000" }).includes("report_sources_disagree"));
+  assert.ok(codes({ ...AS_ROW, de_sales_order: "999999" }).includes("report_sales_id_mismatch"));
+  assert.ok(codes({ ...AS_ROW, notes: AS_ROW.notes + "\nCheck payee: Someone Else" }).includes("payee_sources_disagree"));
+  assert.ok(codes({ ...AS_ROW, notes: AS_ROW.notes + "\nMail check to: 9 Elm St, Concord, NH 03301" }).includes("address_sources_disagree"));
+  assert.deepEqual(codes({ ...AS_ROW, notes: AS_ROW.notes + "\nCheck payee: Lincoln  PTO" }), [], "matching Notes payee is fine");
+  assert.ok(codes({ ...AS_ROW, notes: "Check status: ready" }).includes("report_not_finalized"), "Complete still comes from Notes");
+});

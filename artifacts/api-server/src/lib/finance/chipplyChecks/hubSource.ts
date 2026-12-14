@@ -1,6 +1,7 @@
 import { pool } from "@workspace/db";
-import { toCents } from "./engine";
-import type { Address, CandidateSource, ChipplyCheckCandidate, Review, SourceDescription } from "./types";
+import { fromCents, sameAddress, sameText, toCents } from "./engine";
+import type { AccountSummary } from "../../chipply/accountSummary";
+import type { Address, CandidateSource, Hold, ChipplyCheckCandidate, Review, SourceDescription } from "./types";
 
 /**
  * Finance → Chipply Checks: the REAL candidate source for the published Hub.
@@ -12,8 +13,10 @@ import type { Address, CandidateSource, ChipplyCheckCandidate, Review, SourceDes
  * amount is never a payout.
  *
  * Nothing is filled in. Every value the payout rules need comes from one of:
- *  - the imported Chipply SalesReport CSV (fundraising, organization fee,
- *    card processing fee). An email-only import has no report, so it holds;
+ *  - the store's Chipply Account Summary PDF (fundraising, organization fees,
+ *    net total, card fees, PROFIT CHECK payee/address), cross-checked against
+ *    the store's Data Export fundraising total; or, for older stores, the
+ *    imported SalesReport CSV. An email-only import has no report, so it holds;
  *  - labeled lines a staff member typed into the store's Notes (see
  *    CHECK_NOTES_FORMAT). A missing, unreadable or repeated-and-different line
  *    counts as missing information and produces a hold;
@@ -23,11 +26,11 @@ import type { Address, CandidateSource, ChipplyCheckCandidate, Review, SourceDes
  */
 export const CHECK_NOTES_FORMAT = [
   "Check status: ready",
-  "Check payee: <legal payee name>",
+  "Check payee: <legal payee name>   (optional when the Account Summary has a PROFIT CHECK note)",
   "Print on check: <name printed on the check>   (optional; defaults to the payee)",
-  "Mail check to: <street>, [<suite>,] <city>, <ST> <ZIP>",
+  "Mail check to: <street>, [<suite>,] <city>, <ST> <ZIP>   (optional when the Account Summary has a PROFIT CHECK note)",
   "Report finalized: Complete   (a date is also accepted, never required)",
-  "Org fee verified: <exact organization fee from the sales report>   (only when the report has a fee)",
+  "Org fee verified: <exact fee>   (older SalesReport stores only; not needed with an Account Summary)",
 ] as const;
 
 export interface HubStoreRow {
@@ -43,6 +46,11 @@ export interface HubStoreRow {
   order_total: string | null;
   pv_customer_id: string | null;
   notes: string | null;
+  /** Newest uploaded Chipply Account Summary (parsed), if any. */
+  account_summary?: AccountSummary | null;
+  /** Current Data Export snapshot: its Sales Order and extended Fundraising total in cents. */
+  de_sales_order?: string | null;
+  de_fundraising_cents?: string | number | null;
 }
 
 const LABELS = {
@@ -94,21 +102,63 @@ export function candidateFromStore(row: HubStoreRow, prior: ChipplyCheckCandidat
   const isDate = !!n.finalized && /^\d{4}-\d{2}-\d{2}$/.test(n.finalized);
   const complete = isDate || (!!n.finalized && /^complete$/i.test(n.finalized.trim()));
   const finalized = isDate ? n.finalized! : null;
-  const fundraising = money(row.fundraising);
-  // A report exists only when the SalesReport CSV was imported (order total is CSV-only);
-  // the close email's fundraising figure alone is never a payout.
-  const hasReport = row.order_total != null && fundraising != null;
-  // Fail closed: only an explicit, valid 0 means "no fee". A missing, unreadable or negative
-  // fee stays in the list so the engine holds it (org_fee_invalid) instead of paying the gross.
-  const rawFee = row.org_fee == null ? "" : String(row.org_fee).trim();
-  const feeCents = rawFee === "" ? null : toCents(rawFee);
-  const orgFees = feeCents === 0 ? []
-    : feeCents === null || feeCents < 0
-      ? [{ description: rawFee === "" ? "Chipply organization fee (missing from the sales report)" : "Chipply organization fee (sales report)",
-          amount: rawFee === "" ? "missing" : rawFee, verified: false }]
-      : [{ description: "Chipply organization fee (sales report)", amount: rawFee,
-          verified: !!n.feeVerified && toCents(n.feeVerified.replace(/[$,\s]/g, "")) === feeCents }];
-  const payee = n.payee ?? null;
+  const sourceHolds: Hold[] = [];
+  const as = row.account_summary ?? null;
+  let report: ChipplyCheckCandidate["report"] = null;
+  if (as) {
+    // Data Export + Account Summary: the Account Summary supplies the fundraising, organization-fee
+    // and net totals (already cross-checked: Fundraising − Org Fees = Net Total), and the Data Export
+    // must agree on the fundraising total. Card fees are shown only, never deducted.
+    const deCents = row.de_fundraising_cents == null ? null : Number(row.de_fundraising_cents);
+    if (row.de_sales_order == null || deCents == null) {
+      sourceHolds.push({ code: "data_export_missing", message: "The Account Summary is uploaded, but the store's Data Export is not. Upload the Data Export too so the totals can be cross-checked." });
+    } else if (row.de_sales_order !== as.salesOrder || row.de_sales_order !== row.event_id) {
+      sourceHolds.push({ code: "report_sales_id_mismatch", message: "The Data Export and the Account Summary are for different Sales IDs." });
+    } else if (deCents !== as.fundraisingCents) {
+      sourceHolds.push({ code: "report_sources_disagree", message: `Fundraising differs: Data Export $${fromCents(deCents)} vs Account Summary $${fromCents(as.fundraisingCents)}. Re-download both files.` });
+    }
+    report = {
+      status: complete ? "finalized" : "draft",
+      finalizedAt: finalized,
+      fundraisingTotal: fromCents(as.fundraisingCents),
+      orgFees: as.orgFeesCents === 0 ? [] : [{ description: "Organization fees (Chipply Account Summary)", amount: fromCents(as.orgFeesCents), verified: true }],
+      cardFees: fromCents(as.cardFeesCents ?? 0),
+      url: null,
+    };
+  } else {
+    const fundraising = money(row.fundraising);
+    // Older path: the SalesReport CSV import (order total is CSV-only). The close email's
+    // fundraising figure alone is never a payout.
+    const hasReport = row.order_total != null && fundraising != null;
+    // Fail closed: only an explicit, valid 0 means "no fee". A missing, unreadable or negative
+    // fee stays in the list so the engine holds it (org_fee_invalid) instead of paying the gross.
+    const rawFee = row.org_fee == null ? "" : String(row.org_fee).trim();
+    const feeCents = rawFee === "" ? null : toCents(rawFee);
+    const orgFees = feeCents === 0 ? []
+      : feeCents === null || feeCents < 0
+        ? [{ description: rawFee === "" ? "Chipply organization fee (missing from the sales report)" : "Chipply organization fee (sales report)",
+            amount: rawFee === "" ? "missing" : rawFee, verified: false }]
+        : [{ description: "Chipply organization fee (sales report)", amount: rawFee,
+            verified: !!n.feeVerified && toCents(n.feeVerified.replace(/[$,\s]/g, "")) === feeCents }];
+    if (hasReport) report = {
+      status: complete ? "finalized" : "draft", finalizedAt: finalized, fundraisingTotal: fundraising!,
+      orgFees, cardFees: money(row.cc_processing_fee) ?? "0.00", url: null,
+    };
+  }
+
+  // Payee: Hub Notes lines win field by field; otherwise the Account Summary's PROFIT CHECK note.
+  // When both give a value and they differ, the check holds until someone fixes one of them.
+  const notesMail = parseMailTo(n.mailTo);
+  const asPayee = as?.profitCheck.payeeName ?? null;
+  const asMail = parseMailTo(as?.profitCheck.mailTo ?? undefined);
+  if (n.payee && asPayee && !sameText(n.payee, asPayee)) {
+    sourceHolds.push({ code: "payee_sources_disagree", message: "The payee in the Hub Notes differs from the Account Summary's PROFIT CHECK note. Fix one, or delete the Notes line to use the Account Summary." });
+  }
+  if (notesMail && asMail && !sameAddress(notesMail, asMail)) {
+    sourceHolds.push({ code: "address_sources_disagree", message: "The mailing address in the Hub Notes differs from the Account Summary's PROFIT CHECK note. Fix one, or delete the Notes line to use the Account Summary." });
+  }
+  const payee = n.payee ?? asPayee;
+  const mailingAddress = notesMail ?? asMail;
   return {
     storeId: row.id,
     eventId: row.event_id,
@@ -118,17 +168,11 @@ export function candidateFromStore(row: HubStoreRow, prior: ChipplyCheckCandidat
     label: n.status && /^ready$/i.test(n.status) ? "check_ready" : null,
     labeledBy: null,
     chipplyStoreId: row.id,
-    report: hasReport ? {
-      status: complete ? "finalized" : "draft",
-      finalizedAt: finalized,
-      fundraisingTotal: fundraising!,
-      orgFees,
-      cardFees: money(row.cc_processing_fee) ?? "0.00",
-      url: null,
+    report,
+    notes: (payee || mailingAddress || n.printOn) ? {
+      payeeName: payee, printOnCheckName: n.printOn ?? null, mailingAddress, sourceUrl: null,
     } : null,
-    notes: (payee || n.mailTo || n.printOn) ? {
-      payeeName: payee, printOnCheckName: n.printOn ?? null, mailingAddress: parseMailTo(n.mailTo), sourceUrl: null,
-    } : null,
+    sourceHolds,
     priorChecks: prior,
     recordedPayout: null,
     sourceLinks: [{ label: "Chipply store in the Hub", url: `/chipply/${row.id}` }],
@@ -153,7 +197,13 @@ export function createHubChipplySource(deps: {
   const rows = deps.rows ?? (async () => (await pool.query<HubStoreRow>(
     `SELECT id::text AS id, event_id, store_name, organization_name, org_contact, closed_at::text AS closed_at,
             fundraising::text AS fundraising, org_fee::text AS org_fee, cc_processing_fee::text AS cc_processing_fee,
-            order_total::text AS order_total, pv_customer_id, notes
+            order_total::text AS order_total, pv_customer_id, notes,
+            (SELECT a.parsed FROM chipply_account_summaries a WHERE a.store_id = chipply_stores.id
+              ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS account_summary,
+            (SELECT d.payload->>'salesOrder' FROM chipply_data_current c JOIN chipply_data_snapshots d ON d.id = c.snapshot_id
+              WHERE c.store_id = chipply_stores.id) AS de_sales_order,
+            (SELECT d.payload->'summary'->'unitComponentsExtendedCents'->>'Fundraising' FROM chipply_data_current c
+              JOIN chipply_data_snapshots d ON d.id = c.snapshot_id WHERE c.store_id = chipply_stores.id) AS de_fundraising_cents
        FROM chipply_stores
       WHERE archived = false AND closed_at IS NOT NULL
       ORDER BY closed_at DESC, id
@@ -161,7 +211,7 @@ export function createHubChipplySource(deps: {
   return {
     describe: () => ({
       kind: "hub_chipply_stores",
-      label: "Closed stores from Sales → Chipply Stores (sales report import + labeled Notes lines). Missing information is held, never filled in.",
+      label: "Closed stores from Sales → Chipply Stores (Data Export + Account Summary, or the older SalesReport import, plus labeled Notes lines). Missing information is held, never filled in.",
       connected: true,
       accounts: deps.accounts(),
     }),

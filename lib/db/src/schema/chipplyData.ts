@@ -53,3 +53,15 @@ export const chipplyDataSplitReviewsTable = pgTable("chipply_data_split_reviews"
   actor: text("actor").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, t => [index("chipply_split_snapshot_idx").on(t.snapshotId)]);
+// Chipply "Full Store Account Summary" PDFs, parsed to a bounded record (org fee,
+// fundraising, net total, PROFIT CHECK payee/address). The newest row per store is current;
+// older rows are kept as history. Original PDF bytes are never stored.
+export const chipplyAccountSummariesTable = pgTable("chipply_account_summaries", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  storeId: uuid("store_id").notNull().references(() => chipplyStoresTable.id, { onDelete: "cascade" }),
+  sourceHash: text("source_hash").notNull(),
+  sourceName: text("source_name").notNull(),
+  parsed: jsonb("parsed").notNull(),
+  actor: text("actor").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [index("chipply_account_summaries_store_idx").on(t.storeId, t.createdAt)]);

@@ -110,6 +110,7 @@
 - [AutoPrint manual batches](autoprint-manual-batch.md) — same pipeline as AutoPrint; status moves only from source statuses; counts as printed; dev clicks print for real.
 - [QuickBooks boundaries & legal drafts](quickbooks-sandbox-boundaries.md) — sandbox dev-only; real-file checks switch OFF; accounts Operating/Fundraising (COGS); legal drafts verified-only.
 - [Browserbase report-browser pilot](browserbase-report-browser.md) — plan detected by concurrency, stop before included hours (no overage); exact-ID links only; CSV download not built.
+- [Chipply check report source](chipply-account-summary-source.md) — Account Summary PDF + Data Export cross-check; SalesReport only legacy; Notes/AS payee conflicts hold.
 - [Chipply Checks draft edits](chipply-check-draft-edits.md) — review≠approval; edits overlay source; per-record validation holds; uncertain lock persisted before send.
 - [Quote intake policy](quote-intake-policy.md) — dev-only intake; Voice Quote Queue auto-creates per Tyler comment (switch in ONE env); never retry uncertain writes or reuse pilot approval.
 - [AI consumer token names](ai-consumer-names.md) — names unique among non-revoked tokens only; prod index needs manual recreate; empty scopes default to wildcard.

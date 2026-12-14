@@ -3,6 +3,7 @@ import multer from "multer";
 import { z } from "zod";
 import { MAX_DATA_BYTES } from "../lib/chipply/dataImport";
 import { parseDataUpload } from "../lib/chipply/dataUpload";
+import { MAX_SUMMARY_BYTES, getAccountSummary, saveAccountSummary } from "../lib/chipply/accountSummary";
 import { previewChipplyData, confirmChipplyData, getChipplyDataDetail, overrideChipplyData, reviewChipplySplit } from "../lib/chipply/dataService";
 
 const router: IRouter = Router();
@@ -62,5 +63,25 @@ router.post(`${base}/stores/:storeId/split-review`, async (req, res) => {
   }
   try { res.json(await reviewChipplySplit(String(req.params.storeId), body.data, req.staff!.email)); }
   catch (error) { res.status(409).json({ error: (error as Error).message }); }
+});
+const summaryUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_SUMMARY_BYTES, files: 1, fields: 0 } }).single("file");
+router.get(`${base}/stores/:storeId/account-summary`, async (req, res) => {
+  if (!z.string().uuid().safeParse(req.params.storeId).success) { res.status(400).json({ error: "Invalid store ID" }); return; }
+  try { res.json({ accountSummary: await getAccountSummary(String(req.params.storeId)) }); }
+  catch (error) { req.log.error({ errorName: (error as Error).name }, "Chipply account summary read failed"); res.status(500).json({ error: "Unable to load the Account Summary" }); }
+});
+router.post(`${base}/stores/:storeId/account-summary`, (req, res) => {
+  if (!z.string().uuid().safeParse(req.params.storeId).success) { res.status(400).json({ error: "Invalid store ID" }); return; }
+  summaryUpload(req, res, async err => {
+    if (err) { res.status(400).json({ error: "Upload one PDF, up to 2 MB, in multipart field file" }); return; }
+    if (!req.file) { res.status(400).json({ error: "Account Summary PDF required" }); return; }
+    try {
+      const sourceName = req.file.originalname.split(/[/\\]/).pop()!.replace(/[\u0000-\u001f]/g, "").slice(0, 200);
+      res.json({ accountSummary: await saveAccountSummary(String(req.params.storeId), req.file.buffer, sourceName, req.staff!.email) });
+    } catch (error) {
+      req.log.warn({ errorName: (error as Error).name }, "Chipply account summary rejected");
+      res.status(400).json({ error: (error as Error).message });
+    }
+  });
 });
 export default router;

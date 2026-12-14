@@ -6,6 +6,16 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 13 — Chipply Checks now read the Data Export + Account Summary (SalesReport no longer needed)
+- **What changed:** each store page has a new **Chipply Account Summary** panel. Upload the store's Account Summary PDF there. The Hub reads Fundraising, Organization Fees, Net Total, card fees and the **PROFIT CHECK** payee and address.
+- **Safety checks when uploading:** the PDF's Sales Order must equal the store's Sales ID, or the upload is refused. Fundraising − Organization Fees must equal Net Total on the PDF itself, or the upload is refused. Nothing is guessed. Only the figures are kept, not the PDF.
+- **Cross-check:** the Fundraising total on the Account Summary must equal the Fundraising total in the store's Data Export. If the Data Export is missing or the totals differ, the check holds.
+- **Payee:** the Account Summary's PROFIT CHECK note is used automatically. Hub Notes payee/address lines are now optional. If Notes and the Account Summary both give a payee or address and they differ, the check holds until one is fixed (the Hub never silently picks one).
+- **Still from Notes:** "Check status: ready" and "Report finalized: Complete". "Org fee verified" is only needed for older SalesReport stores.
+- **Amount rule unchanged:** check = Fundraising − Organization Fees. Card fees and Chipply fees are never deducted.
+- **Data Export extras:** new imports also keep salesperson, organization name, dealer, vendor, product name and totals by payment type. Blank store fields (organization, salesperson) are filled from the export; existing values are never overwritten. Older imports simply lack these.
+- **Older stores:** stores without an Account Summary still use the SalesReport path exactly as before.
+
 ### Dec 13 — Which Chipply reports the Hub actually needs (Tyler sent all four for GCCSA Fall '26)
 - **Reports compared:** Data Export (DE, CSV), Account Summary (AS, PDF), Fundraising Report (FR, PDF), Sales Order Summary (SOS, PDF).
 - **Answer: Data Export + Account Summary is the minimal complete pair.** FR and SOS add nothing the Hub needs.

@@ -62,7 +62,8 @@ export function buildDraft(c: ChipplyCheckCandidate, accounts: SourceDescription
   let amountCents: number | null = null;
   let feeCents = 0;
   const r = c.report;
-  if (!r) holds.push(hold("report_missing", "No Chipply fundraising report is attached."));
+  for (const h of c.sourceHolds ?? []) holds.push(h);
+  if (!r) holds.push(hold("report_missing", "No Chipply report is attached. Upload the store's Data Export and its Account Summary PDF on the store page."));
   // Tyler (2026-12-11): "Complete" on the store means ready to run; no Complete date is needed.
   else if (r.status !== "finalized") holds.push(hold("report_not_finalized", "The Chipply store is not marked Complete."));
   if (r) {

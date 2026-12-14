@@ -148,6 +148,14 @@ export async function confirmChipplyData(previewId: string, actor: string, repla
       VALUES($1,$2,$3,$4,$5) RETURNING id`, [storeId, parsed.sourceHash, preview.source_name, JSON.stringify(parsed), actor])).rows[0];
     await client.query(`INSERT INTO chipply_data_current(store_id,snapshot_id) VALUES($1,$2)
       ON CONFLICT(store_id) DO UPDATE SET snapshot_id=EXCLUDED.snapshot_id,updated_at=now()`, [storeId, snapshot.id]);
+    // Fill blank store facts from the export; never overwrite what staff or other imports entered.
+    if (parsed.storeFacts) {
+      await client.query(`UPDATE chipply_stores SET
+          organization_name = CASE WHEN COALESCE(organization_name,'')='' THEN $2 ELSE organization_name END,
+          salesperson = CASE WHEN COALESCE(salesperson,'')='' THEN $3 ELSE salesperson END
+        WHERE id=$1 AND ((COALESCE(organization_name,'')='' AND $2::text IS NOT NULL) OR (COALESCE(salesperson,'')='' AND $3::text IS NOT NULL))`,
+        [storeId, parsed.storeFacts.organizationName, parsed.storeFacts.salesperson]);
+    }
     await client.query("INSERT INTO chipply_data_events(store_id,previous_snapshot_id,snapshot_id,actor) VALUES($1,$2,$3,$4)", [storeId, currentId, snapshot.id, actor]);
     await client.query("UPDATE chipply_data_previews SET confirmed_snapshot_id=$2 WHERE id=$1", [previewId, snapshot.id]);
     await client.query("COMMIT");

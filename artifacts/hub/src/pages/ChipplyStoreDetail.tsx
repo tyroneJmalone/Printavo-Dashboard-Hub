@@ -5,6 +5,7 @@ import { DetailedStoreData } from "@/components/chipply/DetailedData";
 import { SummaryPanel, summaryStoreKey } from "@/components/chipply/SummaryImport";
 import { StoreCheckCycle } from "@/components/chipply/StoreCheckCycle";
 import { StoreCheckHolds } from "@/components/chipply/StoreCheckHolds";
+import { AccountSummaryPanel } from "@/components/chipply/AccountSummaryPanel";
 import { ThreadLinks } from "@/components/merchPipeline/ThreadLinks";
 import {
   useGetChipplyStore,
@@ -476,6 +477,7 @@ export default function ChipplyStoreDetail() {
               </div>
             </div>
             <StoreCheckHolds storeId={id} notesVersion={store.notes ?? null} />
+            <AccountSummaryPanel storeId={id} />
 
             {store.orderTotal !== null && (
               <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3">
