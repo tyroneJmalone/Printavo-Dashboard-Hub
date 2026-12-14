@@ -80,12 +80,15 @@ const HELPERS = `
       const t = innermostText(e);
       if (!t || t.length > 30 || /\\d{3,}|@/.test(t)) continue;
       const pointer = (e.ownerDocument.defaultView || window).getComputedStyle(e).cursor === "pointer";
-      if (pointer || /export|download|result|csv|excel|report/.test(t)) seen.add((pointer ? "* " : "") + t);
-      if (seen.size >= 40) break;
+      seen.add((pointer ? "* " : "") + t);
+      if (seen.size >= 80) break;
     }
     return Array.from(seen);
   };
-  const shape = () => ({ elements: Math.min(99999, qa("*").length), textChars: Math.min(999999, allText().length), frames: scan.frames, sameSiteFrames: scan.sameSiteFrames, shadowRoots: scan.shadowRoots, frameInfo: scan.frameInfo, words: words() });
+  const shape = () => ({ elements: Math.min(99999, qa("*").length), textChars: Math.min(999999, allText().length), frames: scan.frames, sameSiteFrames: scan.sameSiteFrames, shadowRoots: scan.shadowRoots, frameInfo: scan.frameInfo, words: words(),
+    // Export-like controls that exist but are hidden or zero-sized (e.g. narrow window, collapsed layout).
+    hiddenExport: qa("button,[role=button],a,mat-icon,i,span,div").filter((e) => !shown(e) && (labelsOf(e).includes("export") || innermostText(e) === "export")).length,
+    viewport: { width: window.innerWidth, height: window.innerHeight }, ready: document.readyState });
   const ATTRS = ["aria-label", "title", "mattooltip", "ng-reflect-message", "data-original-title", "data-tooltip", "uib-tooltip", "alt"];
   const labelsOf = (e) => ATTRS.map((a) => n(e.getAttribute(a))).filter(Boolean);
   const innermostText = (e) => !Array.from(e.children).some((c) => n(c.textContent) === n(e.textContent)) ? n(e.textContent) : "";
@@ -230,6 +233,9 @@ export interface PageShape {
   frameInfo: Array<{ src: string; width: number; height: number; shown: boolean; readable: boolean }>;
   /** Short visible words; "* " marks clickable-looking ones. Digits runs and emails are never included. */
   words: string[];
+  hiddenExport: number;
+  viewport: { width: number; height: number };
+  ready: string;
 }
 export function sanitizeDownloadStep(x: unknown): DownloadStepResult {
   const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
@@ -250,8 +256,9 @@ function sanitizeShape(x: unknown): PageShape | null {
     src: String(f?.src ?? "").toLowerCase().replace(/[^a-z0-9./:_-]/g, "").slice(0, 100),
     width: k(f?.width, 9999), height: k(f?.height, 9999), shown: f?.shown === true, readable: f?.readable === true,
   }));
-  const words = [...new Set((Array.isArray(o.words) ? o.words : []).map(w => String(w).toLowerCase().replace(/[^a-z0-9 *_-]/g, "").trim().slice(0, 32)).filter(w => w && !/\d{3,}/.test(w)))].slice(0, 40);
-  return { elements: k(o.elements, 99999), textChars: k(o.textChars, 999999), frames: k(o.frames, 99), sameSiteFrames: k(o.sameSiteFrames, 99), shadowRoots: k(o.shadowRoots, 999), frameInfo, words };
+  const words = [...new Set((Array.isArray(o.words) ? o.words : []).map(w => String(w).toLowerCase().replace(/[^a-z0-9 *_-]/g, "").trim().slice(0, 32)).filter(w => w && !/\d{3,}/.test(w)))].slice(0, 80);
+  const vp = (o.viewport ?? {}) as Record<string, unknown>;
+  return { hiddenExport: k(o.hiddenExport, 99), viewport: { width: k(vp.width, 9999), height: k(vp.height, 9999) }, ready: ["loading", "interactive", "complete"].includes(String(o.ready)) ? String(o.ready) : "unknown", elements: k(o.elements, 99999), textChars: k(o.textChars, 999999), frames: k(o.frames, 99), sameSiteFrames: k(o.sameSiteFrames, 99), shadowRoots: k(o.shadowRoots, 999), frameInfo, words };
 }
 
 const path = (u: string) => { try { return new URL(u).pathname.toLowerCase(); } catch { return ""; } };
