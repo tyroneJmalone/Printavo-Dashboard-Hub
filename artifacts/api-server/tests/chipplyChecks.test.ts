@@ -231,7 +231,21 @@ test("exact existing vendor is reused; mismatched vendor, open bill and recorded
 
   const mism = setup();
   mism.provider.vendors.push({ id: "8", displayName: d.payeeName, printOnCheckName: "Falcons", billAddr: d.mailingAddress, active: true });
-  assert.ok((await mism.svc.stage("syn-1001", "admin")).holds.some(h => h.code === "vendor_mismatch"));
+  const mh = (await mism.svc.stage("syn-1001", "admin")).holds.find(h => h.code === "vendor_mismatch");
+  assert.ok(mh);
+  // The hold carries the vendor's details so staff can compare and resolve it from the panel.
+  assert.equal(mh!.vendor?.id, "8"); assert.equal(mh!.vendor?.printOnCheckName, "Falcons");
+  assert.equal(mh!.vendor?.nameDiffers, true); assert.equal(mh!.vendor?.addrDiffers, false);
+  // Taking the vendor's printed name (a normal staff edit) clears the hold.
+  const fixed = await mism.svc.editDraft("syn-1001", { expectedRevision: 0, changes: { printOnCheckName: "Falcons" }, note: "Use the vendor's details" }, "admin");
+  assert.ok(!fixed.holds.some(h => h.code === "vendor_mismatch"));
+
+  // QuickBooks keeping the payee name on address line 1 is the same address.
+  const nameLine = setup();
+  nameLine.provider.vendors.push({ id: "12", displayName: d.payeeName, printOnCheckName: d.printOnCheckName, active: true,
+    billAddr: { ...d.mailingAddress, line1: d.payeeName, line2: d.mailingAddress.line1 },
+    addressText: [d.payeeName, d.mailingAddress.line1, d.mailingAddress.city, d.mailingAddress.state, d.mailingAddress.postalCode].join(", ") });
+  assert.equal((await nameLine.svc.stage("syn-1001", "admin")).vendorPlan.kind, "reuse");
 
   const bill = setup();
   bill.provider.vendors.push({ id: "9", displayName: d.payeeName, printOnCheckName: d.printOnCheckName, billAddr: d.mailingAddress, active: true });

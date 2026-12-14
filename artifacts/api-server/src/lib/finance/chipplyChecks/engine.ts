@@ -48,7 +48,7 @@ export function draftHash(draft: PayoutDraft): string {
   return createHash("sha256").update(canonical(draft)).digest("hex");
 }
 
-const hold = (code: string, message: string): Hold => ({ code, message });
+const hold = (code: string, message: string, vendor?: Hold["vendor"]): Hold => (vendor ? { code, message, vendor } : { code, message });
 
 /**
  * Source-only evaluation: amount, payee and accounts from the candidate.
@@ -287,8 +287,9 @@ export function decisionFits(decision: VendorDecision, draft: PayoutDraft): bool
 }
 
 export function vendorMatches(v: ProviderVendor, d: PayoutDraft): boolean {
+  // Address uses the same tolerant comparison as a chosen vendor: QuickBooks often keeps the name on line 1.
   return v.active && sameText(v.displayName, d.payeeName) && sameText(v.printOnCheckName ?? v.displayName, d.printOnCheckName) &&
-    sameAddress(v.billAddr, d.mailingAddress);
+    sameMailingAddress(d.mailingAddress, v);
 }
 
 /** Provider lookups: vendor reuse/creation, accounts, open bills and recorded payouts. Reads only. */
@@ -359,7 +360,11 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
   } else if (vendors.length === 1) {
     const v = vendors[0];
     if (!vendorMatches(v, draft)) {
-      out.holds.push(hold("vendor_mismatch", `${provider.mode === "production" ? "QuickBooks" : "Sandbox"} vendor "${v.displayName}" has a different printed name or address than the draft.`));
+      const nameDiffers = !sameText(v.printOnCheckName ?? v.displayName, draft.printOnCheckName);
+      const addrDiffers = !sameMailingAddress(draft.mailingAddress, v);
+      const what = nameDiffers && addrDiffers ? "printed name and mailing address" : nameDiffers ? "printed name" : "mailing address";
+      out.holds.push(hold("vendor_mismatch", `${provider.mode === "production" ? "QuickBooks" : "Sandbox"} vendor "${v.displayName}" has a different ${what} than the draft. Use the vendor's details on this check, or fix the vendor in ${provider.mode === "production" ? "QuickBooks" : "the sandbox"} and re-stage.`,
+        { id: v.id, displayName: v.displayName, printOnCheckName: v.printOnCheckName ?? v.displayName, billAddr: v.billAddr, addressText: v.addressText ?? null, nameDiffers, addrDiffers }));
       out.vendorPlan = { kind: "unavailable", reason: "Vendor details differ" };
     } else {
       out.vendorPlan = { kind: "reuse", vendorId: v.id, displayName: v.displayName };

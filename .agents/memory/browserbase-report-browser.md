@@ -66,3 +66,8 @@ Tyler's screen recording (2026-12-11) shows the staff path: search option → On
 - All Chipply check testing from here on uses GCCSA Fall '26 (Sales ID 643571), NOT Fuel Summer.
 **Why:** the user asked.
 **How to apply:** live-Hub check rehearsal and any further pilot reads target GCCSA; GCCSA exists only in the production Hub DB (not dev).
+
+## Report download recordings (Tyler, 2026-12-14)
+- Data Export: store page → Reports → Data Export (/ng/data-export.html?eventid=ID) → top-right "Export" icon → menu All Results / Shipping Results / Shipstation Export / Pirate Ship Export → All Results → CSV download. Order Start/End dates are prefilled by Chipply and can start AFTER the store's open date (GCCSA: Oct 5 vs Sep 21), yet the file held all orders.
+- Account Summary: store page → Reports → Account Summary; one download icon at top right. The recording doesn't clearly show it being clicked; confirm with Tyler before building.
+**How to apply:** an automated Data Export must cross-check order count + order total against the Online Stores row (Orders / Sales) and hold on mismatch rather than trust prefilled dates.

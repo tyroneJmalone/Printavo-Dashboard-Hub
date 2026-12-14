@@ -6,6 +6,17 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 14 — Held check with no button to continue (vendor difference)
+- **What Tyler saw:** after editing the Hollis Brookline draft, the check sat on hold and no button moved it forward.
+- **Why:** QuickBooks already has a vendor named exactly "Hollis Brookline Cal Ripken", but its printed name or address differs from the draft. A check prints the vendor's own name and address, so the Hub holds rather than print something different from what was reviewed. That hold only said "fix it"; it offered no action and did not show what differed.
+- **Fix:** the store panel now shows the draft and the QuickBooks vendor side by side, with the different field highlighted, and two options: (1) **Use the vendor's details** on this check (a normal draft edit with a prefilled reason note; approval is still required), or (2) fix the vendor in QuickBooks (link provided) and click Re-stage draft.
+- **Also fixed:** an exact-name vendor that stores the payee name on address line 1 (common in QuickBooks) now counts as the same address, the same tolerant comparison already used when an admin picks a vendor. That alone may clear the Hollis hold.
+
+### Dec 14 — What the two Chipply report recordings show
+- **Account Summary:** Dashboard → "Find A Store Or Batch" → type the Sales ID → pick the store → Online Stores row → click the store name → store page → left menu Reports → Account Summary. The page has a single download icon at the top right. The recording does not clearly show that icon being clicked, so the step that produces the PDF still needs Tyler to confirm it.
+- **Data Export:** same path to the store page → Reports → Data Export → the Order Start/End dates are prefilled by Chipply → top-right "Export" icon → menu (All Results, Shipping Results, Shipstation Export, Pirate Ship Export) → **All Results** → the browser saves a CSV. The page address is manage.chipply.com/ng/data-export.html?eventid=<Sales ID>.
+- **Date-range caution:** for GCCSA the prefilled start date (Oct 5) was later than the store's open date (Sep 21). The file still held all 32 orders ($2,025.89), which matches the Orders and Sales columns on the Online Stores row. An automated download should compare those two figures and hold on any mismatch instead of trusting the prefilled dates.
+
 ### Dec 14 — Why the Hollis Brookline check pulled the wrong payee
 - **What Tyler saw:** the Account Summary note read "Profit checks made to: / Hollis Brookline Cal Ripken / PO Box 112 / Hollis, NH 03049", but the check draft showed the payee as "s made to:" and put the payee's name in the first address line. Every field was one line off. Tyler corrected it by hand, and the check is held only because the QuickBooks vendor's printed name/address differs.
 - **Cause:** the reader looked for the label "PROFIT CHECK". It stopped after "check", so the leftover "s made to:" became the payee. GCCSA worked because its note said "PROFIT CHECK:".

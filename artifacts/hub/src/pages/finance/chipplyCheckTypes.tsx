@@ -2,7 +2,11 @@ import type { AuditEntry, DraftOverride, EditableField, InternalNote } from "./C
 
 /** Shared shapes and helpers for Finance → Chipply Checks (page, This week view and store drawer). */
 export type Address = { line1: string; line2?: string | null; city: string; state: string; postalCode: string };
-export type Hold = { code: string; message: string };
+export type Hold = {
+  code: string; message: string;
+  /** vendor_mismatch only: the exact-name vendor's details. */
+  vendor?: { id: string; displayName: string; printOnCheckName: string; billAddr: Address | null; addressText: string | null; nameDiffers: boolean; addrDiffers: boolean };
+};
 export type Draft = {
   storeId: string; eventId: string | null; storeName: string; organizationName: string; reportFinalizedAt: string | null;
   fundraisingTotal: string; orgFeesDeducted: string; cardFeesNotDeducted: string; amount: string;

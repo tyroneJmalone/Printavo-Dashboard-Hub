@@ -79,7 +79,12 @@ export interface CandidateSource {
   listCandidates(): Promise<ChipplyCheckCandidate[]>;
 }
 
-export interface Hold { code: string; message: string }
+export interface Hold {
+  code: string;
+  message: string;
+  /** vendor_mismatch only: the exact-name vendor's details, so staff can compare and resolve. */
+  vendor?: { id: string; displayName: string; printOnCheckName: string; billAddr: Address | null; addressText: string | null; nameDiffers: boolean; addrDiffers: boolean };
+}
 
 /** Everything an approver signs off on. Its hash pins the approval. */
 export interface PayoutDraft {

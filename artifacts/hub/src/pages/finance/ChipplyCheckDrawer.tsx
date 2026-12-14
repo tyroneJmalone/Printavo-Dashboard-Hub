@@ -11,6 +11,7 @@ import {
 } from "./chipplyCheckTypes";
 import { StatusPill, type WeekRow } from "./ChipplyChecksThisWeek";
 import { VendorChoicePanel } from "./ChipplyVendorChoice";
+import { VendorMismatchPanel } from "./ChipplyVendorMismatch";
 import { day } from "./ChipplyCheckWeeklyCycle";
 
 /**
@@ -100,6 +101,8 @@ function DrawerBody({ row, isProd, canWrite, staging, onStage, onAction }: {
               {review.holds.map((h, i) => <p key={i} className="text-sm text-amber-100/90">• {h.message}</p>)}
             </div>
           )}
+
+          {review.draft && <VendorMismatchPanel review={review} draft={review.draft} isProd={isProd} canEdit={canEdit} />}
 
           <VendorChoicePanel review={review} qbLabel={qbLabel === "sandbox" ? "sandbox" : "QuickBooks"} canChoose={canWrite} />
 
