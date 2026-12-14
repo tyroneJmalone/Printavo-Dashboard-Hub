@@ -6,6 +6,16 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 13 — "Check status" and "Report finalized" Notes lines are now automatic (Tyler asked to remove them unless automatable)
+- **Tyler's question:** can the two Notes lines be dropped, or automated?
+- **Answer: yes, automated** for any store with an Account Summary uploaded.
+- **"Ready" is automatic:** uploading the Account Summary makes the store a check candidate. A real person still approves every check in Chipply Checks (and the weekly approval email) before anything goes to QuickBooks, so the human gate moved; it didn't disappear.
+- **"Complete" is automatic:** the Hub checks that every row of the store's Data Export shows Status "Complete" and Production Status "Complete" (the GCCSA export shows all 62 rows Complete on both). It also checks that the Account Summary was printed on or after the store's close date, so a mid-sale summary can't be used. Anything unknown holds with a specific reason.
+- **Notes can still stop a check:** a "Check status: hold" line keeps the store out. Notes can't force a store through: a "Report finalized: Complete" line does not override open orders.
+- **Data Exports imported before today** don't carry order statuses. Uploading the same file again (no new download needed) adds them without changing anything else.
+- **Older SalesReport-only stores** still use the two Notes lines, unchanged.
+- **Caveat:** per-order Status is a snapshot from when the export was downloaded. A store with late refunds or changes after that download needs a fresh export.
+
 ### Dec 13 — Chipply Checks now read the Data Export + Account Summary (SalesReport no longer needed)
 - **What changed:** each store page has a new **Chipply Account Summary** panel. Upload the store's Account Summary PDF there. The Hub reads Fundraising, Organization Fees, Net Total, card fees and the **PROFIT CHECK** payee and address.
 - **Safety checks when uploading:** the PDF's Sales Order must equal the store's Sales ID, or the upload is refused. Fundraising − Organization Fees must equal Net Total on the PDF itself, or the upload is refused. Nothing is guessed. Only the figures are kept, not the PDF.

@@ -652,7 +652,8 @@ import { parseAccountSummaryText } from "../src/lib/chipply/accountSummary";
 const AS_TEXT = readFileSync("tests/fixtures/chipply-account-summary-sample.txt", "utf8");
 const ACCTS = { bankAccountName: "Checking", expenseAccountName: "Miscellaneous" };
 const AS_ROW: HubStoreRow = { ...ROW, fundraising: "316.00", org_fee: null, order_total: null, cc_processing_fee: null,
-  notes: "Check status: ready\nReport finalized: Complete", account_summary: parseAccountSummaryText(AS_TEXT), de_sales_order: "123456", de_fundraising_cents: "31600" };
+  notes: null, closed_at: "2026-12-01", account_summary: parseAccountSummaryText(AS_TEXT), de_sales_order: "123456", de_fundraising_cents: "31600",
+  de_status_counts: { Status: { Complete: 62 }, "Production Status": { Complete: 62 } } };
 
 test("account summary: real layout parses org fee, net total and PROFIT CHECK payee/address", () => {
   const s = parseAccountSummaryText(AS_TEXT);
@@ -692,5 +693,19 @@ test("hub source: Data Export missing or disagreeing, and Notes/Account Summary 
   assert.ok(codes({ ...AS_ROW, notes: AS_ROW.notes + "\nCheck payee: Someone Else" }).includes("payee_sources_disagree"));
   assert.ok(codes({ ...AS_ROW, notes: AS_ROW.notes + "\nMail check to: 9 Elm St, Concord, NH 03301" }).includes("address_sources_disagree"));
   assert.deepEqual(codes({ ...AS_ROW, notes: AS_ROW.notes + "\nCheck payee: Lincoln  PTO" }), [], "matching Notes payee is fine");
-  assert.ok(codes({ ...AS_ROW, notes: "Check status: ready" }).includes("report_not_finalized"), "Complete still comes from Notes");
+});
+
+test("hub source: with an Account Summary, ready and Complete are automatic; Notes can only stop it", () => {
+  const codes = (r: HubStoreRow) => buildDraft(candidateFromStore(r, []), ACCTS).holds.map(h => h.code);
+  assert.equal(candidateFromStore(AS_ROW, []).label, "check_ready", "no Notes lines needed");
+  assert.equal(candidateFromStore({ ...AS_ROW, notes: "Check status: hold" }, []).label, null);
+  assert.ok(codes({ ...AS_ROW, notes: "Check status: hold" }).includes("not_labeled"));
+  assert.ok(codes({ ...AS_ROW, notes: "Report finalized: Complete", de_status_counts: { Status: { Complete: 60, Open: 2 } } }).includes("completion_orders_open"), "Notes cannot override open orders");
+  assert.ok(codes({ ...AS_ROW, de_status_counts: { Status: { Complete: 62 }, "Production Status": { Complete: 61, New: 1 } } }).includes("completion_orders_open"));
+  const missing = codes({ ...AS_ROW, de_status_counts: null });
+  assert.ok(missing.includes("completion_status_missing")); assert.ok(!missing.includes("report_not_finalized"), "no vague duplicate hold");
+  assert.ok(codes({ ...AS_ROW, closed_at: "2026-12-20" }).includes("completion_summary_before_close"));
+  assert.ok(codes({ ...AS_ROW, account_summary: { ...AS_ROW.account_summary!, printedAt: null } }).includes("completion_summary_date_unknown"));
+  // Older SalesReport stores keep the Notes lines.
+  assert.equal(candidateFromStore({ ...ROW, notes: ROW.notes!.replace("Check status: ready", "") }, []).label, null);
 });

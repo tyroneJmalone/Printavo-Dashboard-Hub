@@ -343,7 +343,7 @@ export function createChecksService(deps: ChecksDeps) {
           throw new ChecksError(409, "already_in_sandbox", `This store already has ${where} activity; it cannot be re-staged`);
         }
         const { c, all } = await loadCandidate(storeId);
-        if (c.label !== "check_ready") throw new ChecksError(409, "not_eligible", "Only stores manually labeled ready for a check can be staged");
+        if (c.label !== "check_ready") throw new ChecksError(409, "not_eligible", "Only stores marked ready for a check can be staged (Account Summary uploaded, or “Check status: ready” for older SalesReport stores)");
         // Staff edits are kept across re-staging; they are re-checked against the fresh source.
         const overrides = existing?.overrides ?? {};
         const ev = await readOnlyEvaluate(c, all, overrides);
@@ -575,7 +575,7 @@ export function createChecksService(deps: ChecksDeps) {
           const { c, all } = await loadCandidate(w.storeId);
           const review = await deps.store.getReview(w.storeId);
           name = review?.draft?.storeName ?? c.storeName;
-          if (c.label !== "check_ready") { skip("Not labeled “Check ready” on the store."); continue; }
+          if (c.label !== "check_ready") { skip("Not ready for a check (no Account Summary, or a “Check status” Notes line other than ready)."); continue; }
           if (review?.check || review?.state === "check_created") { skip(`Already has check ${review?.check?.id ?? ""}`.trim() + "."); continue; }
           const open = (await deps.store.listIntentsForStore(w.storeId)).some(i => i.state === "claimed" || i.state === "uncertain");
           if (open || review?.state === "uncertain") { skip("An earlier QuickBooks write has no confirmed result. Reconcile it first."); continue; }

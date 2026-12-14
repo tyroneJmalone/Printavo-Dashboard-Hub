@@ -234,6 +234,7 @@ test("confirmation is idempotent, replacement explicit, stale previews rejected,
     if (sql.includes("INSERT INTO chipply_data_events")) { events++; return result(); }
     if (sql.includes("UPDATE chipply_data_previews")) return result();
     if (sql.includes("UPDATE chipply_stores SET") && sql.includes("organization_name = CASE")) return result();
+    if (sql.includes("UPDATE chipply_data_snapshots SET payload = jsonb_set")) return result();
     throw new Error(`Unexpected test query: ${sql}`);
   };
   (globalThis as unknown as { chipplyTestQuery: typeof query }).chipplyTestQuery = query;

@@ -25,11 +25,11 @@ import type { Address, CandidateSource, Hold, ChipplyCheckCandidate, Review, Sou
  *    only "verified prior check" fallback.
  */
 export const CHECK_NOTES_FORMAT = [
-  "Check status: ready",
+  "Check status: hold   (optional; stops the check. Stores with an Account Summary are ready automatically; older SalesReport stores need “Check status: ready”)",
   "Check payee: <legal payee name>   (optional when the Account Summary has a PROFIT CHECK note)",
   "Print on check: <name printed on the check>   (optional; defaults to the payee)",
   "Mail check to: <street>, [<suite>,] <city>, <ST> <ZIP>   (optional when the Account Summary has a PROFIT CHECK note)",
-  "Report finalized: Complete   (a date is also accepted, never required)",
+  "Report finalized: Complete   (older SalesReport stores only; with an Account Summary the Hub checks completion itself)",
   "Org fee verified: <exact fee>   (older SalesReport stores only; not needed with an Account Summary)",
 ] as const;
 
@@ -51,6 +51,8 @@ export interface HubStoreRow {
   /** Current Data Export snapshot: its Sales Order and extended Fundraising total in cents. */
   de_sales_order?: string | null;
   de_fundraising_cents?: string | number | null;
+  /** Current Data Export: row counts per "Status" / "Production Status" value (absent on older imports). */
+  de_status_counts?: Record<string, Record<string, number>> | null;
 }
 
 const LABELS = {
@@ -92,18 +94,48 @@ export function parseMailTo(v: string | undefined): Address | null {
   return { line1: parts[0], line2: parts.length === 4 ? parts[1] : null, city, state: tail[1].toUpperCase(), postalCode: tail[2] };
 }
 
+/**
+ * Automatic "Complete": every row of the current Data Export shows Status "Complete" (and
+ * Production Status "Complete" when that column exists), and the Account Summary was printed on
+ * or after the store's close date. Anything unknown holds; nothing is assumed complete.
+ */
+function completionFromFiles(row: HubStoreRow, as: AccountSummary, holds: Hold[]): boolean {
+  const before = holds.length;
+  const counts = row.de_status_counts ?? null;
+  if (!counts?.Status) {
+    holds.push({ code: "completion_status_missing", message: "This Data Export was imported before the Hub read order statuses. Upload the same Data Export file again (no new download needed)." });
+  } else {
+    for (const col of ["Status", "Production Status"]) {
+      const c = counts[col];
+      if (!c) continue;
+      const total = Object.values(c).reduce((a, b) => a + b, 0);
+      const open = total - (c.Complete ?? 0);
+      if (open > 0) holds.push({ code: "completion_orders_open", message: `${open} of ${total} Data Export rows do not show ${col} “Complete” yet. Download a fresh Data Export once every order is Complete.` });
+    }
+  }
+  const printed = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(as.printedAt ?? "");
+  const printedIso = printed ? `${printed[3]}-${printed[1].padStart(2, "0")}-${printed[2].padStart(2, "0")}` : null;
+  const closed = isoDate(row.closed_at);
+  if (!printedIso || !closed) {
+    holds.push({ code: "completion_summary_date_unknown", message: "The Account Summary's printed date or the store's close date is missing, so the Hub cannot confirm the summary is final." });
+  } else if (printedIso < closed) {
+    holds.push({ code: "completion_summary_before_close", message: `The Account Summary was printed ${printedIso}, before the store closed (${closed}). Download a new one and upload it.` });
+  }
+  return holds.length === before;
+}
+
 const isoDate = (v: string | Date | null | undefined) =>
   v == null ? null : typeof v === "string" ? v.slice(0, 10) : v.toISOString().slice(0, 10);
 const money = (v: string | null) => (v == null ? null : (toCents(String(v)) === null ? null : String(v)));
 
 export function candidateFromStore(row: HubStoreRow, prior: ChipplyCheckCandidate["priorChecks"]): ChipplyCheckCandidate {
   const n = parseCheckNotes(row.notes);
-  // "Complete" (or an older dated entry) marks the store ready; no date is required or invented.
-  const isDate = !!n.finalized && /^\d{4}-\d{2}-\d{2}$/.test(n.finalized);
-  const complete = isDate || (!!n.finalized && /^complete$/i.test(n.finalized.trim()));
-  const finalized = isDate ? n.finalized! : null;
   const sourceHolds: Hold[] = [];
   const as = row.account_summary ?? null;
+  // Older SalesReport stores: "Report finalized: Complete" (or a dated entry) from Notes.
+  const isDate = !as && !!n.finalized && /^\d{4}-\d{2}-\d{2}$/.test(n.finalized);
+  let complete = isDate || (!as && !!n.finalized && /^complete$/i.test(n.finalized.trim()));
+  const finalized = isDate ? n.finalized! : null;
   let report: ChipplyCheckCandidate["report"] = null;
   if (as) {
     // Data Export + Account Summary: the Account Summary supplies the fundraising, organization-fee
@@ -116,6 +148,8 @@ export function candidateFromStore(row: HubStoreRow, prior: ChipplyCheckCandidat
       sourceHolds.push({ code: "report_sales_id_mismatch", message: "The Data Export and the Account Summary are for different Sales IDs." });
     } else if (deCents !== as.fundraisingCents) {
       sourceHolds.push({ code: "report_sources_disagree", message: `Fundraising differs: Data Export $${fromCents(deCents)} vs Account Summary $${fromCents(as.fundraisingCents)}. Re-download both files.` });
+    } else {
+      complete = completionFromFiles(row, as, sourceHolds);
     }
     report = {
       status: complete ? "finalized" : "draft",
@@ -165,7 +199,9 @@ export function candidateFromStore(row: HubStoreRow, prior: ChipplyCheckCandidat
     storeName: row.store_name,
     organizationName: row.organization_name ?? row.org_contact ?? "",
     closedAt: isoDate(row.closed_at),
-    label: n.status && /^ready$/i.test(n.status) ? "check_ready" : null,
+    // With an Account Summary the store is ready automatically; a Notes "Check status:" line with
+    // any value other than "ready" (e.g. "hold") still stops it. Older stores need "ready" in Notes.
+    label: (as ? !n.status || /^ready$/i.test(n.status) : !!n.status && /^ready$/i.test(n.status)) ? "check_ready" : null,
     labeledBy: null,
     chipplyStoreId: row.id,
     report,
@@ -203,7 +239,9 @@ export function createHubChipplySource(deps: {
             (SELECT d.payload->>'salesOrder' FROM chipply_data_current c JOIN chipply_data_snapshots d ON d.id = c.snapshot_id
               WHERE c.store_id = chipply_stores.id) AS de_sales_order,
             (SELECT d.payload->'summary'->'unitComponentsExtendedCents'->>'Fundraising' FROM chipply_data_current c
-              JOIN chipply_data_snapshots d ON d.id = c.snapshot_id WHERE c.store_id = chipply_stores.id) AS de_fundraising_cents
+              JOIN chipply_data_snapshots d ON d.id = c.snapshot_id WHERE c.store_id = chipply_stores.id) AS de_fundraising_cents,
+            (SELECT d.payload->'summary'->'lineStatusCounts' FROM chipply_data_current c
+              JOIN chipply_data_snapshots d ON d.id = c.snapshot_id WHERE c.store_id = chipply_stores.id) AS de_status_counts
        FROM chipply_stores
       WHERE archived = false AND closed_at IS NOT NULL
       ORDER BY closed_at DESC, id

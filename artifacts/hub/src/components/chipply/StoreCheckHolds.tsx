@@ -77,7 +77,7 @@ function Body({ storeId, notesVersion }: { storeId: string; notesVersion: string
         <p className="text-xs text-slate-400">A check has already been written for this store.</p>
       ) : total === 0 ? (
         <p className="text-xs text-slate-400" data-testid="text-no-check-holds">
-          {d.eligible ? "Nothing is holding this store's check right now." : "No holds found, but the Notes do not say “Check status: ready”, so no draft can be staged yet."}
+          {d.eligible ? "Nothing is holding this store's check right now." : "No holds found, but the store is not ready for a check yet: upload its Account Summary (older SalesReport stores need “Check status: ready” in Notes, and a “Check status: hold” line stops it)."}
         </p>
       ) : (
         <div className="space-y-2 text-xs">

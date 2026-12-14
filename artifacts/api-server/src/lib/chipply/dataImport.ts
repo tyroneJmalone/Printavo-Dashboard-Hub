@@ -17,6 +17,8 @@ export interface DataSummary {
   unitComponentsExtendedCents: Record<string, number>;
   /** Order Total by Chipply "Payment Type" (Link, Apple Pay, Credit Card, Klarna…). Absent on older snapshots. */
   paymentTypesCents?: Record<string, number>;
+  /** Row counts per value of Chipply's "Status" and "Production Status" columns. Absent on older snapshots. */
+  lineStatusCounts?: Record<string, Record<string, number>>;
 }
 /** Store-level facts the export repeats on every row. Absent on older snapshots. */
 export interface DataStoreFacts { organizationName: string | null; salesperson: string | null; dealer: string | null }
@@ -79,6 +81,8 @@ export function parseDataRows(rows: string[][], sourceHash: string): ParsedData 
   const facts: Record<keyof DataStoreFacts, Set<string>> = { organizationName: new Set(), salesperson: new Set(), dealer: new Set() };
   const optional = (row: string[], h: string) => (headers.includes(h) ? cleanCell(row[headers.indexOf(h)] ?? "") : "");
   const lines: DataLine[] = [];
+  const statusCols = ["Status", "Production Status"].filter(h => headers.includes(h));
+  const lineStatusCounts: Record<string, Record<string, number>> = Object.fromEntries(statusCols.map(h => [h, {}]));
   let salesOrder = "", storeName = "";
   const summary: DataSummary = { lineCount: 0, orderCount: 0, quantity: 0, itemTotalCents: 0, orderTotalCents: 0, orderComponentsCents: {}, unitComponentsExtendedCents: {} };
   for (const [i, row] of rows.slice(1).entries()) {
@@ -106,6 +110,10 @@ export function parseDataRows(rows: string[][], sourceHash: string): ParsedData 
       const v = optional(row, h).slice(0, 300);
       if (v) facts[k].add(v);
     }
+    for (const h of statusCols) {
+      const v = optional(row, h).slice(0, 60) || "(blank)";
+      lineStatusCounts[h][v] = (lineStatusCounts[h][v] ?? 0) + 1;
+    }
     const itemTotalCents = cents(get("Item Total"));
     if (unitCents["Item Price"] * quantity !== itemTotalCents) throw new Error(`Row ${i + 2}: Item Price × quantity differs from Item Total`);
     const processName = get("Process Name");
@@ -118,6 +126,7 @@ export function parseDataRows(rows: string[][], sourceHash: string): ParsedData 
   summary.lineCount = lines.length;
   summary.orderCount = orders.size;
   summary.orderTotalCents = summary.orderComponentsCents["Order Total"];
+  if (statusCols.length) summary.lineStatusCounts = lineStatusCounts;
   summary.paymentTypesCents = {};
   for (const [orderNumber, values] of orders) {
     const t = paymentType.get(orderNumber)!;
@@ -126,6 +135,6 @@ export function parseDataRows(rows: string[][], sourceHash: string): ParsedData 
   // A store-level fact counts only when every row agrees; otherwise it is left unknown.
   const one = (v: Set<string>) => (v.size === 1 ? [...v][0] : null);
   const storeFacts: DataStoreFacts = { organizationName: one(facts.organizationName), salesperson: one(facts.salesperson), dealer: one(facts.dealer) };
-  const kept = ["Organization Name", "Salesperson Name", "Dealer Name", "Payment Type", "Vendor", "Product Name"].filter(h => headers.includes(h));
+  const kept = ["Organization Name", "Salesperson Name", "Dealer Name", "Payment Type", "Vendor", "Product Name", "Status", "Production Status"].filter(h => headers.includes(h));
   return { salesOrder, storeName, sourceHash, summary, lines, orders: [...orders].map(([orderNumber, componentsCents]) => ({ orderNumber, componentsCents })), safeHeaders: [...required, ...kept], storeFacts };
 }

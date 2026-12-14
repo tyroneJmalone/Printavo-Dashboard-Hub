@@ -56,7 +56,7 @@ const hold = (code: string, message: string): Hold => ({ code, message });
  */
 export function buildDraft(c: ChipplyCheckCandidate, accounts: SourceDescription["accounts"]): { draft: PayoutDraft | null; holds: Hold[] } {
   const holds: Hold[] = [];
-  if (c.label !== "check_ready") holds.push(hold("not_labeled", "This store has not been manually labeled ready for a check."));
+  if (c.label !== "check_ready") holds.push(hold("not_labeled", "This store is not ready for a check: upload its Account Summary (older SalesReport stores need “Check status: ready” in Notes), or remove a “Check status: hold” Notes line."));
   if (c.recordedPayout) holds.push(hold("existing_recorded_payout", `A payout is already recorded for this store (${c.recordedPayout.reference}).`));
 
   let amountCents: number | null = null;
@@ -65,7 +65,8 @@ export function buildDraft(c: ChipplyCheckCandidate, accounts: SourceDescription
   for (const h of c.sourceHolds ?? []) holds.push(h);
   if (!r) holds.push(hold("report_missing", "No Chipply report is attached. Upload the store's Data Export and its Account Summary PDF on the store page."));
   // Tyler (2026-12-11): "Complete" on the store means ready to run; no Complete date is needed.
-  else if (r.status !== "finalized") holds.push(hold("report_not_finalized", "The Chipply store is not marked Complete."));
+  // A source hold already explains why completion could not be confirmed; don't add a vaguer one.
+  else if (r.status !== "finalized" && !(c.sourceHolds ?? []).length) holds.push(hold("report_not_finalized", "The Chipply store is not marked Complete."));
   if (r) {
     const gross = toCents(r.fundraisingTotal);
     let feeUnknown = false;

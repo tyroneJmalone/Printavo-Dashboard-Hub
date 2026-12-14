@@ -141,7 +141,18 @@ export async function confirmChipplyData(previewId: string, actor: string, repla
     const c = await client.query("SELECT snapshot_id FROM chipply_data_current WHERE store_id=$1 FOR UPDATE", [storeId]);
     const currentId = c.rows[0]?.snapshot_id ?? null;
     const same = await client.query("SELECT id FROM chipply_data_snapshots WHERE store_id=$1 AND source_hash=$2", [storeId, parsed.sourceHash]);
-    if (same.rows[0]?.id === currentId) { await client.query("COMMIT"); return { storeId, snapshotId: currentId as string, idempotent: true }; }
+    if (same.rows[0]?.id === currentId) {
+      // Same file bytes re-uploaded: add fields newer parser versions extract (statuses, payment
+      // types, store facts) to the existing snapshot. Existing values are never changed.
+      if (parsed.summary.lineStatusCounts || parsed.storeFacts) {
+        await client.query(`UPDATE chipply_data_snapshots SET payload = jsonb_set(
+            jsonb_set(payload, '{summary}', $2::jsonb || (payload->'summary')), '{storeFacts}', COALESCE(payload->'storeFacts', $3::jsonb))
+          WHERE id=$1 AND NOT ((payload->'summary') ? 'lineStatusCounts')`,
+          [currentId, JSON.stringify({ lineStatusCounts: parsed.summary.lineStatusCounts ?? {}, paymentTypesCents: parsed.summary.paymentTypesCents ?? {} }),
+           JSON.stringify(parsed.storeFacts ?? null)]);
+      }
+      await client.query("COMMIT"); return { storeId, snapshotId: currentId as string, idempotent: true };
+    }
     if (currentId !== preview.expected_snapshot_id) throw new Error("Current snapshot changed after preview; upload again");
     if (currentId && !replaceCurrent) throw new Error("Explicit replaceCurrent confirmation required");
     const snapshot = same.rows[0] ?? (await client.query(`INSERT INTO chipply_data_snapshots(store_id,source_hash,source_name,payload,actor)

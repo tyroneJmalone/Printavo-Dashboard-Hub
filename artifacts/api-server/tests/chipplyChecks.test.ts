@@ -155,7 +155,7 @@ test("holds: printed name/address mismatch, ambiguity, unfinalized report, recor
 
 test("unlabeled stores cannot be staged; duplicate events are held", async () => {
   const { svc } = setup();
-  await assert.rejects(svc.stage("syn-1007", "admin"), /manually labeled/);
+  await assert.rejects(svc.stage("syn-1007", "admin"), /marked ready for a check/);
   const dup = structuredClone(SYNTHETIC_CANDIDATES); dup.push({ ...cand("syn-1001"), storeId: "syn-dup" });
   const r = await setup({ candidates: dup }).svc.stage("syn-1001", "admin");
   assert.equal(r.state, "held");
