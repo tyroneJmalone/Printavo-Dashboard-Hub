@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   activeOverrides, applyOverrides, buildDraft, completeAddress, draftHash, duplicateHolds, FIELD_LABEL, fromCents, overrideHolds,
   decisionFits, providerFindings, sameAddress, sameFieldValue, sameText, toCents, vendorMatches,
+  markerLookbackSince,
 } from "./engine";
 import {
   ProviderRejectedError, ProviderUncertainError,
@@ -127,7 +128,7 @@ export function createChecksService(deps: ChecksDeps) {
     const base = await evaluateSource(c, all, overrides);
     if (!base.draft) return { ...base, findings: null };
     const findings = await providerFindings(base.draft, provider, { ownPaymentMarker: paymentMarker(c.storeId), pinnedAccounts: policy.pinnedAccounts?.() ?? null,
-      vendorDecision: vendorDecision ?? null, relatedNames: c.relatedNames ?? [] });
+      vendorDecision: vendorDecision ?? null, relatedNames: c.relatedNames ?? [], now: now() });
     return { ...base, holds: [...base.holds, ...findings.holds], findings };
   }
 
@@ -202,7 +203,7 @@ export function createChecksService(deps: ChecksDeps) {
 
   /** Duplicate guard: re-read QuickBooks for a check already carrying this store's Hub marker. */
   async function assertNoMarkedCheck(review: Review, provider: ChecksProvider, d: PayoutDraft, by: string) {
-    const since = d.reportFinalizedAt?.slice(0, 10) ?? review.approvedAt?.slice(0, 10) ?? "2000-01-01";
+    const since = markerLookbackSince(now(), review.approvedAt);
     // Searched across every payee, so a check made to an earlier (edited) payee still blocks a new one.
     const marked = await provider.findMarkedChecksSince(paymentMarker(review.storeId), since);
     if (marked.length) {
@@ -656,7 +657,7 @@ export function createChecksService(deps: ChecksDeps) {
           let vendor: BatchConfirmationItem["vendor"];
           if (f.vendorPlan.kind === "reuse") {
             if (review?.vendor && review.vendor.id !== f.vendorPlan.vendorId) { skip("The matched vendor differs from the one created for this draft."); continue; }
-            const marked = await provider.findMarkedChecksSince(paymentMarker(w.storeId), ev.draft.reportFinalizedAt?.slice(0, 10) ?? review?.approvedAt?.slice(0, 10) ?? "2000-01-01");
+            const marked = await provider.findMarkedChecksSince(paymentMarker(w.storeId), markerLookbackSince(now(), review?.approvedAt));
             if (marked.length) { skip(`QuickBooks already has a Hub check for this store (${marked.map(m => m.id).join(", ")}).`); continue; }
             vendor = { kind: "reuse", vendorId: f.vendorPlan.vendorId, displayName: f.vendorPlan.displayName };
           } else if (f.vendorPlan.kind === "create" && ev.draft.payeeSource !== "verified_prior_check" && !review?.vendor) {

@@ -1125,3 +1125,23 @@ test("payment-history reads page through more than 1000 QuickBooks rows instead 
   assert.deepEqual(pays.map(x => x.id), ["2300"]);
   assert.equal(seen.filter(q => q.includes("from Purchase")).length, 3);
 });
+
+test("earlier-payout checks look back 30 days, not to the beginning of the company file", async () => {
+  const { payoutLookbackSince, markerLookbackSince, providerFindings } = await import("../src/lib/finance/chipplyChecks/engine");
+  const now = new Date("2026-12-14T12:00:00Z");
+  assert.equal(payoutLookbackSince(now), "2026-11-14");
+  assert.equal(markerLookbackSince(now, "2026-10-01T00:00:00Z"), "2026-10-01");
+  assert.equal(markerLookbackSince(now, "2026-12-10T00:00:00Z"), "2026-11-14");
+  const draft = { ...buildDraft(cand("syn-1001"), ACCOUNTS).draft!, reportFinalizedAt: null };
+  const sinces: string[] = [];
+  const provider = {
+    mode: "production", companyName: async () => "Co",
+    findVendorsByDisplayName: async () => [{ id: "5", displayName: draft.payeeName, printOnCheckName: draft.printOnCheckName, billAddr: draft.mailingAddress, active: true }],
+    getVendor: async () => null, createVendor: async () => { throw new Error("no"); },
+    findAccountsByName: async (n: string) => [{ id: n === draft.bankAccountName ? "1" : "2", name: n, accountType: n === draft.bankAccountName ? "Bank" : "Expense", active: true }],
+    findOpenBills: async () => [], findPaymentsToVendorSince: async (_v: string, s: string) => { sinces.push(s); return []; },
+    findMarkedChecksSince: async () => [], createCheck: async () => { throw new Error("no"); }, getCheck: async () => null,
+  } as unknown as Parameters<typeof providerFindings>[1];
+  await providerFindings(draft, provider, { now });
+  assert.deepEqual(sinces, ["2026-11-14"]);
+});

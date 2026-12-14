@@ -6,6 +6,11 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 14 — Chipply Checks: how far back to look for an earlier payout
+- **Question/decision (Tyler):** Before linking a check to an existing vendor, the Hub makes sure that vendor wasn't already paid. Can it look back only 30 days? **Answer: yes — done.** Stores are paid only after they close, so a payout for the store would be recent.
+- **Why it mattered:** stores without a report date were searched all the way back to 2000. Your company file has more than 1,000 such records, and some old ones can't be read safely (for example a check with no payee). That caused the "too many records" and "QuickBooks returned 502" errors.
+- **Trade-off:** a payout made more than 30 days ago would not be caught by this check. Hub-created checks are still caught through the Hub's own records and the check marker.
+
 ### Dec 13 — Could the Hub recognize an existing QuickBooks vendor under a different name? (Tyler asked)
 - **Situation:** the GCCSA check is to "Gate City Charter School for the Arts", but in QuickBooks the school is set up as vendor **GCCSA**. That vendor has the same mailing address and lists the full school name in its Company field. The Printavo invoices also say GCCSA, and the Chipply store uses the full name.
 - **Today's behavior:** the Hub reuses a QuickBooks vendor only on an exact match of the vendor name, the print-on-check name and the address. Anything else means "create a new vendor", which here would make a duplicate of GCCSA.

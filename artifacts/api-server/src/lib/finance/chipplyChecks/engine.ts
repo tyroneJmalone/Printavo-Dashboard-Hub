@@ -233,6 +233,20 @@ export function vendorSuggestions(draft: PayoutDraft, vendors: ProviderVendor[],
   return { candidates: out.sort(rank).slice(0, 10), nearMisses: near.sort(rank).slice(0, 5) };
 }
 
+/**
+ * How far back QuickBooks is searched for an earlier payout. Stores are paid only after they
+ * close, so a payment for this store can only be recent (Tyler, Dec 2026: 30 days is enough).
+ */
+export const PAYOUT_LOOKBACK_DAYS = 30;
+export function payoutLookbackSince(now: Date = new Date()): string {
+  return new Date(now.getTime() - PAYOUT_LOOKBACK_DAYS * 86_400_000).toISOString().slice(0, 10);
+}
+/** Earliest of the lookback start and an optional approval date (a Hub check can't predate its approval). */
+export function markerLookbackSince(now: Date, approvedAt?: string | null): string {
+  const a = payoutLookbackSince(now), b = approvedAt?.slice(0, 10);
+  return b && b < a ? b : a;
+}
+
 /** A saved vendor decision still applies only to the payee name and address it was made for. */
 export function decisionFits(decision: VendorDecision, draft: PayoutDraft): boolean {
   return sameText(decision.payeeName, draft.payeeName) && sameAddress(decision.mailingAddress, draft.mailingAddress);
@@ -246,7 +260,7 @@ export function vendorMatches(v: ProviderVendor, d: PayoutDraft): boolean {
 /** Provider lookups: vendor reuse/creation, accounts, open bills and recorded payouts. Reads only. */
 export async function providerFindings(draft: PayoutDraft, provider: ChecksProvider | null,
   opts: { ownPaymentMarker?: string; pinnedAccounts?: { bankAccountId: string; expenseAccountId: string } | null;
-    vendorDecision?: VendorDecision | null; relatedNames?: Array<{ label: string; value: string }> } = {}): Promise<ProviderFindings> {
+    vendorDecision?: VendorDecision | null; relatedNames?: Array<{ label: string; value: string }>; now?: Date } = {}): Promise<ProviderFindings> {
   const where = provider?.mode === "production" ? "QuickBooks company" : "sandbox company";
   const out: ProviderFindings = { vendorPlan: { kind: "unavailable", reason: provider ? "" : "QuickBooks is not connected" }, vendorCandidates: [], vendorNearMisses: [], bankAccountId: null, expenseAccountId: null, companyName: null, holds: [] };
   if (!provider) return out;
@@ -274,10 +288,10 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
   const reuseChecks = async (vendorId: string) => {
     const bills = await provider.findOpenBills(vendorId);
     if (bills.length) out.holds.push(hold("open_bill", `Vendor has ${bills.length} open bill(s) in the ${where}.`));
-    const since = draft.reportFinalizedAt?.slice(0, 10) ?? "2000-01-01";
+    const since = payoutLookbackSince(opts.now ?? new Date());
     const payments = (await provider.findPaymentsToVendorSince(vendorId, since))
       .filter(p => !opts.ownPaymentMarker || !(p.privateNote ?? "").includes(opts.ownPaymentMarker));
-    if (payments.length) out.holds.push(hold("existing_recorded_payout", `A payment to this vendor is already recorded on or after ${since}.`));
+    if (payments.length) out.holds.push(hold("existing_recorded_payout", `A payment to this vendor is already recorded in the last ${PAYOUT_LOOKBACK_DAYS} days (since ${since}).`));
   };
 
   const vendors = (await provider.findVendorsByDisplayName(draft.payeeName)).filter(v => v.active);
