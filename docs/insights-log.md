@@ -6,6 +6,17 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 13 — Which Chipply reports the Hub actually needs (Tyler sent all four for GCCSA Fall '26)
+- **Reports compared:** Data Export (DE, CSV), Account Summary (AS, PDF), Fundraising Report (FR, PDF), Sales Order Summary (SOS, PDF).
+- **Answer: Data Export + Account Summary is the minimal complete pair.** FR and SOS add nothing the Hub needs.
+- **Correction to the earlier answer:** the full Data Export has about 120 columns, including Salesperson Name, Organization Name, Vendor, Product Name, Payment Type, product images and artwork names. The Hub's current import keeps only about 30 money and order columns, which is why it looked like those were missing. The only data truly absent from the DE is the **organization fee** and the **"PROFIT CHECK:" payee and address**, and the Account Summary has both.
+- **Account Summary provides:** Organization Fees ($0.00 for GCCSA), Fundraising, Net Total, the full totals block, credit card versus Klarna collected, customer, sales order, order date and due date, and the Notes containing "PROFIT CHECK:" with payee and address.
+- **Cross-check:** DE and AS agree exactly for GCCSA: total $2,025.89, fundraising $316.00, Chipply fees $56.40, card fees $68.36.
+- **Why not FR:** its per-style "Total Cost" is just sale minus fundraising, not vendor cost; the DE has true unit costs. It also shows "CC Processing Fees on Fundraising" ($10.68) and a "Fundraising Less Fees" figure, which must never be used, because card fees are never deducted from checks.
+- **Why not SOS:** it adds the dealer, sales rep and deposit/invoice activity. Its "Total Sale" ($1,709.89) excludes fundraising, which makes it easy to misread.
+- **Still not in any of the four:** the store's open date, and the "Complete" status shown on the Online Stores list. The close email already supplies the close date, and Tyler's Notes line supplies "Complete". The DE's per-order Status column is order status, not a store sign-off.
+- **Possible build (proposed, not approved):** keep the extra DE columns, add an Account Summary PDF upload that fills the org fee and payee, and have checks read DE + AS. Notes would then only need "Check status: ready" and "Report finalized: Complete".
+
 ### Dec 13 — Does the Chipply Data Export cover everything the Hub needs? (Tyler asked)
 - **Finding (checked against GCCSA Fall '26's real upload and the Hub's import code):** no. It covers the money and order detail, but not the store-level facts.
 - **In the Data Export:** order and line detail (32 orders / 62 items for GCCSA), process names (used to match Printavo invoices and decoration methods), item total ($1,945 = "total dollars"), **Fundraising ($316.00)**, product cost, product, process and combined price, oversize charges, option price, tax, shipping, handling, manual adjustments, promo, e-cert, PO, order total, Chipply fees, credit card fees.
