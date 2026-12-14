@@ -179,6 +179,8 @@ export interface ProviderVendor {
   active: boolean;
   /** The vendor's Company field (QuickBooks CompanyName), when present. */
   companyName?: string | null;
+  /** Every billing-address line plus city/state/ZIP as QuickBooks stores them (the name often sits on line 1). */
+  addressText?: string | null;
 }
 
 /** An existing vendor at the payee's exact mailing address, with the evidence shown to the admin. */
@@ -188,8 +190,12 @@ export interface VendorCandidate {
   companyName: string | null;
   printOnCheckName: string;
   billAddr: Address;
+  /** The vendor's address as QuickBooks shows it. */
+  addressText?: string;
   reasons: string[];
 }
+/** A vendor whose name points at the payee but whose address differs — shown for information, never selectable. */
+export interface VendorNearMiss { id: string; displayName: string; addressText: string; reasons: string[] }
 
 /**
  * Admin decision when no vendor matches the payee exactly. Bound to the payee name and
@@ -300,6 +306,8 @@ export interface Review {
   vendorDecision?: VendorDecision | null;
   /** Possible existing vendors found at the last evaluation (same address, no exact name match). */
   vendorCandidates?: VendorCandidate[];
+  /** Vendors whose name points at the payee but at a different address (information only). */
+  vendorNearMisses?: VendorNearMiss[];
 }
 
 export interface ConfirmationSummary {

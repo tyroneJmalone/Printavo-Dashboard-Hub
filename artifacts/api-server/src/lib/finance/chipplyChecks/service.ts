@@ -365,7 +365,7 @@ export function createChecksService(deps: ChecksDeps) {
           attempts: existing?.attempts ?? { vendor: 0, check: 0 }, uncertain: null,
           events: [...(existing?.events ?? [])],
           environment, pendingConfirmation: null, writeLog: existing?.writeLog ?? [],
-          vendorDecision: existing?.vendorDecision ?? null, vendorCandidates: ev.findings?.vendorCandidates ?? [],
+          vendorDecision: existing?.vendorDecision ?? null, vendorCandidates: ev.findings?.vendorCandidates ?? [], vendorNearMisses: ev.findings?.vendorNearMisses ?? [],
         };
         event(review, by, "staged", review.holds.length ? `${review.holds.length} hold(s)` : undefined);
         await deps.store.saveReview(review);
@@ -442,7 +442,7 @@ export function createChecksService(deps: ChecksDeps) {
         review.overrides = overrides;
         review.editRevision = revision + 1;
         review.sourceDraft = ev.sourceDraft; review.draft = ev.draft; review.draftHash = ev.hash; review.holds = ev.holds;
-        if (ev.findings) { review.vendorPlan = ev.findings.vendorPlan; review.sandboxCompany = ev.findings.companyName; review.vendorCandidates = ev.findings.vendorCandidates; }
+        if (ev.findings) { review.vendorPlan = ev.findings.vendorPlan; review.sandboxCompany = ev.findings.companyName; review.vendorCandidates = ev.findings.vendorCandidates; review.vendorNearMisses = ev.findings.vendorNearMisses; }
         review.approvedAt = null; review.approvedBy = null; review.approvedHash = null; review.pendingConfirmation = null;
         if (review.vendor) {
           // The vendor stays in the sandbox; it is matched again (or a new one proposed) for the edited draft.
@@ -524,7 +524,7 @@ export function createChecksService(deps: ChecksDeps) {
         const wasApproved = !!review.approvedHash;
         review.vendorDecision = decision;
         review.draft = ev.draft; review.draftHash = ev.hash; review.holds = ev.holds; review.sourceDraft = ev.sourceDraft;
-        if (ev.findings) { review.vendorPlan = ev.findings.vendorPlan; review.vendorCandidates = fresh.findings?.vendorCandidates ?? []; review.sandboxCompany = ev.findings.companyName; }
+        if (ev.findings) { review.vendorPlan = ev.findings.vendorPlan; review.vendorCandidates = fresh.findings?.vendorCandidates ?? []; review.vendorNearMisses = fresh.findings?.vendorNearMisses ?? []; review.sandboxCompany = ev.findings.companyName; }
         review.approvedAt = null; review.approvedBy = null; review.approvedHash = null; review.pendingConfirmation = null;
         review.state = ev.holds.length ? "held" : "draft";
         if (reason) {
@@ -556,7 +556,7 @@ export function createChecksService(deps: ChecksDeps) {
           throw new ChecksError(409, "draft_changed", "The draft changed or a hold appeared during approval", ev.holds);
         }
         review.vendorPlan = ev.findings!.vendorPlan;
-        review.vendorCandidates = ev.findings!.vendorCandidates;
+        review.vendorCandidates = ev.findings!.vendorCandidates; review.vendorNearMisses = ev.findings!.vendorNearMisses;
         review.sandboxCompany = ev.findings!.companyName;
         review.state = "approved"; review.approvedAt = ts(); review.approvedBy = by; review.approvedHash = expectedHash;
         event(review, by, "approved", `Amount ${review.draft!.amount}`);

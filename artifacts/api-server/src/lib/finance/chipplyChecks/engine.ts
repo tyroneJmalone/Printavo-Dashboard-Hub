@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
-  Address, ChecksProvider, ChipplyCheckCandidate, DraftOverride, EditableField, Hold, PayoutDraft, ProviderVendor, Review, SourceDescription, VendorCandidate,
+  Address, ChecksProvider, ChipplyCheckCandidate, DraftOverride, EditableField, Hold, PayoutDraft, ProviderVendor, Review, SourceDescription, VendorCandidate, VendorNearMiss,
   VendorDecision, VendorPlan,
 } from "./types";
 import { EDITABLE_FIELDS } from "./types";
@@ -146,6 +146,8 @@ export interface ProviderFindings {
   vendorPlan: VendorPlan;
   /** Possible existing vendors (same address, no exact name match). Empty when an exact match exists. */
   vendorCandidates: VendorCandidate[];
+  /** Vendors whose name points at the payee but whose address differs (information only). */
+  vendorNearMisses: VendorNearMiss[];
   bankAccountId: string | null;
   expenseAccountId: string | null;
   companyName: string | null;
@@ -169,31 +171,66 @@ export function containsWords(hay: string, needle: string): boolean {
   return ` ${words(hay).join(" ")} `.includes(` ${n} `);
 }
 
+const ADDR_WORDS: Record<string, string> = {
+  drive: "dr", street: "st", road: "rd", avenue: "ave", av: "ave", lane: "ln", boulevard: "blvd", court: "ct", place: "pl",
+  parkway: "pkwy", highway: "hwy", circle: "cir", terrace: "ter", square: "sq", turnpike: "tpke", north: "n", south: "s",
+  east: "e", west: "w", suite: "ste", apartment: "apt", building: "bldg", floor: "fl",
+};
+const addrNorm = (s: string) => words(s.replace(/\bp\.?\s*o\.?\s*box\b/gi, "po box").replace(/\bpost office box\b/gi, "po box"))
+  .map(w => ADDR_WORDS[w] ?? w).join(" ").replace(/\bnew hampshire\b/g, "nh");
+const hasPhrase = (hay: string, needle: string) => !!needle && ` ${hay} `.includes(` ${needle} `);
+/**
+ * Same mailing address, tolerant of how QuickBooks stores it: the name on line 1,
+ * "Drive" vs "Dr", punctuation, ZIP+4. Street, city, state and 5-digit ZIP must all be present.
+ */
+export function sameMailingAddress(draftAddr: Address, v: ProviderVendor): boolean {
+  if (v.billAddr && sameAddress(v.billAddr, draftAddr)) return true;
+  const raw = v.addressText ?? (v.billAddr ? formatAddress(v.billAddr) : "");
+  if (!raw) return false;
+  const hay = addrNorm(raw);
+  const zip5 = squash(draftAddr.postalCode).slice(0, 5);
+  return hasPhrase(hay, addrNorm(draftAddr.line1)) && (!squash(draftAddr.line2) || hasPhrase(hay, addrNorm(draftAddr.line2 ?? "")))
+    && hasPhrase(hay, addrNorm(draftAddr.city)) && hasPhrase(hay, addrNorm(draftAddr.state)) && /^\d{5}$/.test(zip5) && new RegExp(`(^|\\D)${zip5}(\\D|$)`).test(raw);
+}
+
 /**
  * Vendors that may already be this payee under another name. Required: active and the
  * exact mailing address. Name evidence is listed for the admin but never decides on its own.
  */
 export function vendorCandidates(draft: PayoutDraft, vendors: ProviderVendor[], related: Array<{ label: string; value: string }> = []): VendorCandidate[] {
+  return vendorSuggestions(draft, vendors, related).candidates;
+}
+
+/** Candidates (same address) plus name-only near misses (different address, never selectable). */
+export function vendorSuggestions(draft: PayoutDraft, vendors: ProviderVendor[], related: Array<{ label: string; value: string }> = []) {
   const initials = nameInitials(draft.payeeName);
   const evidence = [{ label: "Chipply store name", value: draft.storeName }, ...(draft.organizationName ? [{ label: "Chipply organization", value: draft.organizationName }] : []), ...related];
   const out: VendorCandidate[] = [];
+  const near: VendorNearMiss[] = [];
   for (const v of vendors) {
-    if (!v.active || !v.billAddr || !sameAddress(v.billAddr, draft.mailingAddress)) continue;
-    const reasons = ["Same mailing address as the payee"];
+    if (!v.active) continue;
+    const nameReasons: string[] = [];
     const names = [v.displayName, v.companyName ?? "", v.printOnCheckName ?? ""].filter(Boolean);
-    if (v.companyName && looseSame(v.companyName, draft.payeeName)) reasons.push(`Its Company field is "${v.companyName}", the payee's name`);
-    if (v.printOnCheckName && looseSame(v.printOnCheckName, draft.payeeName)) reasons.push(`It prints "${v.printOnCheckName}", the payee's name`);
-    if (initials.some(i => words(v.displayName).join("") === i)) reasons.push(`"${v.displayName}" is the payee's initials`);
+    if (v.companyName && looseSame(v.companyName, draft.payeeName)) nameReasons.push(`Its Company field is "${v.companyName}", the payee's name`);
+    if (v.printOnCheckName && looseSame(v.printOnCheckName, draft.payeeName)) nameReasons.push(`It prints "${v.printOnCheckName}", the payee's name`);
+    if (looseSame(v.displayName, draft.payeeName)) nameReasons.push(`Its name matches the payee apart from capitals or punctuation`);
+    if (initials.some(i => words(v.displayName).join("") === i)) nameReasons.push(`"${v.displayName}" is the payee's initials`);
     const seen = new Set<string>();
     for (const e of evidence) {
       if (seen.has(e.label)) continue;
       const hit = names.find(n => containsWords(e.value, n));
-      if (hit) { seen.add(e.label); reasons.push(`"${hit}" appears in the ${e.label.toLowerCase()} ("${e.value.slice(0, 80)}")`); }
+      if (hit) { seen.add(e.label); nameReasons.push(`"${hit}" appears in the ${e.label.toLowerCase()} ("${e.value.slice(0, 80)}")`); }
     }
-    out.push({ id: v.id, displayName: v.displayName, companyName: v.companyName ?? null, printOnCheckName: v.printOnCheckName ?? v.displayName,
-      billAddr: v.billAddr, reasons });
+    const addressText = v.addressText ?? (v.billAddr ? formatAddress(v.billAddr) : "");
+    if (sameMailingAddress(draft.mailingAddress, v)) {
+      out.push({ id: v.id, displayName: v.displayName, companyName: v.companyName ?? null, printOnCheckName: v.printOnCheckName ?? v.displayName,
+        billAddr: v.billAddr ?? draft.mailingAddress, addressText, reasons: ["Same mailing address as the payee", ...nameReasons] });
+    } else if (nameReasons.length) {
+      near.push({ id: v.id, displayName: v.displayName, addressText: addressText || "No address on file", reasons: nameReasons });
+    }
   }
-  return out.sort((a, b) => b.reasons.length - a.reasons.length || a.displayName.localeCompare(b.displayName)).slice(0, 10);
+  const rank = <T extends { reasons: string[]; displayName: string }>(a: T, b: T) => b.reasons.length - a.reasons.length || a.displayName.localeCompare(b.displayName);
+  return { candidates: out.sort(rank).slice(0, 10), nearMisses: near.sort(rank).slice(0, 5) };
 }
 
 /** A saved vendor decision still applies only to the payee name and address it was made for. */
@@ -211,7 +248,7 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
   opts: { ownPaymentMarker?: string; pinnedAccounts?: { bankAccountId: string; expenseAccountId: string } | null;
     vendorDecision?: VendorDecision | null; relatedNames?: Array<{ label: string; value: string }> } = {}): Promise<ProviderFindings> {
   const where = provider?.mode === "production" ? "QuickBooks company" : "sandbox company";
-  const out: ProviderFindings = { vendorPlan: { kind: "unavailable", reason: provider ? "" : "QuickBooks is not connected" }, vendorCandidates: [], bankAccountId: null, expenseAccountId: null, companyName: null, holds: [] };
+  const out: ProviderFindings = { vendorPlan: { kind: "unavailable", reason: provider ? "" : "QuickBooks is not connected" }, vendorCandidates: [], vendorNearMisses: [], bankAccountId: null, expenseAccountId: null, companyName: null, holds: [] };
   if (!provider) return out;
   out.companyName = await provider.companyName();
 
@@ -251,7 +288,7 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
   }
   if (vendors.length === 0 && fits && decision!.kind === "link") {
     const v = await provider.getVendor(decision!.vendorId);
-    if (!v || !v.active || !sameAddress(v.billAddr, draft.mailingAddress)) {
+    if (!v || !v.active || !sameMailingAddress(draft.mailingAddress, v)) {
       out.holds.push(hold("linked_vendor_changed", `The chosen ${provider.mode === "production" ? "QuickBooks" : "sandbox"} vendor "${decision!.displayName}" is inactive, missing, or no longer has the payee's mailing address. Choose the vendor again.`));
       out.vendorPlan = { kind: "unavailable", reason: "Chosen vendor changed" };
     } else {
@@ -261,7 +298,8 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
     return out;
   }
   if (vendors.length === 0 && provider.listActiveVendors) {
-    out.vendorCandidates = vendorCandidates(draft, await provider.listActiveVendors(), opts.relatedNames);
+    const found = vendorSuggestions(draft, await provider.listActiveVendors(), opts.relatedNames);
+    out.vendorCandidates = found.candidates; out.vendorNearMisses = found.nearMisses;
     const dismissed = fits && decision!.kind === "create_new" && out.vendorCandidates.every(c => decision!.kind === "create_new" && decision!.candidateIds.includes(c.id));
     if (out.vendorCandidates.length && !dismissed) {
       out.holds.push(hold("possible_existing_vendor", `No vendor is named exactly "${draft.payeeName}", but ${out.vendorCandidates.length === 1 ? `vendor "${out.vendorCandidates[0].displayName}" has` : `${out.vendorCandidates.length} vendors have`} the same mailing address. Choose an existing vendor, or confirm a new one is needed.`));

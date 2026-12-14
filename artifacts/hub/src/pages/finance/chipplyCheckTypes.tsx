@@ -20,10 +20,12 @@ export type Review = {
   sandboxCompany: string | null; events: { at: string; by: string; action: string; detail?: string }[];
   environment?: "sandbox" | "production";
   sourceDraft?: Draft | null; overrides?: Partial<Record<EditableField, DraftOverride>>; editRevision?: number; notes?: InternalNote[]; audit?: AuditEntry[];
-  vendorDecision?: VendorDecision | null; vendorCandidates?: VendorCandidate[];
+  vendorDecision?: VendorDecision | null; vendorCandidates?: VendorCandidate[]; vendorNearMisses?: VendorNearMiss[];
 };
 /** An active vendor at the payee's mailing address whose name differs (suggestion only). */
-export type VendorCandidate = { id: string; displayName: string; companyName: string | null; printOnCheckName: string; billAddr: Address; reasons: string[] };
+export type VendorCandidate = { id: string; displayName: string; companyName: string | null; printOnCheckName: string; billAddr: Address; addressText?: string; reasons: string[] };
+/** Name points at the payee but the address differs: shown for information, never selectable. */
+export type VendorNearMiss = { id: string; displayName: string; addressText: string; reasons: string[] };
 export type VendorDecision =
   | { kind: "link"; vendorId: string; displayName: string; printOnCheckName: string; payeeName: string; mailingAddress: Address; reason: string; by: string; at: string }
   | { kind: "create_new"; candidateIds: string[]; payeeName: string; mailingAddress: Address; reason: string; by: string; at: string };

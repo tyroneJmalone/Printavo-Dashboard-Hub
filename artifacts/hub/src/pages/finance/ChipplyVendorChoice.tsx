@@ -36,7 +36,8 @@ export function VendorChoicePanel({ review, qbLabel, canChoose }: { review: Revi
   const candidates = review.vendorCandidates ?? [];
   const decision = review.vendorDecision ?? null;
   const locked = !!review.vendor || !!review.check || ["vendor_created", "check_created", "uncertain"].includes(review.state);
-  if (!candidates.length && !decision) return null;
+  const nearMisses = review.vendorNearMisses ?? [];
+  if (!candidates.length && !decision && !nearMisses.length) return null;
 
   const reasonBox = (label: string) => (
     <div className="space-y-2 pt-2" data-testid="form-vendor-choice">
@@ -55,8 +56,9 @@ export function VendorChoicePanel({ review, qbLabel, canChoose }: { review: Revi
   return (
     <div className="rounded-lg border border-sky-500/30 bg-sky-500/5 px-3 py-3 space-y-3" data-testid="panel-vendor-choice">
       <div>
-        <p className="text-xs font-semibold text-sky-300">Possible existing {qbLabel} vendor</p>
-        <p className="text-xs text-slate-400 mt-0.5">No vendor is named exactly “{review.draft?.payeeName}”. These active vendors have the same mailing address. Choosing one changes nothing in {qbLabel}; the check prints the vendor's own “print on check” name.</p>
+        <p className="text-xs font-semibold text-sky-300">{candidates.length || decision ? `Possible existing ${qbLabel} vendor` : `No ${qbLabel} vendor at this address`}</p>
+        {candidates.length === 0 && !decision && <p className="text-xs text-slate-400 mt-0.5">No active vendor is named exactly “{review.draft?.payeeName}” or has its mailing address, so a new vendor would be created. These vendors look related by name but have a different address, so they can't be chosen here. If one of them is the payee, fix the address in QuickBooks or edit the draft address to match, then re-stage.</p>}
+        {(candidates.length > 0 || !!decision) && <p className="text-xs text-slate-400 mt-0.5">No vendor is named exactly “{review.draft?.payeeName}”. These active vendors have the same mailing address. Choosing one changes nothing in {qbLabel}; the check prints the vendor's own “print on check” name.</p>}
       </div>
 
       {decision && (
@@ -83,7 +85,7 @@ export function VendorChoicePanel({ review, qbLabel, canChoose }: { review: Revi
                 <p className="text-sm font-semibold text-white">{v.displayName}</p>
                 {v.companyName && <p className="text-xs text-slate-400">Company: {v.companyName}</p>}
                 <p className="text-xs text-slate-300">Check would print: <span className="font-semibold">“{v.printOnCheckName}”</span></p>
-                <p className="text-xs text-slate-500">{addressLines(v.billAddr).join(", ")}</p>
+                <p className="text-xs text-slate-500">{v.addressText || addressLines(v.billAddr).join(", ")}</p>
               </div>
               {canChoose && !locked && !chosen && (
                 <Button size="sm" variant="outline" onClick={() => { setPicking({ choice: "link", vendorId: v.id }); setReason(""); }}
@@ -97,6 +99,18 @@ export function VendorChoicePanel({ review, qbLabel, canChoose }: { review: Revi
           </div>
         );
       })}
+
+      {nearMisses.length > 0 && (
+        <div className="space-y-1.5" data-testid="list-vendor-near-misses">
+          <p className="text-[11px] font-semibold text-slate-500">Related by name, different address (not selectable)</p>
+          {nearMisses.map(v => (
+            <div key={v.id} className="rounded-md border border-dashed border-slate-700 px-3 py-1.5 text-xs text-slate-400" data-testid={`card-vendor-near-miss-${v.id}`}>
+              <span className="font-semibold text-slate-300">{v.displayName}</span> · {v.addressText}
+              <ul className="list-disc pl-4 mt-0.5">{v.reasons.map(r => <li key={r}>{r}</li>)}</ul>
+            </div>
+          ))}
+        </div>
+      )}
 
       {canChoose && !locked && candidates.length > 0 && decision?.kind !== "create_new" && (
         picking?.choice === "create_new" ? reasonBox("Why is none of these the payee? (required)") : (

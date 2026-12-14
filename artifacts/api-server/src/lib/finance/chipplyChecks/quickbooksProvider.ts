@@ -26,7 +26,13 @@ function addrTo(a: Address): Json {
 }
 function vendorFrom(v: Json): ProviderVendor {
   return { id: String(v.Id), displayName: v.DisplayName ?? "", printOnCheckName: v.PrintOnCheckName ?? null,
-    billAddr: addrFrom(v.BillAddr), active: v.Active !== false, companyName: typeof v.CompanyName === "string" ? v.CompanyName : null };
+    billAddr: addrFrom(v.BillAddr), active: v.Active !== false, companyName: typeof v.CompanyName === "string" ? v.CompanyName : null,
+    addressText: addressTextOf(v.BillAddr) };
+}
+function addressTextOf(a: Json | undefined | null): string | null {
+  if (!a) return null;
+  const parts = [a.Line1, a.Line2, a.Line3, a.Line4, a.Line5, a.City, a.CountrySubDivisionCode, a.PostalCode].filter(x => typeof x === "string" && x.trim());
+  return parts.length ? parts.join(", ") : null;
 }
 
 export function createQuickBooksSandboxProvider(service: SandboxService): ChecksProvider {

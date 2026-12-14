@@ -1084,3 +1084,19 @@ test("confirming a new vendor sets suggestions aside until a new suggestion appe
 test("choosing a vendor needs the approval permission", () => {
   assert.equal(CHECK_ACTION_PERMISSION.vendor_choice, "approval");
 });
+
+test("vendor address match tolerates QuickBooks layouts; name-only vendors are near misses", async () => {
+  const { sameMailingAddress, vendorSuggestions } = await import("../src/lib/finance/chipplyChecks/engine");
+  const draft = { ...buildDraft(cand("syn-1001"), ACCOUNTS).draft!, payeeName: "Gate City Charter School for the Arts",
+    mailingAddress: { line1: "7 Henry Clay Dr", line2: null, city: "Merrimack", state: "NH", postalCode: "03054" } };
+  const qb = (addressText: string, extra: Partial<ProviderVendor> = {}): ProviderVendor =>
+    ({ id: "9", displayName: "GCCSA", companyName: "Gate City Charter School for the Arts", printOnCheckName: "GCCSA", billAddr: null, active: true, addressText, ...extra });
+  assert.ok(sameMailingAddress(draft.mailingAddress, qb("Gate City Charter School for the Arts, 7 Henry Clay Drive, Merrimack, NH, 03054-1234")));
+  assert.ok(sameMailingAddress(draft.mailingAddress, qb("7 Henry Clay Dr., Merrimack, New Hampshire 03054")));
+  assert.ok(!sameMailingAddress(draft.mailingAddress, qb("17 Henry Clay Dr, Merrimack, NH 03054")));
+  assert.ok(!sameMailingAddress(draft.mailingAddress, qb("7 Henry Clay Dr, Merrimack, NH 03055")));
+  const r = vendorSuggestions(draft, [qb("7 Henry Clay Drive, Merrimack, NH 03054"), qb("PO Box 1, Nashua, NH 03060", { id: "10" })]);
+  assert.deepEqual(r.candidates.map(c => c.id), ["9"]);
+  assert.ok(r.candidates[0].reasons.some(x => /initials/.test(x)));
+  assert.deepEqual(r.nearMisses.map(c => c.id), ["10"]);
+});
