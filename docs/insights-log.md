@@ -6,6 +6,18 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 13 — Why "HEAT: FF - CHAMELEON" shows as unmatched on GCCSA (Tyler asked)
+- **Question:** the Chipply process name looks like the Printavo nickname, so why are those 25 products unmatched?
+- **Answer:** the names differ in two places. Chipply's process is "HEAT: FF - CHAMELEON". Printavo invoice #23554 is named "643571 GCCSA Fall '26 PRINT: FF - CHAMELEON (SEE NOTES FOR HEAT)".
+- **How matching works:** the Hub matches only on the exact text after the colon, ignoring spacing and punctuation. "FF - CHAMELEON (SEE NOTES FOR HEAT)" is not the same text as "FF - CHAMELEON", so no invoice is a candidate. With no candidate, the per-line "review" picker has nothing to offer either.
+- **The products themselves do match.** Invoice #23554 has the same 25 garments by style, color and size as the 25 Chipply rows. The only problem is the name.
+- **The other five GCCSA processes** have names that line up with their invoices exactly.
+- **Options given:**
+  - (a) Rename the Printavo invoice so the part after the colon reads exactly "FF - CHAMELEON". This is quick but touches a live invoice.
+  - (b) Teach the Hub to ignore a trailing note in parentheses, but only when exactly one invoice qualifies and every style/color/size quantity matches.
+  - (c) Let staff hand-link a process group to an invoice with a reason, while full quantity verification still applies.
+- **Method note:** because the invoice says PRINT and its status is MIXED DECO, the Hub would record the actual method as mixed decoration, not heat.
+
 ### Dec 13 — "Check status" and "Report finalized" Notes lines are now automatic (Tyler asked to remove them unless automatable)
 - **Tyler's question:** can the two Notes lines be dropped, or automated?
 - **Answer: yes, automated** for any store with an Account Summary uploaded.
