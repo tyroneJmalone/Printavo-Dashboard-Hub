@@ -247,6 +247,26 @@ export function markerLookbackSince(now: Date, approvedAt?: string | null): stri
   return b && b < a ? b : a;
 }
 
+/**
+ * What differs between a check read back from QuickBooks and what was approved (empty = matches).
+ * The remit-to address is compared tolerantly: QuickBooks puts the payee name on line 1.
+ */
+export function checkReadbackProblems(chk: import("./types").ProviderCheck | null,
+  want: { amount: string; vendorId: string; bankAccountId: string; address: Address }): string[] {
+  if (!chk) return ["the check could not be read back"];
+  const out: string[] = [];
+  if (chk.paymentType !== "Check") out.push(`payment type is "${chk.paymentType}"`);
+  if (chk.printStatus !== "NeedToPrint") out.push(`print status is "${chk.printStatus ?? "none"}", not Print Later`);
+  if (chk.totalAmt !== want.amount) out.push(`amount is ${chk.totalAmt}, approved ${want.amount}`);
+  if (chk.vendorId !== want.vendorId) out.push(`payee is vendor ${chk.vendorId ?? "none"}, approved ${want.vendorId}`);
+  if (chk.bankAccountId !== want.bankAccountId) out.push(`bank account is ${chk.bankAccountId ?? "none"}, approved ${want.bankAccountId}`);
+  if ((chk.remitTo || chk.remitText) && !sameMailingAddress(want.address, { id: chk.id, displayName: "", printOnCheckName: null, active: true,
+    billAddr: chk.remitTo, addressText: chk.remitText ?? null })) {
+    out.push(`address reads "${chk.remitText ?? (chk.remitTo ? formatAddress(chk.remitTo) : "")}", approved "${formatAddress(want.address)}"`);
+  }
+  return out;
+}
+
 /** Default printed memo on every fundraiser check (Tyler, Dec 2026). Staff can still edit it per draft. */
 export const DEFAULT_CHECK_MEMO = "Merch Sales Proceeds - Nice Work!";
 

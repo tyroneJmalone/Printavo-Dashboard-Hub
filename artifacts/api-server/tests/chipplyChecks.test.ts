@@ -1145,3 +1145,15 @@ test("earlier-payout checks look back 30 days, not to the beginning of the compa
   await providerFindings(draft, provider, { now });
   assert.deepEqual(sinces, ["2026-11-14"]);
 });
+
+test("check read-back accepts QuickBooks' remit-to layout (payee name on line 1) and names any real difference", async () => {
+  const { checkReadbackProblems } = await import("../src/lib/finance/chipplyChecks/engine");
+  const want = { amount: "316.00", vendorId: "30076", bankAccountId: "1", address: { line1: "7 Henry Clay Dr", line2: null, city: "Merrimack", state: "NH", postalCode: "03054" } };
+  const chk = { id: "70472", paymentType: "Check", printStatus: "NeedToPrint", totalAmt: "316.00", vendorId: "30076", bankAccountId: "1",
+    remitTo: { line1: "GCCSA PTO", line2: "7 Henry Clay Dr", city: "Merrimack", state: "NH", postalCode: "03054" },
+    remitText: "GCCSA PTO, 7 Henry Clay Dr, Merrimack, NH, 03054", privateNote: null };
+  assert.deepEqual(checkReadbackProblems(chk, want), []);
+  const bad = checkReadbackProblems({ ...chk, totalAmt: "315.00", remitText: "GCCSA PTO, 9 Elm St, Merrimack, NH, 03054" }, want);
+  assert.equal(bad.length, 2);
+  assert.match(bad[0], /amount is 315\.00/);
+});

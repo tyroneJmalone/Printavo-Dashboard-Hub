@@ -214,6 +214,8 @@ export interface ProviderCheck {
   vendorId: string | null;
   bankAccountId: string | null;
   remitTo: Address | null;
+  /** Every remit-to line as QuickBooks stores it (it often puts the payee name on line 1). */
+  remitText?: string | null;
   privateNote: string | null;
 }
 export interface CheckInput {

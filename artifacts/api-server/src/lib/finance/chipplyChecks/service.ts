@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import {
   activeOverrides, applyOverrides, buildDraft, completeAddress, draftHash, duplicateHolds, FIELD_LABEL, fromCents, overrideHolds,
   decisionFits, providerFindings, sameAddress, sameFieldValue, sameText, toCents, vendorMatches,
-  markerLookbackSince, canonicalJson,
+  markerLookbackSince, canonicalJson, checkReadbackProblems,
 } from "./engine";
 import {
   ProviderRejectedError, ProviderUncertainError,
@@ -904,11 +904,10 @@ export function createChecksService(deps: ChecksDeps) {
           remitTo: d.mailingAddress, privateNote: `${d.memo} ${paymentMarker(storeId)}` }, intent.requestId);
         tid = intuitTid ?? null;
         const chk = await provider.getCheck(id);
-        const ok = !!chk && chk.paymentType === "Check" && chk.printStatus === "NeedToPrint" && chk.totalAmt === d.amount &&
-          chk.vendorId === plan.vendorId && chk.bankAccountId === bankAccountId && (!chk.remitTo || sameAddress(chk.remitTo, d.mailingAddress));
-        if (!ok) {
+        const off = checkReadbackProblems(chk, { amount: d.amount, vendorId: plan.vendorId, bankAccountId, address: d.mailingAddress });
+        if (off.length) {
           logWrite(review, "check", "unconfirmed", id, tid, by);
-          await markUncertain(review, intent, by, "The created check did not read back as a Print Later check for the approved amount, payee and address");
+          await markUncertain(review, intent, by, `The created check (${id}) did not read back as approved: ${off.join("; ")}`);
           throw new ChecksError(409, "readback_mismatch", "The check did not read back exactly; the workflow is held for manual review");
         }
         intent.state = "succeeded"; intent.resultId = id; intent.updatedAt = ts();

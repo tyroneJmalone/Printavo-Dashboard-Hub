@@ -235,7 +235,7 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
       if (!p) return null;
       const c: ProviderCheck = { id: String(p.Id), paymentType: p.PaymentType ?? "", printStatus: p.PrintStatus ?? null,
         totalAmt: fromCents(toCents(String(p.TotalAmt ?? "0")) ?? 0), vendorId: str(p.EntityRef?.value), bankAccountId: str(p.AccountRef?.value),
-        remitTo: addrFrom(p.RemitToAddr), privateNote: p.PrivateNote ?? null };
+        remitTo: addrFrom(p.RemitToAddr), remitText: addressTextOf(p.RemitToAddr), privateNote: p.PrivateNote ?? null };
       return c;
     },
   };
