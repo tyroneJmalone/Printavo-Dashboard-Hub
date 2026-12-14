@@ -71,7 +71,7 @@ export function ChipplyChecksSettings({ base, invalidateKey }: { base: string; i
             </div>
             <ul className="text-xs text-slate-400 space-y-0.5">
               <li>Per-check limit: ${d.amountCeiling} — larger payouts are held.</li>
-              <li>Batches: {d.batchesEnabled ? "on" : "off"}. QuickBooks writes: {d.writes.enabled ? "on" : `off — ${d.writes.reason}`}.</li>
+              <li>Batches: {d.batchesEnabled ? "on" : "off"}. QuickBooks writes: {d.writes.enabled ? "on" : `off — ${d.writes.reason}`}. Switch it in Settings → QuickBooks.</li>
             </ul>
             <div className="text-xs text-slate-400">
               <p className="font-semibold text-slate-300">Store Notes lines the draft reads (Sales → Chipply Stores):</p>

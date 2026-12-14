@@ -26,6 +26,7 @@ import { AdminPinCard } from "@/components/settings/AdminPinCard";
 import { PrintavoConnectionCard } from "@/components/settings/PrintavoConnectionCard";
 import { QuickBooksSandboxCard } from "@/components/settings/QuickBooksSandboxCard";
 import { QuickBooksProductionCard } from "@/components/settings/QuickBooksProductionCard";
+import { ChipplyCheckWritesCard } from "@/components/settings/ChipplyCheckWritesCard";
 // Dev-only: the published build replaces import.meta.env.DEV with false and drops this import entirely.
 const LegalDraftsPreview = import.meta.env.DEV ? lazy(() => import("@/components/settings/LegalDraftsPreview")) : null;
 import { UpdatesPlansCard } from "@/components/settings/UpdatesPlansCard";
@@ -348,7 +349,7 @@ export default function Settings() {
       case "admin-pin": return <AdminPinCard />;
       case "printavo-connection": return <PrintavoConnectionCard />;
       case "quickbooks-sandbox": return <QuickBooksSandboxCard />;
-      case "quickbooks": return <QuickBooksProductionCard />;
+      case "quickbooks": return <div className="space-y-4"><QuickBooksProductionCard /><ChipplyCheckWritesCard /></div>;
       case "ai-connections": return <AiContext />;
       case "knowledge-base": return <KnowledgeBase />;
       case "email-access": return <EmailAccess />;

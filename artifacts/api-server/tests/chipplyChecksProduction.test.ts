@@ -709,3 +709,10 @@ test("hub source: with an Account Summary, ready and Complete are automatic; Not
   // Older SalesReport stores keep the Notes lines.
   assert.equal(candidateFromStore({ ...ROW, notes: ROW.notes!.replace("Check status: ready", "") }, []).label, null);
 });
+test("admin writes switch: published only, secret false forces off, stored switch turns on", () => {
+  const on = { enabled: true, changedBy: "a", changedAt: "", history: [] };
+  assert.equal(productionWritesSwitch({}, on).enabled, false, "development never");
+  assert.equal(productionWritesSwitch({ REPLIT_DEPLOYMENT: "1" }, on).enabled, true);
+  assert.equal(productionWritesSwitch({ REPLIT_DEPLOYMENT: "1" }, { ...on, enabled: false }).enabled, false);
+  assert.equal(productionWritesSwitch({ REPLIT_DEPLOYMENT: "1", CHIPPLY_CHECKS_PRODUCTION_WRITES: "false" }, on).enabled, false);
+});

@@ -6,6 +6,12 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 13 — Chipply check writing now has an on/off switch in Settings → QuickBooks (Tyler asked)
+- **Request:** Tyler couldn't find the writes switch and wanted it in the admin panel instead of a Replit secret.
+- **Built:** a "Chipply check writing" switch under Settings → QuickBooks. Only people with check-approval permission (admins) can see or flip it. Turning it on asks for a confirmation; turning it off is instant. Every change is recorded with who and when, in a change history.
+- **What it does and doesn't do:** ON only allows the per-check buttons on Finance → Chipply Checks. Each vendor and check still needs its own approval and confirmation, checks are created as Print Later, the $2,500 per-check limit and "batches off" stay, and nothing is ever created automatically.
+- **Safety rules:** it only works in the published Hub (the development workspace can never write real checks). It can't be turned on until the bank and expense accounts are chosen. A Replit secret `CHIPPLY_CHECKS_PRODUCTION_WRITES=false` still works as an emergency override that forces it off regardless of the panel.
+
 ### Dec 13 — Built: invoice names with a bracketed note now match, and staff can link a process by hand (Tyler chose options 2 and 3)
 - **Why:** Tyler said it's common to switch a process between Print and Heat on the fly, and the invoice name then gets a note like "(SEE NOTES FOR HEAT)" or a different method word.
 - **Automatic (option 2):** when no invoice name matches exactly, the Hub now ignores trailing notes in brackets at the end of the *Printavo invoice* name. It accepts the match only if exactly one invoice qualifies. An exact-name invoice always wins, two noted invoices are never guessed between, and every style/color/size quantity must still match. The row's evidence says "invoice name matched after ignoring its bracketed note". The method word before the colon (HEAT vs PRINT) was already ignored for matching; the actual method comes from the invoice's current status.

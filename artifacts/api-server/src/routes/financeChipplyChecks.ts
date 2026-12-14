@@ -28,7 +28,7 @@ import { ChecksError, createChecksService, type ChecksService, type ProviderAcce
  *  - Development workspace: synthetic fixture + QuickBooks SANDBOX only (writes need
  *    CHIPPLY_CHECKS_SANDBOX_WRITES=true). The production provider is never built here.
  *  - Published Hub (REPLIT_DEPLOYMENT=1): real Hub Chipply stores + the connected live
- *    company. Writes need CHIPPLY_CHECKS_PRODUCTION_WRITES=true (off by default), accounts
+ *    company. Writes need the admin switch in Settings → QuickBooks (off by default), accounts
  *    chosen in settings, a per-check ceiling, and a second confirmation per write.
  */
 export async function defaultChecksService(env: Record<string, string | undefined> = process.env): Promise<ChecksService> {
@@ -49,9 +49,9 @@ export async function productionChecksService(env: Record<string, string | undef
   const qb = deps.qb ?? defaultProductionService(env);
   const settingsStore = deps.settings ?? createPgSettingsStore();
   const store = deps.store ?? createPgChecksStore(PRODUCTION_STORE_PREFIX);
-  const [status, settings] = await Promise.all([qb.status(), settingsStore.read()]);
+  const [status, settings, stored] = await Promise.all([qb.status(), settingsStore.read(), settingsStore.readWritesSwitch?.() ?? null]);
   const usable = status.enabled && status.connected && !status.reauthorizationRequired;
-  const sw = productionWritesSwitch(env);
+  const sw = productionWritesSwitch(env, stored);
   const access: ProviderAccess = {
     writesEnabled: sw.enabled,
     writesDisabledReason: sw.reason ?? (settings ? null : "Choose the bank and expense accounts in Chipply Checks settings first"),
@@ -94,6 +94,8 @@ export interface ChecksSettingsApi {
   environment: "sandbox" | "production";
   read(): Promise<unknown>;
   save(input: Record<string, unknown>, by: string): Promise<unknown>;
+  readWritesSwitch(): Promise<unknown>;
+  setWritesSwitch(enabled: boolean, by: string): Promise<unknown>;
 }
 
 /** Account settings: production reads the live list; the development workspace has nothing to choose. */
@@ -109,10 +111,10 @@ export function productionSettingsApi(env: Record<string, string | undefined> = 
     environment: isProd ? "production" : "sandbox",
     async read() {
       if (!isProd) return { environment: "sandbox", settings: null, notesFormat: CHECK_NOTES_FORMAT, note: "The development workspace uses the sandbox account names from its environment settings." };
-      const [settings, accounts] = await Promise.all([settingsStore().read(), live()]);
+      const [settings, accounts, stored] = await Promise.all([settingsStore().read(), live(), settingsStore().readWritesSwitch?.() ?? null]);
       return {
         environment: "production", settings, notesFormat: CHECK_NOTES_FORMAT,
-        amountCeiling: productionCeiling(env), batchesEnabled: productionBatchesEnabled(env), writes: productionWritesSwitch(env),
+        amountCeiling: productionCeiling(env), batchesEnabled: productionBatchesEnabled(env), writes: productionWritesSwitch(env, stored),
         bankAccounts: accounts.filter(isBankAccount).map(a => ({ id: a.id, name: a.name })),
         expenseAccounts: accounts.filter(isExpenseAccount).map(a => ({ id: a.id, name: a.name, type: a.type })),
       };
@@ -132,6 +134,21 @@ export function productionSettingsApi(env: Record<string, string | undefined> = 
         setBy: by, setAt: (deps.now ?? (() => new Date()))().toISOString() };
       await settingsStore().save(saved);
       return { settings: saved };
+    },
+    async readWritesSwitch() {
+      const stored = isProd ? await settingsStore().readWritesSwitch?.() ?? null : null;
+      const [settings] = isProd ? [await settingsStore().read()] : [null];
+      return { environment: isProd ? "production" : "sandbox", switch: productionWritesSwitch(env, stored), stored,
+        accountsChosen: !!settings, amountCeiling: productionCeiling(env), batchesEnabled: productionBatchesEnabled(env) };
+    },
+    async setWritesSwitch(enabled, by) {
+      if (!isProd) throw new ChecksError(409, "not_in_development", "Live check writing can only be switched in the published Hub");
+      const store = settingsStore();
+      if (!store.saveWritesSwitch) throw new ChecksError(500, "switch_unavailable", "Switch storage unavailable");
+      if (enabled && !(await store.read())) throw new ChecksError(409, "accounts_missing", "Choose the bank and expense accounts on the Chipply Checks page first");
+      await store.saveWritesSwitch(enabled, by, (deps.now ?? (() => new Date()))().toISOString());
+      logger.info({ enabled, by }, "Chipply check writing switch changed");
+      return this.readWritesSwitch();
     },
   };
 }
@@ -210,6 +227,15 @@ export function createFinanceChipplyChecksRouter(
   });
   router.put(`${base}/settings`, requireCheckPermission("approval"), async (req, res) => {
     try { res.json(await settingsApi().save(body(req), by(req))); } catch (e) { fail(res, e); }
+  });
+  // Admin on/off switch for live check writing (Settings → QuickBooks). Needs approval permission.
+  router.get(`${base}/writes-switch`, requireCheckPermission("approval"), async (_req, res) => {
+    try { res.json(await settingsApi().readWritesSwitch()); } catch (e) { fail(res, e); }
+  });
+  router.put(`${base}/writes-switch`, requireCheckPermission("approval"), async (req, res) => {
+    const enabled = body(req).enabled;
+    if (typeof enabled !== "boolean") { res.status(400).json({ error: "enabled must be true or false" }); return; }
+    try { res.json(await settingsApi().setWritesSwitch(enabled, by(req))); } catch (e) { fail(res, e); }
   });
   // Store page: current hold reasons for one Hub store (read-only; never stages or saves).
   router.get(`${base}/hub-stores/:hubStoreId/holds`, review, async (req, res) => {

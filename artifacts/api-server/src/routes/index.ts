@@ -121,7 +121,7 @@ router.use(createQuickBooksProductionRouter());
 if (shouldMountLegalDraftPreview()) router.use(createLegalDraftsRouter());
 // Finance → Chipply Checks (admin-only per route). Development: synthetic fixture + QuickBooks
 // sandbox (writes need CHIPPLY_CHECKS_SANDBOX_WRITES=true). Published Hub: real Hub stores + the
-// connected live company; writes need CHIPPLY_CHECKS_PRODUCTION_WRITES=true (off by default).
+// connected live company; writes need the admin switch in Settings → QuickBooks (off by default).
 router.use(createFinanceChipplyChecksRouter());
 // Weekly Wednesday cycle (admin-only; Hub bookkeeping only, never QuickBooks).
 router.use(createChipplyCheckCycleRouter());

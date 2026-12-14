@@ -43,3 +43,5 @@ Tyler authorized real-file Chipply checks (admins only, $2,500 per-check ceiling
 - Final requires an unchanged fingerprint (amount + payee + print-on name + address + latest close-email id) across a full 7-day pause; any change restarts the pause. "accounts_missing" is a run-level notice, not a per-store hold.
 - **Why:** Tyler: "Final means ready for approval"; reopened stores must never slip through on old figures.
 - **How to apply:** any new field that affects payout or payee must be added to the fingerprint, or a change to it won't restart the pause.
+
+**Update 2026-12-13 (Tyler asked):** the production writes switch is now an admin toggle in Settings → QuickBooks (app_settings, audited); env CHIPPLY_CHECKS_PRODUCTION_WRITES=false forces off, =true still forces on. The agent still never flips it.
