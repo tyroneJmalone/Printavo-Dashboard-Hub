@@ -1,6 +1,6 @@
 import { pool } from "@workspace/db";
 import type { ParsedData } from "./dataImport";
-import { reconcileData, compareProcesses, processSuffix, type MirrorInvoice, type DataOverride } from "./dataReconciliation";
+import { reconcileData, compareProcesses, compareQuantities, processSuffix, type MirrorInvoice, type DataOverride } from "./dataReconciliation";
 import { compareSplit, evidenceHash } from "./splitReconciliation";
 
 export async function loadDataMirror(event: string, db: Pick<typeof pool, "query"> = pool): Promise<MirrorInvoice[]> {
@@ -59,6 +59,7 @@ async function readDataDetail(storeId: string, db: Pick<typeof pool, "query">) {
     storeName: parsed.storeName, sourceName: row.source_name as string, importedAt: row.created_at,
     summary: parsed.summary, lines, processComparisons,
     splitHistory: splits.rows,
+    eventInvoices: invoices.map(i => ({ invoiceId: i.invoiceId, visualId: i.visualId ?? null, nickname: i.nickname, statusName: i.statusName })),
     overrides: review.rows as DataOverride[], versions: history.rows,
     warnings: ["Chipply dollars are separate from Printavo invoice revenue.", "Combined includes Product Price and Process Price; do not add them again.", "Fundraising is not net profit.", "Quantity verification uses current mirrored detail, not a live Printavo fetch."],
   };
@@ -183,5 +184,40 @@ export async function overrideChipplyData(storeId: string, snapshotId: string, r
     SELECT $2,$3,$4,$5,$6 FROM chipply_data_current WHERE store_id=$1 AND snapshot_id=$2 RETURNING id`,
   [storeId, snapshotId, rowOrdinal, invoiceId, reason, actor]);
   if (!result.rowCount) throw new Error("Snapshot changed; refresh before reviewing");
+  return getChipplyDataDetail(storeId);
+}
+/**
+ * Staff link a whole Chipply process group to one invoice of the same event, for names that
+ * differ (e.g. the method was changed on the fly). Saved as one audited choice per source row.
+ * Refused unless every style/color/size quantity of the group matches the invoice right now;
+ * every later read re-verifies quantities and method, so a stale link stops counting.
+ */
+export async function linkChipplyProcess(storeId: string, snapshotId: string, processKey: string, invoiceId: string, reason: string, actor: string) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+    await client.query("SELECT snapshot_id FROM chipply_data_current WHERE store_id=$1 FOR UPDATE", [storeId]);
+    const detail = await readDataDetail(storeId, client);
+    if (!detail || detail.snapshotId !== snapshotId) throw new Error("Snapshot changed; refresh before linking.");
+    const group = detail.lines.filter(l => processSuffix(l.processName) === processKey);
+    if (!group.length) throw new Error("Process not found in this Data Export.");
+    if (group.some(l => l.reconciliation.splitInvoices?.length)) throw new Error("This process has an active split review; revoke it before linking a single invoice.");
+    const invoices = await loadDataMirror(detail.salesOrder, client);
+    const invoice = invoices.find(i => i.invoiceId === invoiceId);
+    if (!invoice) throw new Error("That invoice is not one of this store's Printavo invoices (same Sales ID).");
+    const comparison = compareQuantities(group, invoice);
+    if (comparison.state === "stale" || comparison.state === "incomplete")
+      throw new Error("That invoice's Printavo details are not fully synced yet; try again after the next sync.");
+    if (comparison.state !== "matched") {
+      const off = comparison.rows.filter(r => r.result !== "matched").slice(0, 5)
+        .map(r => `${r.style} ${r.color} ${r.size}: Chipply ${r.expected}, invoice ${r.actual}`).join("; ");
+      throw new Error(`Quantities don't match, so the link was not saved. ${off}`);
+    }
+    for (const line of group) {
+      await client.query(`INSERT INTO chipply_data_overrides(snapshot_id,row_ordinal,invoice_id,reason,actor) VALUES($1,$2,$3,$4,$5)`,
+        [snapshotId, line.rowOrdinal, invoiceId, `Process link: ${reason}`, actor]);
+    }
+    await client.query("COMMIT");
+  } catch (err) { await client.query("ROLLBACK"); throw err; } finally { client.release(); }
   return getChipplyDataDetail(storeId);
 }

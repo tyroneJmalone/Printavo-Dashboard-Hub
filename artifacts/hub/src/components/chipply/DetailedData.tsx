@@ -31,6 +31,7 @@ interface Detail {
   storeId: string; snapshotId: string; sourceHash: string; salesOrder: string; storeName: string;
   sourceName: string; importedAt: string; summary: Summary; lines: Line[]; warnings: string[];
   overrides: { rowOrdinal: number; invoiceId: string; reason: string; actor: string; createdAt: string }[];
+  eventInvoices?: { invoiceId: string; visualId: number | null; nickname: string; statusName: string | null }[];
   versions: { id: string; sourceHash: string; sourceName: string; createdAt: string; actor: string }[];
 }
 const field = "w-full rounded border border-slate-700 bg-slate-800 p-2 text-sm text-slate-200";
@@ -56,7 +57,7 @@ function Totals({ summary }: { summary: Summary }) {
     </details>
   </div>;
 }
-function Lines({ lines, onReview }: { lines: Line[]; onReview?: (line: Line) => void }) {
+function Lines({ lines, onReview, onLink }: { lines: Line[]; onReview?: (line: Line) => void; onLink?: (line: Line) => void }) {
   const [filter, setFilter] = useState("");
   const [page, setPage] = useState(0);
   const selected = lines.filter(line => !filter || line.reconciliation.outcome === filter);
@@ -76,7 +77,7 @@ function Lines({ lines, onReview }: { lines: Line[]; onReview?: (line: Line) => 
       </td>
       <td className="p-2 min-w-64"><strong className={["matched", "reviewed"].includes(line.reconciliation.outcome) ? "text-emerald-400" : "text-amber-300"}>{line.reconciliation.outcome}</strong><p className="mt-1 text-slate-400">{line.reconciliation.reason}</p>
         {onReview && line.reconciliation.candidateInvoiceIds.length > 0 && <button className="mt-2 text-emerald-400 underline" onClick={() => onReview(line)}>Review invoice choice</button>}
-        {onReview && !line.reconciliation.candidateInvoiceIds.length && <p className="mt-1 text-slate-500">No supported invoice choice; cannot resolve here.</p>}
+        {onLink && !["matched", "reviewed"].includes(line.reconciliation.outcome) && !line.reconciliation.splitInvoices?.length && <button className="mt-2 block text-emerald-400 underline" onClick={() => onLink(line)}>Link this process to an invoice</button>}
       </td>
     </tr>)}</tbody></table></div>
     {!selected.length && <p className="text-sm text-slate-400">No rows in this status.</p>}
@@ -161,9 +162,25 @@ export function DetailedStoreData({ storeId, onBusyChange }: { storeId: string; 
     mutationFn: () => apiFetch(`/chipply/data/stores/${encodeURIComponent(storeId)}/overrides`, { method: "POST", body: JSON.stringify({ snapshotId: reviewSnapshot, rowOrdinal: review!.rowOrdinal, invoiceId, reason: reason.trim() }) }),
     onSuccess: () => { setReview(null); client.invalidateQueries({ queryKey: ["chipply-detailed-data", storeId] }); client.invalidateQueries({ queryKey: getGetChipplySetupQueryKey(storeId) }); },
   });
+  const [link, setLink] = useState<{ processKey: string; processNames: string[]; rows: number; quantity: number } | null>(null);
+  const [linkInvoice, setLinkInvoice] = useState("");
+  const [linkReason, setLinkReason] = useState("");
+  const [linkSnapshot, setLinkSnapshot] = useState("");
+  const saveLink = useMutation({
+    mutationFn: () => apiFetch(`/chipply/data/stores/${encodeURIComponent(storeId)}/process-link`, { method: "POST", body: JSON.stringify({ snapshotId: linkSnapshot, processKey: link!.processKey, invoiceId: linkInvoice, reason: linkReason.trim() }) }),
+    onSuccess: () => { setLink(null); client.invalidateQueries({ queryKey: ["chipply-detailed-data", storeId] }); client.invalidateQueries({ queryKey: getGetChipplySetupQueryKey(storeId) }); },
+  });
   const [splitBusy, setSplitBusy] = useState(false);
-  useBusyReport(save.isPending || splitBusy, onBusyChange);
+  useBusyReport(save.isPending || saveLink.isPending || splitBusy, onBusyChange);
   const data = query.data;
+  const openLink = (line: Line) => {
+    if (!data) return;
+    const group = data.processComparisons.find(g => g.processNames.includes(line.processName));
+    if (!group) return;
+    const rows = data.lines.filter(l => group.processNames.includes(l.processName));
+    setLink({ processKey: group.processKey, processNames: group.processNames, rows: rows.length, quantity: rows.reduce((n, l) => n + l.quantity, 0) });
+    setLinkSnapshot(data.snapshotId); setLinkInvoice(""); setLinkReason(""); saveLink.reset();
+  };
   return <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900 p-4 text-slate-200">
     <div className="flex flex-wrap justify-between gap-3"><h2 className="font-bold text-white">Detailed financials & process reconciliation</h2><Button size="sm" variant="outline" onClick={() => query.refetch()} disabled={query.isFetching}>Refresh mirror comparison</Button></div>
     <p className="text-xs text-slate-400">Compared against current locally mirrored Printavo details on each refresh, not a live external fetch. No writeback or automatic category changes. Mixed methods remain a separate bucket, never allocated to single methods.</p>
@@ -190,7 +207,7 @@ export function DetailedStoreData({ storeId, onBusyChange }: { storeId: string; 
           return result;
         } finally { setSplitBusy(false); }
       } }} />
-      <Lines lines={data.lines} onReview={line => { setReview(line); setReviewSnapshot(data.snapshotId); setInvoiceId(line.reconciliation.invoiceId ?? ""); setReason(""); save.reset(); }} />
+      <Lines lines={data.lines} onLink={openLink} onReview={line => { setReview(line); setReviewSnapshot(data.snapshotId); setInvoiceId(line.reconciliation.invoiceId ?? ""); setReason(""); save.reset(); }} />
       {!!data.splitHistory?.length && <details><summary className="cursor-pointer text-sm text-emerald-400">Split review audit history</summary>
         <div className="space-y-2 pt-2 text-xs">{data.splitHistory.map(entry => <p key={entry.id}>{entry.processKey} · {entry.action} · invoice IDs {entry.invoiceIds.join(", ")} · {entry.reason} · {entry.actor} · {new Date(entry.createdAt).toLocaleString()}</p>)}</div>
       </details>}
@@ -202,6 +219,13 @@ export function DetailedStoreData({ storeId, onBusyChange }: { storeId: string; 
       {invoiceId && <p className="text-xs">Open selected invoice: <InvoiceLink visualId={review?.reconciliation.candidateInvoices.find(candidate => candidate.invoiceId === invoiceId)?.visualId} /></p>}
       <label className="text-xs">Reason (5–1,000 characters required)<textarea className={`${field} mt-1`} maxLength={1000} value={reason} onChange={e => setReason(e.target.value)} placeholder="Explain the evidence for this invoice choice" /></label><ErrorNotice error={save.error} />
       <Button disabled={!invoiceId || reason.trim().length < 5 || save.isPending} onClick={() => save.mutate()}>{save.isPending ? "Validating…" : "Validate and record local choice"}</Button>
+    </DialogContent></Dialog>
+    <Dialog open={!!link} onOpenChange={open => { if (!open && !saveLink.isPending) setLink(null); }}><DialogContent className="bg-slate-900 border-slate-700 text-slate-200"><DialogHeader><DialogTitle>Link this process to an invoice</DialogTitle><DialogDescription>Use this when the Printavo invoice name differs from the Chipply process, for example when the method was changed on the fly. Every style, color and size quantity must match the invoice exactly, or the link is refused. This is saved in the Hub only; Printavo is not changed.</DialogDescription></DialogHeader>
+      <p className="text-sm">{link?.processNames.join(" / ")} · {link?.rows} rows · {link?.quantity} units</p>
+      <label className="text-xs">Invoice for this store<select className={`${field} mt-1`} value={linkInvoice} onChange={e => setLinkInvoice(e.target.value)}><option value="">Choose an invoice</option>{(data?.eventInvoices ?? []).map(invoice => <option key={invoice.invoiceId} value={invoice.invoiceId}>{invoice.visualId != null ? `#${invoice.visualId}` : "No number"} · {invoice.nickname}</option>)}</select></label>
+      {linkInvoice && <p className="text-xs">Open selected invoice: <InvoiceLink visualId={data?.eventInvoices?.find(invoice => invoice.invoiceId === linkInvoice)?.visualId} /> · {data?.eventInvoices?.find(invoice => invoice.invoiceId === linkInvoice)?.statusName ?? "No status"}</p>}
+      <label className="text-xs">Reason (5–1,000 characters required)<textarea className={`${field} mt-1`} maxLength={1000} value={linkReason} onChange={e => setLinkReason(e.target.value)} placeholder="Example: changed from heat to print on the fly; see invoice notes" /></label><ErrorNotice error={saveLink.error} />
+      <Button disabled={!linkInvoice || linkReason.trim().length < 5 || saveLink.isPending} onClick={() => saveLink.mutate()}>{saveLink.isPending ? "Checking quantities…" : "Check quantities and link"}</Button>
     </DialogContent></Dialog>
   </section>;
 }

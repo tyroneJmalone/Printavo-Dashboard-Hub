@@ -19,7 +19,7 @@ const size = (s: string) => {
 };
 export function processSuffix(s: string): string { return norm(s.slice(s.indexOf(":") + 1)); }
 const methodToken = /^(?:PRINT|SP|SCREEN|SCREENPRINT|HEAT|DTF|EMB|EMBROIDERY|DTG|TRANSFER|ENGRAVED|ENGRAVING)$/i;
-function invoiceProcess(nickname: string): { event: string; suffix: string } | null {
+function invoiceProcess(nickname: string): { event: string; suffix: string; loose: string[] } | null {
   const colon = nickname.indexOf(":");
   if (colon < 0) return null;
   // The first colon must follow the sole decoration token in the header.
@@ -29,13 +29,39 @@ function invoiceProcess(nickname: string): { event: string; suffix: string } | n
   if (header[2].split(/\s+/).some(token => methodToken.test(token))) return null;
   const suffix = nickname.slice(colon + 1).trim();
   if (!suffix || suffix.split(":").slice(0, -1).some(part => methodToken.test(part.trim()))) return null;
-  return { event: header[1], suffix: norm(suffix) };
+  // Staff often add a trailing bracketed note on the invoice (e.g. "(SEE NOTES FOR HEAT)") when the
+  // method changes on the fly. Keep each progressively note-stripped form as a looser alternative.
+  const loose: string[] = [];
+  let rest = suffix;
+  for (let m = rest.match(/^(.*\S)\s*\([^()]*\)$/); m; m = rest.match(/^(.*\S)\s*\([^()]*\)$/)) {
+    rest = m[1]; if (norm(rest)) loose.push(norm(rest));
+  }
+  return { event: header[1], suffix: norm(suffix), loose };
+}
+function validSourceProcess(processName: string): boolean {
+  const sourceColon = processName.indexOf(":");
+  return sourceColon >= 0 && methodToken.test(processName.slice(0, sourceColon).trim());
 }
 export function sameProcess(line: DataLine, invoice: MirrorInvoice, event: string): boolean {
-  const sourceColon = line.processName.indexOf(":");
-  if (sourceColon < 0 || !methodToken.test(line.processName.slice(0, sourceColon).trim())) return false;
+  if (!validSourceProcess(line.processName)) return false;
   const match = invoiceProcess(invoice.nickname);
   return !!match && match.event === event && match.suffix === processSuffix(line.processName);
+}
+/** Same name once trailing bracketed invoice notes are ignored (never applied to the Chipply side). */
+export function noteTolerantProcess(line: DataLine, invoice: MirrorInvoice, event: string): boolean {
+  if (!validSourceProcess(line.processName)) return false;
+  const match = invoiceProcess(invoice.nickname);
+  return !!match && match.event === event && match.loose.includes(processSuffix(line.processName));
+}
+/**
+ * Exact-name candidates always win. Only when there are none, a SINGLE invoice whose name matches
+ * after dropping trailing bracketed notes is offered; two or more such invoices are never guessed.
+ */
+export function processCandidates(line: DataLine, invoices: MirrorInvoice[], event: string): { candidates: MirrorInvoice[]; noteTolerant: boolean } {
+  const exact = invoices.filter(i => sameProcess(line, i, event));
+  if (exact.length) return { candidates: exact, noteTolerant: false };
+  const loose = invoices.filter(i => noteTolerantProcess(line, i, event));
+  return { candidates: loose, noteTolerant: loose.length > 0 };
 }
 function quantities(lines: DataLine[]): Map<string, number> {
   const m = new Map<string, number>();
@@ -115,7 +141,8 @@ export function compareProcesses(lines: DataLine[], event: string, invoices: Mir
     group.push(line); groups.set(key, group);
   }
   return [...groups].map(([processKey, group]) => {
-    const candidates = invoices.filter(invoice => group.some(line => sameProcess(line, invoice, event)));
+    const exact = invoices.filter(invoice => group.some(line => sameProcess(line, invoice, event)));
+    const candidates = exact.length ? exact : invoices.filter(invoice => group.some(line => noteTolerantProcess(line, invoice, event)));
     return { processKey, processNames: [...new Set(group.map(l => l.processName))],
       state: candidates.length > 1 ? "ambiguous" as const : candidates.length ? "single" as const : "unmatched" as const,
       candidates: candidates.map(invoice => ({ invoiceId: invoice.invoiceId, visualId: invoice.visualId ?? null,
@@ -125,12 +152,15 @@ export function compareProcesses(lines: DataLine[], event: string, invoices: Mir
 }
 export function reconcileData(lines: DataLine[], event: string, invoices: MirrorInvoice[], overrides: DataOverride[] = []): (DataLine & { reconciliation: Reconciliation })[] {
   return lines.map(line => {
-    const candidates = invoices.filter(i => sameProcess(line, i, event));
+    const { candidates, noteTolerant } = processCandidates(line, invoices, event);
     const base: Reconciliation = { outcome: "unmatched", actualMethod: null, invoiceId: null, invoiceVisualId: null,
       candidateInvoices: candidates.map(i => ({ invoiceId: i.invoiceId, visualId: i.visualId ?? null })),
       candidateInvoiceIds: candidates.map(i => i.invoiceId), reason: "No same-event process suffix match" };
     const override = overrides.find(o => o.rowOrdinal === line.rowOrdinal);
-    const chosen = override ? candidates.find(i => i.invoiceId === override.invoiceId) : candidates.length === 1 ? candidates[0] : undefined;
+    // A staff link may name any invoice of this same event (the mirror is already event-scoped);
+    // it only selects the invoice. Full quantity and method evidence are still required below.
+    const chosen = override ? invoices.find(i => i.invoiceId === override.invoiceId) : candidates.length === 1 ? candidates[0] : undefined;
+    const manualLink = !!chosen && !!override && !candidates.some(i => i.invoiceId === chosen.invoiceId);
     if (!chosen) {
       if (candidates.length > 1) { base.outcome = "ambiguous"; base.reason = "Multiple same-process invoices; review required"; }
       return { ...line, reconciliation: base };
@@ -143,7 +173,7 @@ export function reconcileData(lines: DataLine[], event: string, invoices: Mirror
     if (comparison.state === "different")
       return { ...line, reconciliation: { ...base, outcome: "quantity-mismatch", reason: "Style/color/size quantities do not cover the complete source process group" } };
     const { actualMethod, statusEvidence } = invoiceMethod(chosen);
-    return { ...line, reconciliation: { ...base, outcome: actualMethod ? override ? "reviewed" : "matched" : "unverified", actualMethod, invoiceId: chosen.invoiceId, invoiceVisualId: chosen.visualId ?? null, reason: actualMethod ? `${statusEvidence ? "Current mirrored status" : "Nickname fallback"}; full quantities verified${comparison.oneSizeNotes.length ? "; one-size labels reconciled with Printavo Other for matching products/colors" : ""}${override ? "; reviewed invoice selection" : ""}` : "No unambiguous production method evidence" } };
+    return { ...line, reconciliation: { ...base, outcome: actualMethod ? override ? "reviewed" : "matched" : "unverified", actualMethod, invoiceId: chosen.invoiceId, invoiceVisualId: chosen.visualId ?? null, reason: actualMethod ? `${statusEvidence ? "Current mirrored status" : "Nickname fallback"}; full quantities verified${comparison.oneSizeNotes.length ? "; one-size labels reconciled with Printavo Other for matching products/colors" : ""}${manualLink ? "; process linked to this invoice by staff" : override ? "; reviewed invoice selection" : noteTolerant ? "; invoice name matched after ignoring its bracketed note" : ""}` : "No unambiguous production method evidence" } };
   });
 }
 export function invoiceMethod(chosen: MirrorInvoice) {

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { MAX_DATA_BYTES } from "../lib/chipply/dataImport";
 import { parseDataUpload } from "../lib/chipply/dataUpload";
 import { MAX_SUMMARY_BYTES, getAccountSummary, saveAccountSummary } from "../lib/chipply/accountSummary";
-import { previewChipplyData, confirmChipplyData, getChipplyDataDetail, overrideChipplyData, reviewChipplySplit } from "../lib/chipply/dataService";
+import { previewChipplyData, confirmChipplyData, getChipplyDataDetail, overrideChipplyData, reviewChipplySplit, linkChipplyProcess } from "../lib/chipply/dataService";
 
 const router: IRouter = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_DATA_BYTES, files: 1, fields: 1, fieldSize: 100 } }).single("file");
@@ -49,6 +49,14 @@ router.post(`${base}/stores/:storeId/overrides`, async (req, res) => {
   try {
     const b = body.data;
     res.json(await overrideChipplyData(String(req.params.storeId), b.snapshotId, b.rowOrdinal, b.invoiceId, b.reason, req.staff!.email));
+  } catch (error) { res.status(409).json({ error: (error as Error).message }); }
+});
+router.post(`${base}/stores/:storeId/process-link`, async (req, res) => {
+  const body = z.object({ snapshotId: z.string().uuid(), processKey: z.string().min(1).max(500), invoiceId: z.string().min(1).max(100), reason: z.string().trim().min(5).max(1000) }).strict().safeParse(req.body);
+  if (!body.success || !z.string().uuid().safeParse(req.params.storeId).success) { res.status(400).json({ error: "Valid store, snapshot, process, invoice and reason required" }); return; }
+  try {
+    const b = body.data;
+    res.json(await linkChipplyProcess(String(req.params.storeId), b.snapshotId, b.processKey, b.invoiceId, b.reason, req.staff!.email));
   } catch (error) { res.status(409).json({ error: (error as Error).message }); }
 });
 router.post(`${base}/stores/:storeId/split-review`, async (req, res) => {

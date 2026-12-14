@@ -6,6 +6,13 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 13 — Built: invoice names with a bracketed note now match, and staff can link a process by hand (Tyler chose options 2 and 3)
+- **Why:** Tyler said it's common to switch a process between Print and Heat on the fly, and the invoice name then gets a note like "(SEE NOTES FOR HEAT)" or a different method word.
+- **Automatic (option 2):** when no invoice name matches exactly, the Hub now ignores trailing notes in brackets at the end of the *Printavo invoice* name. It accepts the match only if exactly one invoice qualifies. An exact-name invoice always wins, two noted invoices are never guessed between, and every style/color/size quantity must still match. The row's evidence says "invoice name matched after ignoring its bracketed note". The method word before the colon (HEAT vs PRINT) was already ignored for matching; the actual method comes from the invoice's current status.
+- **By hand (option 3):** any unmatched row now has a "Link this process to an invoice" button. Staff pick any Printavo invoice for the same Sales ID and give a reason. The Hub links the whole process group only if every quantity matches right then; otherwise it refuses and lists the differences. Quantities are re-checked on every view, so a link stops counting if the invoice later changes. It's saved in the Hub only, with who/when/why in the review history, and Printavo is never changed.
+- **GCCSA result (checked against the live Printavo data):** all 62 rows now match automatically, including the 25 "HEAT: FF - CHAMELEON" rows to invoice #23554, recorded as mixed decoration.
+- **Not covered automatically:** names that differ in other ways (different wording, extra text not in brackets). Those use the manual link.
+
 ### Dec 13 — Why "HEAT: FF - CHAMELEON" shows as unmatched on GCCSA (Tyler asked)
 - **Question:** the Chipply process name looks like the Printavo nickname, so why are those 25 products unmatched?
 - **Answer:** the names differ in two places. Chipply's process is "HEAT: FF - CHAMELEON". Printavo invoice #23554 is named "643571 GCCSA Fall '26 PRINT: FF - CHAMELEON (SEE NOTES FOR HEAT)".

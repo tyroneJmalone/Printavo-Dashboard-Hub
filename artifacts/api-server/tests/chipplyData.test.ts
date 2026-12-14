@@ -252,4 +252,27 @@ test("confirmation is idempotent, replacement explicit, stale previews rejected,
   await confirmChipplyData("preview", "staff", true);
   assert.equal(events, 2);
   assert.equal(commits, 3);
+});test("a trailing bracketed note on the invoice name still matches when it is the only candidate", () => {
+  const noted = { ...mirror, nickname: `${mirror.nickname} (SEE NOTES FOR HEAT)` };
+  const r = reconcileData(one, "553498", [noted])[0].reconciliation;
+  assert.equal(r.outcome, "matched");
+  assert.match(r.reason, /bracketed note/);
+  // Two noted invoices are never guessed between.
+  assert.equal(reconcileData(one, "553498", [noted, { ...noted, invoiceId: "456" }])[0].reconciliation.outcome, "ambiguous");
+  // An exact-name invoice always wins over a noted one.
+  const both = reconcileData(one, "553498", [{ ...noted, invoiceId: "456" }, mirror])[0].reconciliation;
+  assert.equal(both.outcome, "matched"); assert.equal(both.invoiceId, mirror.invoiceId);
+  // Quantities are still required.
+  assert.equal(reconcileData(one, "553498", [{ ...noted, items: [] }])[0].reconciliation.outcome, "quantity-mismatch");
+  // Only trailing notes are ignored; other differing text is not.
+  assert.equal(reconcileData(one, "553498", [{ ...mirror, nickname: `${mirror.nickname} EXTRA` }])[0].reconciliation.outcome, "unmatched");
+  assert.equal(compareProcesses(one, "553498", [noted])[0].state, "single");
+});
+test("a staff process link may pick any same-event invoice but still needs matching quantities", () => {
+  const renamed = { ...mirror, invoiceId: "other", nickname: "553498 Fuel Summer PRINT: SOMETHING ELSE" };
+  const override = one.map(l => ({ rowOrdinal: l.rowOrdinal, invoiceId: "other", reason: "Process link: changed on the fly", actor: "t", createdAt: "" }));
+  assert.equal(reconcileData(one, "553498", [renamed])[0].reconciliation.outcome, "unmatched");
+  const r = reconcileData(one, "553498", [renamed], override)[0].reconciliation;
+  assert.equal(r.outcome, "reviewed"); assert.match(r.reason, /linked to this invoice by staff/);
+  assert.equal(reconcileData(one, "553498", [{ ...renamed, items: [] }], override)[0].reconciliation.outcome, "quantity-mismatch");
 });
