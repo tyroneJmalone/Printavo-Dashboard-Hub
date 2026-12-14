@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { deflateRawSync, crc32 } from "node:zlib";
 import { JSDOM } from "jsdom";
 import {
-  allResultsChoiceScript, checkReportDestination, downloadHost, exportControlScript, sanitizeDownloadStep, storeMenuItemScript, summaryDownloadScript,
+  allResultsChoiceScript, generatePdfChoiceScript, checkReportDestination, downloadHost, exportControlScript, sanitizeDownloadStep, storeMenuItemScript, summaryDownloadScript,
 } from "../src/lib/finance/reportBrowser/chipplyDownloadPage";
 import type { PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { readZipEntries } from "../src/lib/finance/reportBrowser/zipEntries";
@@ -366,4 +366,15 @@ test("export control: the one unlabeled top-right icon button is clicked; two su
 test("all results: menu item with a download icon plus the words is clicked once", () => {
   const r = run(DE_URL, deBody(`<div role="menu"><div role="menuitem" id="ar"><i class="mdi mdi-download"></i><span>All Results</span></div><div role="menuitem"><i class="mdi mdi-download"></i><span>Shipping Results</span></div></div>`), allResultsChoiceScript(SID));
   assert.equal(r.d.clicked, true); assert.equal(r.clicks.length, 1);
+});
+
+test("account summary menu: only \"Generate PDF\" is chosen, never \"Generate CSV\"", () => {
+  const AS_URL = `${M}/ng/accounting-summary.html?eventid=${SID}&v=x`;
+  const menu = `<div>Sales Order:${SID}</div><div role="menu"><div role="menuitem" id="pdf"><span>Generate PDF</span></div><div role="menuitem" id="csv"><span>Generate CSV</span></div></div>`;
+  const r = run(AS_URL, menu, generatePdfChoiceScript(SID));
+  assert.equal(r.d.clicked, true, JSON.stringify(r.d)); assert.deepEqual(r.clicks, ["pdf"]);
+  const none = run(AS_URL, `<div role="menu"><div role="menuitem">Generate CSV</div></div>`, generatePdfChoiceScript(SID));
+  assert.equal(none.d.blocked, "no-choice"); assert.deepEqual(none.clicks, []);
+  const two = run(AS_URL, menu + `<span>Generate PDF</span>`, generatePdfChoiceScript(SID));
+  assert.equal(two.d.blocked, "choices-ambiguous"); assert.deepEqual(two.clicks, []);
 });

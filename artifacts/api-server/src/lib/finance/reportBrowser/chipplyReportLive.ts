@@ -9,7 +9,7 @@ import {
   type DownloadedFile, type FetchRequest, type PageSnapshot, type PilotProvider, type ReportDownloader, type ReportDownloadResult,
 } from "./chipplyReportProvider";
 import {
-  allResultsChoiceScript, pageProbeScript, checkReportDestination, downloadHost, exportControlScript, REPORT_MENU_LABEL, sanitizeDownloadStep, storeMenuItemScript, summaryDownloadScript,
+  allResultsChoiceScript, generatePdfChoiceScript, pageProbeScript, checkReportDestination, downloadHost, exportControlScript, REPORT_MENU_LABEL, sanitizeDownloadStep, storeMenuItemScript, summaryDownloadScript,
   type DownloadStepResult, type ReportKind,
 } from "./chipplyDownloadPage";
 import { readZipEntries } from "./zipEntries";
@@ -584,10 +584,24 @@ export function createLiveChipplyReportProvider(deps: LiveProviderDeps): PilotPr
     if (!dl?.clicked) {
       const why = (dl?.blocked ?? "not clicked").replace(/-/g, " ");
       ctx.diagnostics.push({ step: "summary_download", blocked: dl?.blocked ?? null, matches: dl?.matches ?? 0, controls: dl?.controls ?? [], page: dl?.page ?? null });
-      ctx.steps.push({ page: asWhere, note: `Download icon not clicked (${why})` });
-      return { code: "path_not_verified", message: `The Account Summary's download icon could not be singled out safely (${why}). Nothing was clicked.` };
+      ctx.steps.push({ page: asWhere, note: `Download arrow not clicked (${why})` });
+      return { code: "path_not_verified", message: `The Account Summary's download arrow could not be singled out safely (${why}). Nothing was clicked.` };
     }
-    ctx.steps.push({ page: asWhere, note: `Clicked the Account Summary's download icon, once (${dl.controls.join(", ")})` });
+    ctx.steps.push({ page: asWhere, note: `Clicked the Account Summary's download arrow, once (${dl.controls.join(", ")})` });
+    // Same as Data Export: the arrow opens a small menu; choose "Generate PDF" only.
+    let pdf: DownloadStepResult | null = null;
+    for (let k = 0; k < 4; k++) {
+      await sleep(800);
+      pdf = sanitizeDownloadStep((await cdp.call("Runtime.evaluate", { expression: generatePdfChoiceScript(salesId), returnByValue: true }, tab))?.result?.value);
+      if (pdf.clicked || pdf.blocked !== "no-choice") break;
+    }
+    if (!pdf?.clicked) {
+      const why = (pdf?.blocked ?? "not clicked").replace(/-/g, " ");
+      ctx.diagnostics.push({ step: "summary_pdf", blocked: pdf?.blocked ?? null, matches: pdf?.matches ?? 0, controls: pdf?.controls ?? [], page: pdf?.page ?? null });
+      ctx.steps.push({ page: asWhere, note: `"Generate PDF" not clicked (${why})` });
+      return { code: "path_not_verified", message: `The Account Summary menu's "Generate PDF" choice could not be singled out safely (${why}). Nothing else was clicked.` };
+    }
+    ctx.steps.push({ page: asWhere, note: "Chose \"Generate PDF\" in the Account Summary menu, once" });
     const s2 = await awaitDownload(before2, "Account Summary", ctx, asWhere, 60);
     if (s2) {
       // Read-only look at what the page shows now (no clicks), so the next fix is based on evidence.

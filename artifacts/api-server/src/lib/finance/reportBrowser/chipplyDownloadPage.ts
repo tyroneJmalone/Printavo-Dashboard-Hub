@@ -232,13 +232,18 @@ export function exportControlScript(salesId: string): string {
   ${singleControl(EXPORT_LABELS, DOWNLOAD_ICONS, "data export")}`);
 }
 
-/** Export menu (open): click its one visible choice whose whole text is "All Results". */
-export function allResultsChoiceScript(salesId: string): string {
-  return script("all_results", salesId, `
+/**
+ * An open download menu: click its one visible choice whose whole text is exactly `label`.
+ * Data Export's arrow menu offers "All Results" (plus shipping exports, never used);
+ * Account Summary's arrow menu offers "Generate PDF" and "Generate CSV" (Tyler's screenshots, Dec 14).
+ */
+function menuChoiceScript(step: string, salesId: string, label: string, pagePath: string | null): string {
+  return script(step, salesId, `
   const ps = pageStore(ID); if (ps) return stop(ps);
-  if (location.pathname.toLowerCase() !== ${JSON.stringify(DATA_EXPORT_PATH)}) return stop("wrong-page");
+  ${pagePath ? `if (location.pathname.toLowerCase() !== ${JSON.stringify(pagePath)}) return stop("wrong-page");` : ""}
+  const LABEL = ${JSON.stringify(label)};
   const hits = qa("*").filter((e) => !/^(script|style)$/i.test(e.tagName) && shown(e)
-    && n(e.textContent) === "all results" && !Array.from(e.children).some((c) => n(c.textContent) === "all results"));
+    && n(e.textContent) === LABEL && !Array.from(e.children).some((c) => n(c.textContent) === LABEL));
   const targets = Array.from(new Set(hits.map(targetOf)));
   d.matches = targets.length;
   if (targets.length === 0) return stop("no-choice");
@@ -250,7 +255,17 @@ export function allResultsChoiceScript(salesId: string): string {
   return Object.assign(d, { clicked: true });`);
 }
 
-/** Account Summary page: click its one download icon (Tyler confirmed it produces the PDF). */
+/** Data Export's open menu: "All Results" only. */
+export function allResultsChoiceScript(salesId: string): string {
+  return menuChoiceScript("all_results", salesId, "all results", DATA_EXPORT_PATH);
+}
+
+/** Account Summary's open menu: "Generate PDF" only (never "Generate CSV"). */
+export function generatePdfChoiceScript(salesId: string): string {
+  return menuChoiceScript("summary_pdf", salesId, "generate pdf", null);
+}
+
+/** Account Summary page: click its one download arrow (opens a menu: Generate PDF / Generate CSV). */
 export function summaryDownloadScript(salesId: string): string {
   return script("summary_download", salesId, `
   const ps = pageStore(ID); if (ps) return stop(ps);

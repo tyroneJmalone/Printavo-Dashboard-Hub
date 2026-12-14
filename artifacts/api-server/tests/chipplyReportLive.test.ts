@@ -1218,7 +1218,8 @@ function downloadSetup(o: { zip?: Buffer | null; selects?: Record<string, Select
       [`export_control@${DE}`]: { value: { matches: 1, clicked: true } },
       [`all_results@${DE}`]: { value: { matches: 1, clicked: true }, download: { url: `${M}/api/export?x=SECRET`, name: "Data-Export-All-Results.csv" } },
       [`menu:account_summary@${SETTINGS}`]: { value: { matches: 1, clicked: true }, goTo: ASUM },
-      [`summary_download@${ASUM}`]: { value: { matches: 1, clicked: true }, download: { url: "blob:https://manage.chipply.com/abc", name: "Account Summary.pdf" } },
+      [`summary_download@${ASUM}`]: { value: { matches: 1, clicked: true } },
+      [`summary_pdf@${ASUM}`]: { value: { matches: 1, clicked: true }, download: { url: "blob:https://manage.chipply.com/abc", name: "Account Summary.pdf" } },
       ...o.selects,
     } });
 }
@@ -1230,7 +1231,7 @@ test("downloads: walks to the store page, downloads both reports once each and r
   assert.equal(r.stop, null, JSON.stringify(r.stop) + JSON.stringify(r.steps));
   assert.equal(r.dataExport?.name, "Data-Export-All-Results.csv"); assert.deepEqual(r.dataExport?.data, CSV);
   assert.equal(r.accountSummary?.name, "Account Summary.pdf"); assert.deepEqual(r.accountSummary?.data, PDF);
-  for (const s of ["menu:data_export", "export_control", "all_results", "menu:account_summary", "summary_download"]) assert.equal(stepCalls(env, s), 1, s);
+  for (const s of ["menu:data_export", "export_control", "all_results", "menu:account_summary", "summary_download", "summary_pdf"]) assert.equal(stepCalls(env, s), 1, s);
   assert.deepEqual(r.downloadHosts.sort(), ["blob (made in the page)", "manage.chipply.com"]);
   const navs = navsOf(env);
   assert.equal(navs.filter(u => u === SETTINGS).length, 1, "returns once to the already-verified store page");
@@ -1253,18 +1254,19 @@ test("downloads: an ambiguous Export control stops before anything else is click
 });
 
 test("downloads: a canceled download (e.g. blocked domain) stops and names only the host", async () => {
-  const env = downloadSetup({ selects: { [`summary_download@${ASUM}`]: { value: { matches: 1, clicked: true }, download: { url: "https://files.example-cdn.com/x/y.pdf?sig=SECRET", name: "a.pdf", state: "canceled" } } } });
+  const env = downloadSetup({ selects: { [`summary_pdf@${ASUM}`]: { value: { matches: 1, clicked: true }, download: { url: "https://files.example-cdn.com/x/y.pdf?sig=SECRET", name: "a.pdf", state: "canceled" } } } });
   const r = await env.live.downloadReports("ctx_1", { salesId: SID, storeName: STORE });
   assert.equal(r.stop?.code, "provider_policy"); assert.match(r.stop!.message, /files\.example-cdn\.com/);
   assert.doesNotMatch(JSON.stringify(r), /SECRET|\/x\/y\.pdf/);
 });
 
 test("downloads: a summary click that starts no download stops, says what was clicked, and only looks (never clicks again)", async () => {
-  const env = downloadSetup({ selects: { [`summary_download@${ASUM}`]: { value: { matches: 1, clicked: true, controls: ["icon mdi-download", "at y60 x2500"] } } } });
+  const env = downloadSetup({ selects: { [`summary_download@${ASUM}`]: { value: { matches: 1, clicked: true, controls: ["icon mdi-download", "at y60 x2500"] } }, [`summary_pdf@${ASUM}`]: { value: { matches: 1, clicked: true } } } });
   const r = await env.live.downloadReports("ctx_1", { salesId: SID, storeName: STORE });
   assert.equal(r.stop?.code, "missing_report");
-  assert.equal(stepCalls(env, "summary_download"), 1, "the download icon is clicked exactly once");
-  assert.ok(r.steps.some(s => /Clicked the Account Summary's download icon, once \(icon mdi-download, at y60 x2500\)/.test(s.note)), JSON.stringify(r.steps));
+  assert.equal(stepCalls(env, "summary_download"), 1, "the download arrow is clicked exactly once");
+  assert.equal(stepCalls(env, "summary_pdf"), 1, "Generate PDF is chosen exactly once");
+  assert.ok(r.steps.some(s => /Clicked the Account Summary's download arrow, once \(icon mdi-download, at y60 x2500\)/.test(s.note)), JSON.stringify(r.steps));
   assert.ok(r.steps.some(s => /No Account Summary download started within 60 seconds/.test(s.note)));
   assert.ok(r.diagnostics.some(d => d.step === "after_summary_click"));
   assert.ok(env.browser.sent.some(m => m.method === "Target.setDiscoverTargets"));

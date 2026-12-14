@@ -75,3 +75,9 @@ Tyler's screen recording (2026-12-11) shows the staff path: search option → On
 
 **Automatic report downloads (Tyler, 2026-12-14):** a separate feature from the dev-only pilot. It runs in the published Hub behind its own admin switch and keeps its own saved sign-in, which lasts 30 days. Clicks allowed: the store menu "Data Export" → Export → "All Results", and the store menu "Account Summary" → download icon. Every control must be the only match on the page, or the run stops and reports sanitized labels. Imports require the Sales ID in both files AND Data Export vs Account Summary agreement on Orders, Total and Fundraising. The weekly run is scheduler-only (published), Wednesday 7 AM Eastern, capped at 10 stores.
 **Why:** Tyler asked for button + weekly automation; the recordings define the approved clicks. **How to apply:** new clicks still need new approval; never broaden the control matching without seeing the first live run's labels.
+
+
+## Chipply report page layout (learned from live runs, Dec 2026)
+- Both Data Export and Account Summary have ONE unlabelled download-arrow icon at the top right, level with the page title; the dark top bar above also has unlabelled icons (gear, help), so match only icons level with the title.
+- The arrow never downloads directly: it opens a menu. Data Export → "All Results"; Account Summary → "Generate PDF" (never "Generate CSV").
+- **Why:** each wrong guess cost Tyler a publish + live run; ask him for screenshots of the real page first instead of guessing selectors.
