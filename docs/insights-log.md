@@ -6,6 +6,11 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 14 — Why Hollis stayed on hold after "Keep the draft's address"
+- **What happened:** The address choice worked; the vendor hold cleared. Three other holds remained, all "source changed after it was edited". Earlier, Tyler had corrected the payee, printed name and address because the old parser misread them (the payee came out as "s made to:"). The new Account Summary import now reads them correctly, matching Tyler's corrections exactly. The Hub still flagged them, because the source had changed since the edit.
+- **Fix:** if the new source says exactly what staff typed, the Hub treats the edit as confirmed and adds no hold. A source change that disagrees with the edit still holds the check. Any source change still resets an earlier approval.
+- **Next step for Tyler:** publish, open Hollis, click Re-stage draft, then Approve and write the check.
+
 ### Dec 14 — Keeping the draft's address when the QuickBooks vendor has none
 - **Situation:** Hollis Brookline Baseball's check was held as "Needs Attention". The QuickBooks vendor has the right payee name but no address on file, while the draft carries the address from the Chipply Account Summary.
 - **Tyler's request:** accept the draft address without changing the vendor's profile. QuickBooks lets each check carry its own mailing address, as long as the payee is the right vendor.

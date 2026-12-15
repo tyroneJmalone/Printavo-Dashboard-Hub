@@ -430,7 +430,9 @@ export function applyOverrides(source: PayoutDraft, overrides: Overrides | null 
 export function overrideHolds(source: PayoutDraft, overrides: Overrides | null | undefined): Hold[] {
   const holds: Hold[] = [];
   for (const o of activeOverrides(overrides)) {
-    if (!sameFieldValue(o.field, o.sourceValue, (source as unknown as Record<string, unknown>)[o.field])) {
+    const now = (source as unknown as Record<string, unknown>)[o.field];
+    // A source that now says exactly what staff typed confirms the edit; only a disagreeing change needs review.
+    if (!sameFieldValue(o.field, o.sourceValue, now) && !sameFieldValue(o.field, o.value, now)) {
       holds.push(hold("override_source_changed", `The source ${FIELD_LABEL[o.field].toLowerCase()} changed after it was edited. Review the edit and save it again, or revert it.`));
     }
   }

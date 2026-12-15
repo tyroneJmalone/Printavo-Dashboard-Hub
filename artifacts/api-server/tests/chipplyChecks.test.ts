@@ -1219,3 +1219,14 @@ test("vendor with matching payee but no/different address: admin can keep the dr
   const s3 = await env3.svc.stage("syn-1001", "admin");
   await assert.rejects(env3.svc.chooseVendor("syn-1001", { choice: "accept_draft_address", vendorId: "9", reason: "try", expectedHash: s3.draftHash }, "admin"), /printed name differs/);
 });
+
+test("a source that changes to exactly the edited value confirms the edit (no hold), but approval still resets", async () => {
+  const { svc, candidates } = setup();
+  await svc.stage("syn-1001", "admin");
+  const e = await svc.editDraft("syn-1001", { expectedRevision: 0, note: "parsed wrong", changes: { mailingAddress: NEW_ADDR } }, "admin");
+  await svc.approve("syn-1001", e.draftHash!, "admin");
+  candidates.find(c => c.storeId === "syn-1001")!.notes!.mailingAddress = structuredClone(NEW_ADDR) as any;
+  const r = await svc.stage("syn-1001", "admin");
+  assert.ok(!r.holds.some(h => h.code === "override_source_changed"), JSON.stringify(r.holds));
+  assert.equal(r.state, "draft"); assert.equal(r.approvedHash, null);
+});
