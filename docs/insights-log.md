@@ -6,6 +6,21 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 14 — Could the Chipply report download start from the store-close email? (feasibility question)
+- **Question (Tyler):** Could the report download run automatically when the "Web Store Closed" email arrives? Is the Chipply browser session the roadblock, and are there alternatives?
+- **Answer: yes, it's feasible, and the session is not the main roadblock.** The Hub already finds close emails every 30 minutes and creates the stores automatically. The download already runs unattended with Tyler's saved Chipply sign-in, which the Hub keeps for 30 days. Starting the download from the close email is a moderate change.
+- **The real issue is timing.** When a store closes, its orders are usually not "Complete" yet. The Hub checks that every Data Export order is Complete before it trusts the payout. A download right at close would import files that just sit on hold. The recommended design is that the close email puts the store on a watch list, and the Hub retries once a day until every order shows Complete, with a cap on retries. It would also keep the daily store limit and the Browserbase-minutes guard.
+- **The session's real limits:**
+  - Tyler has to sign in again roughly every 30 days. Chipply might also end the sign-in sooner; we don't know its real session length.
+  - Each download uses Browserbase minutes.
+  - If Chipply changes its page layout, the clicks stop safely and need adjusting.
+  - Proposed fix for the sign-in: a reminder (email or Hub banner) a few days before it expires, plus an alert as soon as a run stops at a sign-in page.
+- **Alternatives that avoid the browser:**
+  1. *A Chipply API or data feed.* Chipply's site lists integrations (Printavo, ShipStation, Stripe, vendors) but no public API for dealers to pull reports. Worth asking Chipply support whether they offer API access or a report feed for dealers. This would be the cleanest option if it exists.
+  2. *Emailed reports.* If Chipply can email the Account Summary or Data Export, on demand or on a schedule, the Hub could read the attachments from Missive the same way it reads close emails. That needs no browser and no sign-in. Also a question for Chipply.
+  3. *Storing the Chipply password so the Hub signs itself in.* Not recommended. It breaks the agreed "the Hub never types a password" rule and would stop at any two-step check anyway.
+- **Recommendation:** build the close-email trigger with daily retries until Complete, plus sign-in expiry reminders. In parallel, ask Chipply about an API or emailed reports, which could later replace the browser entirely. Proposal only; nothing built.
+
 ### Dec 14 — Why Hollis stayed on hold after "Keep the draft's address"
 - **What happened:** The address choice worked; the vendor hold cleared. Three other holds remained, all "source changed after it was edited". Earlier, Tyler had corrected the payee, printed name and address because the old parser misread them (the payee came out as "s made to:"). The new Account Summary import now reads them correctly, matching Tyler's corrections exactly. The Hub still flagged them, because the source had changed since the edit.
 - **Fix:** if the new source says exactly what staff typed, the Hub treats the edit as confirmed and adds no hold. A source change that disagrees with the edit still holds the check. Any source change still resets an earlier approval.
