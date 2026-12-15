@@ -679,6 +679,21 @@ test("account summary: fails closed on a broken Net Total, a missing fee line, o
   assert.equal(none.profitCheck.payeeName, null); assert.ok(none.profitCheck.problem);
 });
 
+test("an absent PROFIT CHECK note allows a history pick, but ambiguous notes still hold", () => {
+  const summary = parseAccountSummaryText(AS_TEXT.replace("PROFIT CHECK:", "PAYOUT:"));
+  const c = candidateFromStore({ ...AS_ROW, account_summary: summary }, []);
+  assert.deepEqual(buildDraft(c, ACCTS).holds.map(h => h.code), ["missing_notes_no_verified_prior_check"]);
+  const payeePick = { vendorId: "v1", displayName: "Lincoln PTO", printOnCheckName: "Lincoln PTO",
+    mailingAddress: { line1: "1 Main St", line2: null, city: "Concord", state: "NH", postalCode: "03301" },
+    lastCheck: null, reason: "Confirmed past recipient", by: "admin", at: "2026-12-15T12:00:00Z" };
+  const picked = buildDraft({ ...c, payeePick }, ACCTS);
+  assert.deepEqual(picked.holds, []);
+  assert.equal(picked.draft?.payeeSource, "qb_check_history");
+  summary.profitCheck.problem = "More than one PROFIT CHECK note on the Account Summary.";
+  const ambiguous = candidateFromStore({ ...AS_ROW, account_summary: summary }, []);
+  assert.ok(buildDraft({ ...ambiguous, payeePick }, ACCTS).holds.some(h => h.code === "profit_check_note_problem"));
+});
+
 test("hub source: Data Export + Account Summary builds the draft with no SalesReport and no Notes payee", () => {
   const { draft, holds } = buildDraft(candidateFromStore(AS_ROW, []), ACCTS);
   assert.deepEqual(holds, []);

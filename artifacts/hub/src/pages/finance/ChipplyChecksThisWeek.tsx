@@ -300,7 +300,10 @@ export function NeedsAttention({ rows, onOpen }: { rows: WeekRow[]; onOpen: (r: 
                     {r.reasons.length > 1 && <span className="text-xs text-slate-400"> (+{r.reasons.length - 1} more in details)</span>}
                   </p>
                 </div>
-                <div className="flex gap-3 text-xs shrink-0">
+                <div className="flex gap-3 text-xs flex-wrap justify-start sm:justify-end">
+                  {r.status === "attention" && r.candidate?.review?.holds.some(h => h.code === "missing_notes_no_verified_prior_check") && (
+                    <button type="button" onClick={() => onOpen(r)} className="text-sky-300 font-semibold hover:underline">Open payee lookup</button>
+                  )}
                   {r.storePageId && r.status !== "reconcile"
                     ? <Link href={`/chipply/${r.storePageId}`} className="text-[#34d399] hover:underline whitespace-nowrap" data-testid={`link-fix-${r.key}`}>Fix on store page</Link>
                     : null}

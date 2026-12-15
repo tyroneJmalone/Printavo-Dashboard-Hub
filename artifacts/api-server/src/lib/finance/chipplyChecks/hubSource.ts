@@ -180,7 +180,12 @@ export function candidateFromStore(row: HubStoreRow, prior: ChipplyCheckCandidat
   const asProblem = as?.profitCheck.problem ?? null;
   const asPayee = asProblem ? null : as?.profitCheck.payeeName ?? null;
   const asMail = asProblem ? null : parseMailTo(as?.profitCheck.mailTo ?? undefined);
-  if (asProblem && !(n.payee && parseMailTo(n.mailTo))) {
+  // When no note exists, the engine already holds for a missing payee until an
+  // admin chooses a verified vendor. Never waive a partial or ambiguous note.
+  const absentNote = asProblem === "No PROFIT CHECK note on the Account Summary." &&
+    !as?.profitCheck.payeeName && !as?.profitCheck.mailTo && !as?.profitCheck.addressLines?.length &&
+    !n.payee && !n.mailTo && !n.printOn && !prior.some(p => p.verified);
+  if (asProblem && !absentNote && !(n.payee && parseMailTo(n.mailTo))) {
     sourceHolds.push({ code: "profit_check_note_problem", message: `Account Summary: ${asProblem} Add "Payee:" and "Mail to:" lines to the store Notes, or fix the note in Chipply and upload the Account Summary again.` });
   }
   if (n.payee && asPayee && !sameText(n.payee, asPayee)) {

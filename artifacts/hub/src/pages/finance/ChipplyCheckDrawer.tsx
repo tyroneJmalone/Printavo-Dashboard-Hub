@@ -77,6 +77,8 @@ function DrawerBody({ row, isProd, canWrite, canRead, staging, onStage, onAction
         )}
       </div>
 
+      {review && <PayeeLookupPanel review={review} qbLabel={qbLabel} canRead={canRead} />}
+
       {row.entry && (
         <div className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-400 space-y-0.5" data-testid="panel-drawer-weekly">
           <p>Closed {day(row.entry.closedAt)}{row.entry.reopened ? " · reopened" : ""}{row.entry.closeEmails ? ` · ${row.entry.closeEmails} close email(s)` : ""}</p>
@@ -102,8 +104,6 @@ function DrawerBody({ row, isProd, canWrite, canRead, staging, onStage, onAction
               {review.holds.map((h, i) => <p key={i} className="text-sm text-amber-100/90">• {h.message}</p>)}
             </div>
           )}
-
-          <PayeeLookupPanel review={review} qbLabel={qbLabel === "sandbox" ? "sandbox" : "QuickBooks"} canRead={canRead} />
 
           {review.draft && <VendorMismatchPanel review={review} draft={review.draft} isProd={isProd} canEdit={canEdit} canChoose={canWrite} />}
           <AddressAcceptancePanel review={review} qbLabel={qbLabel === "sandbox" ? "sandbox" : "QuickBooks"} canChoose={canWrite} />

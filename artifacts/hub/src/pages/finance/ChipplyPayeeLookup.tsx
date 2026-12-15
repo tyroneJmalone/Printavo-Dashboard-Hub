@@ -75,8 +75,8 @@ export function PayeeLookupPanel({ review, qbLabel, canRead }: { review: Review;
       {!pick && (
         <>
           <div className="flex items-center gap-3 flex-wrap">
-            <Button size="sm" variant="outline" disabled={!canRead || lookup.isPending} onClick={() => lookup.mutate()}
-              className="border-slate-600 text-slate-200 hover:bg-slate-800" data-testid="button-payee-lookup">
+            <Button size="sm" disabled={!canRead || lookup.isPending} onClick={() => lookup.mutate()}
+              className="bg-sky-700 text-white hover:bg-sky-600 whitespace-normal h-auto py-2" data-testid="button-payee-lookup">
               {lookup.isPending ? <Loader2 size={13} className="mr-1.5 animate-spin" /> : <Search size={13} className="mr-1.5" />}
               {found ? "Search again" : `Find past payees in ${qbLabel}`}
             </Button>
