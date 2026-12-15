@@ -66,13 +66,29 @@ function Body({ storeId, notesVersion }: { storeId: string; notesVersion: string
   const total = special.length + current.length + review.length + fromWeekly.length;
   const done = d.hasCheck || d.reviewState === "check_created";
 
+  const checkUrl = d.inSource && d.storeId
+    ? `/finance/chipply-checks?store=${encodeURIComponent(d.storeId)}`
+    : "/finance/chipply-checks";
+  const missingPayee = (h: Hold) => h.code === "missing_notes_no_verified_prior_check";
+  const showLookup = !done && d.inSource && d.storeId && d.eligible && d.reviewState === "held"
+    && d.sourceHolds.some(missingPayee) && d.reviewHolds.some(missingPayee);
+
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 space-y-2 text-sm" data-testid="panel-store-check-holds">
       <div className="flex items-center gap-2 flex-wrap">
         {special.length ? <XCircle size={15} className="text-red-300" /> : total ? <AlertTriangle size={15} className="text-amber-300" /> : <CheckCircle2 size={15} className="text-[#34d399]" />}
         <h2 className="text-sm font-semibold text-white">Chipply check holds</h2>
-        <Link href="/finance/chipply-checks" className="text-xs text-[#34d399] hover:underline ml-auto" data-testid="link-chipply-checks">Open Chipply Checks</Link>
+        <Link href={checkUrl} className="text-xs text-[#34d399] hover:underline ml-auto" data-testid="link-chipply-checks">Open Chipply Checks</Link>
       </div>
+      {showLookup && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href={checkUrl} data-testid="link-store-payee-lookup"
+            className="inline-flex rounded-md bg-sky-700 hover:bg-sky-600 px-3 py-2 text-sm font-semibold text-white">
+            Find past payees in QuickBooks
+          </Link>
+          <span className="text-xs text-slate-400">Opens this store’s check in Finance. Start the search there.</span>
+        </div>
+      )}
       {done ? (
         <p className="text-xs text-slate-400">A check has already been written for this store.</p>
       ) : total === 0 ? (

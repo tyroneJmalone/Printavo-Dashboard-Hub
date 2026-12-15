@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
-import { Link } from "wouter";
+import { Link, useSearch, useLocation } from "wouter";
 import { AppShell } from "@/components/layout/AppShell";
 import { useStaff } from "@/components/auth/StaffGate";
 import { Button } from "@/components/ui/button";
@@ -60,7 +60,14 @@ const readAdminOpen = () => { try { return localStorage.getItem(ADMIN_OPEN_KEY) 
 function ChecksBody() {
   const cache = useQueryClient();
   const { toast } = useToast();
-  const [selected, setSelected] = useState<string | null>(null);
+  const linkedStore = new URLSearchParams(useSearch()).get("store");
+  const [, navigate] = useLocation();
+  const [localSelection, selectLocal] = useState<string | null>(null);
+  const selected = linkedStore || localSelection;
+  const setSelected = (id: string | null) => {
+    if (linkedStore) navigate("/finance/chipply-checks", { replace: true });
+    selectLocal(id);
+  };
   const [pending, setPending] = useState<Action | null>(null);
   // The dialog keeps its last action's wording while it animates closed.
   const lastPending = useRef<Action | null>(null);
@@ -150,6 +157,9 @@ function ChecksBody() {
         </Button>
       </div>
 
+      {linkedStore && data && !overview.isFetching && !row && (
+        <p role="status" className="text-sm text-amber-200">This store is not in the current check list. No other store was selected.</p>
+      )}
       <ThisWeekCard rows={rows} isProd={isProd} loading={overview.isLoading || weekly.isLoading} error={overview.isError} weeklyError={weekly.isError}
         latest={latest} onOpen={(r) => setSelected(r.key)} approveBlockedReason={approveBlockedReason} />
 

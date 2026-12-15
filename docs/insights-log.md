@@ -6,6 +6,9 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 15 — Finding the payee search from the Chipply Store page
+Bicentennial was being viewed in Sales → Chipply Stores, not Finance. The store page displayed holds but had no check drawer; the old link opened the entire Finance list. The new admin shortcut under **Chipply check holds** for staged checks missing a payee opens that exact check in Finance. Start the QuickBooks search in the drawer. Navigation alone never runs a search, stages a draft or approves payment.
+
 ### Dec 15 — Bicentennial and Fuel payee lookup
 Both fall drafts were already staged and qualified for lookup. “Payee from QuickBooks check history” is a heading; **Find past payees in QuickBooks** is the button. The published code included it below the holds, but the signed-in screen was not verified. The update adds **Open payee lookup** under Needs attention and moves the search above the holds. No re-staging is needed to search. A missing PROFIT CHECK note also created a second hold even when a valid history pick supplied the missing payee. Corrected that case only: ambiguous or conflicting notes still need review, and saving a pick does not approve or write a check.
 
