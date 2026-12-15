@@ -6,6 +6,15 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 14 — Chipply Checks: suggest a payee from past QuickBooks checks when Chipply lists none
+- **Question:** "if no payee is listed in chipply, can there be a button that has the Hub check QuickBooks for previous check payees and suggest a match for selection?" **Answer: yes — built.**
+- **How it works:** a store held for "no payee in Chipply and no verified prior check" now shows a **Find past payees in QuickBooks** button in its detail panel. It reads (never changes) QuickBooks checks from the last 3 years, finds which vendors were paid by check, and ranks them against the store's organization name, store name, Printavo customer and invoice names. Each suggestion shows the vendor name, what the check would print, its address on file, how many checks it got with the latest dates and amounts, and why it was suggested.
+- **Matching basis:** a suggestion needs a shared distinctive word (e.g. "Flow") or matching initials (e.g. "GCCSA"). Common words like school, club, boosters, soccer, team, PTO count only a little and can't produce a suggestion on their own, so "Bedford Hockey Club" isn't suggested for "Lacrosse Club" just because both say "club". Inactive vendors are never suggested.
+- **Picking:** an admin clicks "Use this payee" and must give a short reason (saved as an internal note). The Hub re-reads QuickBooks at that moment and only accepts a vendor that is still suggested and has a complete mailing address. The draft then pays that **existing** vendor exactly as QuickBooks has it (name, printed name, address). The Hub never creates a new vendor from a pick. Approval is still a separate step.
+- **Safeguards:** the button only works when Chipply and verified prior checks name no payee. If Chipply later lists a payee that differs from the pick, the check holds ("payee_pick_superseded") rather than silently choosing one. If the picked vendor is deactivated or renamed, the check holds. The payee is already part of the weekly check fingerprint, so a pick or change restarts the waiting period. Undo removes the pick. Lookup and picking are admin-only and work even while QuickBooks writes are switched off.
+- **Defaults chosen (adjustable):** 3-year lookback; up to 8 suggestions; reason note required.
+- **Scope:** per Tyler, no changes were made for the older (pre-October) stores.
+
 ### Dec 14 — Why Flow Soccer Fall (Sales ID 612658) isn't on the Chipply Stores page
 - **Question:** why doesn't Flow Soccer store 612658 show in Sales → Chipply Stores?
 - **Answer:** the store was never added to the Hub. Chipply's close email for "Flow Soccer Fall" (17 orders, Sales ID 612658) arrived on Sep 14, 2026. The automatic close-email import only reads emails from Oct 1, 2026 onward, because stores before that date were expected to be entered by hand, and this one wasn't.

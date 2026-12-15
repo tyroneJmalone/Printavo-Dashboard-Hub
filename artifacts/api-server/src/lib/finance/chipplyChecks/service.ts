@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   activeOverrides, applyOverrides, buildDraft, completeAddress, draftHash, duplicateHolds, FIELD_LABEL, fromCents, overrideHolds,
-  decisionFits, providerFindings, sameAddress, sameFieldValue, sameText, toCents, vendorMatches,
+  decisionFits, payeeLookupSince, providerFindings, rankPayeeSuggestions, sameAddress, sameFieldValue, sameText, toCents, vendorMatches,
   markerLookbackSince, canonicalJson, checkReadbackProblems,
 } from "./engine";
 import {
@@ -9,7 +9,7 @@ import {
   EDITABLE_FIELDS, NOTE_REQUIRED,
   type Address, type AuditEntry, type AuditFieldChange, type CandidateSource, type ChecksProvider, type ChecksStore, type ChipplyCheckCandidate,
   type ChecksEnvironment, type ConfirmationSummary, type DraftOverride, type EditableField, type Hold, type Intent, type InternalNote,
-  type PayoutDraft, type Review, type VendorPlan, type WriteConfirmation, type WriteLogEntry,
+  type PayeePick, type PayoutDraft, type Review, type VendorPlan, type WriteConfirmation, type WriteLogEntry,
 } from "./types";
 import {
   batchIdFor, batchLink, createPreviewMailer, renderBatchEmail, CHECK_BATCH_SUMMARY_RECIPIENT,
@@ -109,18 +109,21 @@ export function createChecksService(deps: ChecksDeps) {
    * on top of the source draft; the source itself is never changed.
    */
   async function evaluateSource(c: ChipplyCheckCandidate, all: ChipplyCheckCandidate[], overrides?: Review["overrides"]) {
-    const { draft: sourceDraft, holds } = buildDraft(c, deps.source.describe().accounts);
-    holds.push(...duplicateHolds(c, all, await deps.store.listReviews()));
+    const reviews = await deps.store.listReviews();
+    // The admin's payee pick lives on the review; an explicit one on the candidate wins (unsaved choice).
+    const payeePick = c.payeePick !== undefined ? c.payeePick : reviews.find(r => r.storeId === c.storeId)?.payeePick ?? null;
+    const { draft: sourceDraft, holds } = buildDraft({ ...c, payeePick }, deps.source.describe().accounts);
+    holds.push(...duplicateHolds(c, all, reviews));
     if (!sourceDraft) {
       if (activeOverrides(overrides).length) holds.push({ code: "override_without_source", message: "The source no longer produces a draft, so the saved edits cannot be applied." });
-      return { sourceDraft: null, draft: null, holds, hash: null };
+      return { sourceDraft: null, draft: null, holds, hash: null, payeePick };
     }
     holds.push(...overrideHolds(sourceDraft, overrides));
     const draft = applyOverrides(sourceDraft, overrides);
     if (ceilingCents !== null && (toCents(draft.amount) ?? Infinity) > ceilingCents) {
       holds.push({ code: "over_ceiling", message: `The check amount is above the $${fromCents(ceilingCents)} per-check limit. It is held for a manual decision outside the Hub.` });
     }
-    return { sourceDraft, draft, holds, hash: draftHash(draft) };
+    return { sourceDraft, draft, holds, hash: draftHash(draft), payeePick };
   }
 
   async function evaluateFull(c: ChipplyCheckCandidate, all: ChipplyCheckCandidate[], provider: ChecksProvider | null, overrides?: Review["overrides"],
@@ -128,7 +131,7 @@ export function createChecksService(deps: ChecksDeps) {
     const base = await evaluateSource(c, all, overrides);
     if (!base.draft) return { ...base, findings: null };
     const findings = await providerFindings(base.draft, provider, { ownPaymentMarker: paymentMarker(c.storeId), pinnedAccounts: policy.pinnedAccounts?.() ?? null,
-      vendorDecision: vendorDecision ?? null, relatedNames: c.relatedNames ?? [], now: now() });
+      vendorDecision: vendorDecision ?? null, relatedNames: c.relatedNames ?? [], now: now(), pickedVendorId: base.payeePick?.vendorId ?? null });
     return { ...base, holds: [...base.holds, ...findings.holds], findings };
   }
 
@@ -153,6 +156,31 @@ export function createChecksService(deps: ChecksDeps) {
     // A provider for any other environment is refused outright (development can never write live).
     if (p.mode !== environment) throw new ChecksError(409, "live_unavailable", "That QuickBooks environment is not available here");
     return p;
+  }
+
+  /** Read-only provider for lookups: needs the connected company, not the writes switch. */
+  async function readProvider(): Promise<ChecksProvider> {
+    const p = deps.access.sandbox.connected ? await deps.access.provider().catch(() => null) : null;
+    if (!p) throw new ChecksError(409, "sandbox_not_connected", `Connect ${where} first; the payee lookup reads its check history.`);
+    if (p.mode !== environment) throw new ChecksError(409, "live_unavailable", "That QuickBooks environment is not available here");
+    if (!p.findCheckPayeesSince || !p.listActiveVendors) throw new ChecksError(409, "lookup_unavailable", "This QuickBooks connection cannot search check history.");
+    return p;
+  }
+  async function readPayeeSuggestions(c: ChipplyCheckCandidate) {
+    const p = await readProvider();
+    const since = payeeLookupSince(now());
+    const [payees, vendors] = await Promise.all([p.findCheckPayeesSince!(since), p.listActiveVendors!()]);
+    return { since, vendorsScanned: payees.length, suggestions: rankPayeeSuggestions(c, payees, vendors) };
+  }
+  function assertPayeeOpen(review: Review) {
+    if (review.check || review.state === "check_created") throw new ChecksError(409, "posted", "A check already exists for this draft.");
+    if (review.vendor) throw new ChecksError(409, "vendor_exists", "This draft already has a vendor; the payee can no longer change.");
+  }
+  /** The lookup is only for stores where neither Chipply nor a verified prior check names the payee. */
+  function assertNoSourcePayee(c: ChipplyCheckCandidate) {
+    const { draft, holds } = buildDraft({ ...c, payeePick: null }, deps.source.describe().accounts);
+    const named = !!draft || !holds.some(h => h.code === "missing_notes_no_verified_prior_check");
+    if (named) throw new ChecksError(409, "payee_known", "Chipply or a verified prior check already names this payee, so there is nothing to look up.");
   }
 
   /** The name QuickBooks prints: a linked existing vendor prints its own name, otherwise the draft's. */
@@ -367,6 +395,7 @@ export function createChecksService(deps: ChecksDeps) {
           events: [...(existing?.events ?? [])],
           environment, pendingConfirmation: null, writeLog: existing?.writeLog ?? [],
           vendorDecision: existing?.vendorDecision ?? null, vendorCandidates: ev.findings?.vendorCandidates ?? [], vendorNearMisses: ev.findings?.vendorNearMisses ?? [],
+          payeePick: existing?.payeePick ?? null, payeeLookup: existing?.payeeLookup ?? null,
         };
         event(review, by, "staged", review.holds.length ? `${review.holds.length} hold(s)` : undefined);
         await deps.store.saveReview(review);
@@ -392,7 +421,7 @@ export function createChecksService(deps: ChecksDeps) {
           throw new ChecksError(409, "edit_conflict", "Someone else saved changes to this draft. Reload it and make your edit again.");
         }
         const { c, all } = await loadCandidate(storeId);
-        const { draft: source } = buildDraft(c, deps.source.describe().accounts);
+        const { draft: source } = buildDraft({ ...c, payeePick: review.payeePick ?? null }, deps.source.describe().accounts);
         if (!source) throw new ChecksError(409, "no_source_draft", "The source does not produce a draft, so there is nothing to edit.");
 
         const parsed = parseChanges(input, source);
@@ -547,6 +576,80 @@ export function createChecksService(deps: ChecksDeps) {
       });
     },
 
+    /**
+     * On-demand, read-only search of QuickBooks check history for a store whose Chipply
+     * sources name no payee. Ranks vendors paid by check in the last few years against the
+     * store's names and saves the list on the review. Nothing in QuickBooks changes.
+     */
+    async lookupPayees(storeId: string, by: string) {
+      return deps.store.withStoreLock(storeId, async () => {
+        const review = await this.getReview(storeId);
+        assertPayeeOpen(review);
+        await assertNoPendingWrite(review, storeId, by);
+        const { c } = await loadCandidate(storeId);
+        assertNoSourcePayee(c);
+        const found = await readPayeeSuggestions(c);
+        review.payeeLookup = { at: ts(), by, ...found };
+        event(review, by, "payee_lookup", `${found.suggestions.length} possible payee(s) from ${found.vendorsScanned} vendor(s) paid by check since ${found.since}`);
+        await deps.store.saveReview(review);
+        return review;
+      });
+    },
+
+    /**
+     * Admin picks (or clears) a payee from the lookup. The pick is checked against a fresh
+     * read, needs a reason note, uses the vendor exactly as QuickBooks has it (name, printed
+     * name, address), clears any approval and re-runs every check. Never creates a vendor.
+     */
+    async choosePayee(storeId: string, input: PayeeChoiceInput, by: string) {
+      return deps.store.withStoreLock(storeId, async () => {
+        const review = await this.getReview(storeId);
+        assertPayeeOpen(review);
+        await assertNoPendingWrite(review, storeId, by);
+        const choice = input.choice;
+        if (choice !== "pick" && choice !== "clear") throw new ChecksError(400, "bad_choice", "Pick a suggested payee or clear the pick");
+        const { c, all } = await loadCandidate(storeId);
+        const at = ts();
+        let pick: PayeePick | null = null;
+        let reason: string | null = null;
+        if (choice === "pick") {
+          if (review.payeePick) throw new ChecksError(409, "payee_already_picked", "A payee is already picked. Clear it first.");
+          assertNoSourcePayee(c);
+          reason = cleanNote(input.reason);
+          if (!reason) throw new ChecksError(400, "note_required", "Add a brief reason for picking this payee.");
+          const fresh = await readPayeeSuggestions(c);
+          const s = fresh.suggestions.find(x => x.vendorId === input.vendorId);
+          if (!s) throw new ChecksError(409, "payee_not_suggested", "That vendor is no longer a suggested payee. Look up past payees again.");
+          if (!s.addressComplete || !s.mailingAddress) throw new ChecksError(409, "payee_address_incomplete", `“${s.displayName}” has no complete mailing address in QuickBooks. Fix the vendor's address there, or add the payee to the store Notes.`);
+          const last = s.recentChecks[0] ?? null;
+          pick = { vendorId: s.vendorId, displayName: s.displayName, printOnCheckName: s.printOnCheckName, mailingAddress: s.mailingAddress,
+            lastCheck: last, reason, by, at };
+          review.payeeLookup = { at, by, ...fresh };
+        } else if (!review.payeePick) {
+          throw new ChecksError(409, "no_payee_pick", "No payee is picked for this store.");
+        }
+        const provider = deps.access.sandbox.connected ? await deps.access.provider().catch(() => null) : null;
+        const previous = review.payeePick ?? null;
+        review.payeePick = pick;
+        const ev = await readOnlyEvaluate({ ...c, payeePick: pick }, all, review.overrides, review.vendorDecision);
+        const wasApproved = !!review.approvedHash;
+        review.draft = ev.draft; review.draftHash = ev.hash; review.holds = ev.holds; review.sourceDraft = ev.sourceDraft;
+        review.vendorPlan = ev.findings?.vendorPlan ?? { kind: "unavailable", reason: provider ? "QuickBooks could not be read" : `QuickBooks ${environment === "production" ? "" : "sandbox "}is not connected` };
+        if (ev.findings) { review.vendorCandidates = ev.findings.vendorCandidates; review.vendorNearMisses = ev.findings.vendorNearMisses; review.sandboxCompany = ev.findings.companyName; }
+        review.approvedAt = null; review.approvedBy = null; review.approvedHash = null; review.pendingConfirmation = null;
+        review.state = ev.holds.length ? "held" : "draft";
+        if (reason) {
+          const notes = review.notes ?? [];
+          if (notes.length < MAX_NOTES) review.notes = [...notes, { id: `note-${notes.length + 1}-${at}`, at, by, text: `Payee picked from QuickBooks check history: ${reason}`, auditId: null, correctsNoteId: null }];
+        }
+        event(review, by, pick ? "payee_picked" : "payee_pick_cleared", pick
+          ? `QuickBooks vendor “${pick.displayName}” (${pick.vendorId}); prints “${pick.printOnCheckName}”${pick.lastCheck ? `; last check ${pick.lastCheck.id} on ${pick.lastCheck.date}` : ""}${wasApproved ? "; approval cleared" : ""}`
+          : `Removed “${previous?.displayName ?? ""}”${wasApproved ? "; approval cleared" : ""}`);
+        await deps.store.saveReview(review);
+        return review;
+      });
+    },
+
     /** Review approval of the exact draft the approver saw. */
     async approve(storeId: string, expectedHash: string, by: string) {
       return deps.store.withStoreLock(storeId, async () => {
@@ -668,7 +771,7 @@ export function createChecksService(deps: ChecksDeps) {
             const marked = await provider.findMarkedChecksSince(paymentMarker(w.storeId), markerLookbackSince(now(), review?.approvedAt));
             if (marked.length) { skip(`QuickBooks already has a Hub check for this store (${marked.map(m => m.id).join(", ")}).`); continue; }
             vendor = { kind: "reuse", vendorId: f.vendorPlan.vendorId, displayName: f.vendorPlan.displayName };
-          } else if (f.vendorPlan.kind === "create" && ev.draft.payeeSource !== "verified_prior_check" && !review?.vendor) {
+          } else if (f.vendorPlan.kind === "create" && ev.draft.payeeSource !== "verified_prior_check" && ev.draft.payeeSource !== "qb_check_history" && !review?.vendor) {
             vendor = { kind: "create", displayName: ev.draft.payeeName };
           } else { skip("No vendor can be matched or created for this payee."); continue; }
           items.push({ storeId: w.storeId, storeName: ev.draft.storeName, eventId: ev.draft.eventId, draftHash: w.draftHash,
@@ -870,7 +973,7 @@ export function createChecksService(deps: ChecksDeps) {
       const provider = await requireProvider();
       const ev = await assertStillApproved(review, expectedHash, provider, by);
       const d = ev.draft as PayoutDraft;
-      if (d.payeeSource === "verified_prior_check") throw new ChecksError(409, "notes_incomplete", "A vendor can only be created from complete Chipply notes or a reviewed staff edit");
+      if (d.payeeSource === "verified_prior_check" || d.payeeSource === "qb_check_history") throw new ChecksError(409, "notes_incomplete", "A vendor can only be created from complete Chipply notes or a reviewed staff edit");
       const plan = ev.findings!.vendorPlan;
       if (plan.kind === "reuse") throw new ChecksError(409, "vendor_exists", "An exact vendor already exists; it will be reused");
       if (plan.kind !== "create" || ev.holds.length) throw new ChecksError(409, "held", "The vendor cannot be created", ev.holds);
@@ -1107,6 +1210,7 @@ export interface BatchInput { requestId?: unknown; items?: unknown }
 export interface BatchApprovalInput { requestId?: unknown; items?: unknown; confirmationId?: unknown }
 
 const MAX_NOTES = 500;
+export interface PayeeChoiceInput { choice?: unknown; vendorId?: unknown; reason?: unknown }
 export interface VendorChoiceInput { choice?: unknown; vendorId?: unknown; reason?: unknown; expectedHash?: unknown }
 const MAX_AUDIT = 500;
 /** Internal notes keep line breaks; 3–1000 characters. Error messages never echo note text. */

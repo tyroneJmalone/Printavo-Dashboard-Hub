@@ -12,6 +12,7 @@ import {
 import { StatusPill, type WeekRow } from "./ChipplyChecksThisWeek";
 import { AddressAcceptancePanel, VendorChoicePanel } from "./ChipplyVendorChoice";
 import { VendorMismatchPanel } from "./ChipplyVendorMismatch";
+import { PayeeLookupPanel } from "./ChipplyPayeeLookup";
 import { day } from "./ChipplyCheckWeeklyCycle";
 
 /**
@@ -19,8 +20,8 @@ import { day } from "./ChipplyCheckWeeklyCycle";
  * with the same approve / vendor / check / reconcile buttons as before. The
  * confirmation dialogs stay on the page and are opened through onAction.
  */
-export function ChipplyCheckDrawer({ row, onClose, isProd, canWrite, staging, onStage, onAction }: {
-  row: WeekRow | null; onClose: () => void; isProd: boolean; canWrite: boolean;
+export function ChipplyCheckDrawer({ row, onClose, isProd, canWrite, canRead, staging, onStage, onAction }: {
+  row: WeekRow | null; onClose: () => void; isProd: boolean; canWrite: boolean; canRead: boolean;
   staging: boolean; onStage: (storeId: string) => void; onAction: (a: Action) => void;
 }) {
   return (
@@ -28,14 +29,14 @@ export function ChipplyCheckDrawer({ row, onClose, isProd, canWrite, staging, on
       <SheetContent side="right" className="w-full sm:max-w-2xl overflow-y-auto bg-slate-950 border-slate-800 text-slate-100 p-4 sm:p-6" data-testid="panel-check-review"
         // The confirmation dialogs render outside this panel; clicking their buttons must not close the drawer underneath.
         onInteractOutside={(e) => { if (e.target instanceof Element && e.target.closest('[role="alertdialog"]')) e.preventDefault(); }}>
-        {row && <DrawerBody key={row.key} row={row} isProd={isProd} canWrite={canWrite} staging={staging} onStage={onStage} onAction={onAction} />}
+        {row && <DrawerBody key={row.key} row={row} isProd={isProd} canWrite={canWrite} canRead={canRead} staging={staging} onStage={onStage} onAction={onAction} />}
       </SheetContent>
     </Sheet>
   );
 }
 
-function DrawerBody({ row, isProd, canWrite, staging, onStage, onAction }: {
-  row: WeekRow; isProd: boolean; canWrite: boolean; staging: boolean; onStage: (storeId: string) => void; onAction: (a: Action) => void;
+function DrawerBody({ row, isProd, canWrite, canRead, staging, onStage, onAction }: {
+  row: WeekRow; isProd: boolean; canWrite: boolean; canRead: boolean; staging: boolean; onStage: (storeId: string) => void; onAction: (a: Action) => void;
 }) {
   const c = row.candidate;
   const review = c?.review ?? null;
@@ -101,6 +102,8 @@ function DrawerBody({ row, isProd, canWrite, staging, onStage, onAction }: {
               {review.holds.map((h, i) => <p key={i} className="text-sm text-amber-100/90">• {h.message}</p>)}
             </div>
           )}
+
+          <PayeeLookupPanel review={review} qbLabel={qbLabel === "sandbox" ? "sandbox" : "QuickBooks"} canRead={canRead} />
 
           {review.draft && <VendorMismatchPanel review={review} draft={review.draft} isProd={isProd} canEdit={canEdit} canChoose={canWrite} />}
           <AddressAcceptancePanel review={review} qbLabel={qbLabel === "sandbox" ? "sandbox" : "QuickBooks"} canChoose={canWrite} />
@@ -201,7 +204,8 @@ function DraftDetails({ d, review }: { d: Draft; review: Review }) {
             ? <><span className="font-semibold">{review.vendorPlan.printsAs}</span><div className="text-xs text-slate-500">From the existing vendor (draft says “{d.printOnCheckName}”)</div></>
             : d.printOnCheckName)}
           {field("Mailing address", <>{addressLines(d.mailingAddress).map((l, i) => <div key={i}>{l}</div>)}</>)}
-          {field("Payee source", d.payeeSource === "chipply_notes" ? "Chipply notes" : d.payeeSource === "staff_override" ? "Edited by staff" : "Verified prior check")}
+          {field("Payee source", d.payeeSource === "chipply_notes" ? "Chipply notes" : d.payeeSource === "staff_override" ? "Edited by staff"
+            : d.payeeSource === "qb_check_history" ? "Picked by an admin from QuickBooks check history" : "Verified prior check")}
           {field("Printed memo", d.memo)}
           {field("Bank account", d.bankAccountName)}
           {field("Expense account", d.expenseAccountName)}

@@ -185,7 +185,7 @@ function ChecksBody() {
         )}
       </details>
 
-      <ChipplyCheckDrawer row={row} onClose={() => setSelected(null)} isProd={isProd} canWrite={canWrite}
+      <ChipplyCheckDrawer row={row} onClose={() => setSelected(null)} isProd={isProd} canWrite={canWrite} canRead={sandboxReady}
         staging={stage.isPending} onStage={(id) => stage.mutate(id)} onAction={setPending} />
 
       <AlertDialog open={!!pending} onOpenChange={(o) => !o && !act.isPending && setPending(null)}>

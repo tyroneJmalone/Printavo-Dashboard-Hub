@@ -123,3 +123,4 @@
 - [Chipply close-email auto-import](chipply-close-email-import.md) — exact chipply.com Sales ID only; newer email refreshes only untouched auto-created stores; prod-only schedule.
 - [Sheet + sibling AlertDialog](radix-sheet-nested-dialogs.md) — clicking a sibling confirmation dialog closes the drawer; guard onInteractOutside for [role=alertdialog].
 - [Mint Ask pilot rules](mint-ask-pilot.md) — GET never writes answers; one claimed send per record, never retried; primary Missive token can send as it@.
+- [Chipply payee pick from QB history](chipply-payee-lookup.md) — admin pick only when no source payee; later disagreement holds; pick never creates a vendor.

@@ -63,6 +63,30 @@ export interface ChipplyCheckCandidate {
   sourceHolds?: Hold[];
   /** Other names for this organization (Printavo customer, invoice names), used only as vendor-suggestion evidence. */
   relatedNames?: Array<{ label: string; value: string }>;
+  /**
+   * Hub-side overlay, never from the source: the payee an admin picked from earlier
+   * QuickBooks checks. undefined = use the one saved on the review; null = none.
+   */
+  payeePick?: PayeePick | null;
+}
+
+/** One earlier QuickBooks check, as shown with a payee suggestion. */
+export interface PastCheck { id: string; date: string; amount: string; hubCheck: boolean }
+/** Every vendor paid by check since a date, with those checks (reads only). */
+export interface CheckPayee { vendorId: string; checks: PastCheck[] }
+/** A QuickBooks vendor paid by check before that may be this store's organization. */
+export interface PayeeSuggestion {
+  vendorId: string; displayName: string; companyName: string | null; printOnCheckName: string;
+  mailingAddress: Address | null; addressText: string | null; addressComplete: boolean;
+  checkCount: number; recentChecks: PastCheck[]; score: number; reasons: string[];
+}
+/**
+ * Admin's pick from QuickBooks check history when Chipply lists no payee. The draft pays this
+ * existing vendor exactly as QuickBooks has it; the Hub never creates a vendor from a pick.
+ */
+export interface PayeePick {
+  vendorId: string; displayName: string; printOnCheckName: string; mailingAddress: Address;
+  lastCheck: PastCheck | null; reason: string; by: string; at: string;
 }
 
 export interface SourceDescription {
@@ -100,7 +124,7 @@ export interface PayoutDraft {
   payeeName: string;
   printOnCheckName: string;
   mailingAddress: Address;
-  payeeSource: "chipply_notes" | "verified_prior_check" | "staff_override";
+  payeeSource: "chipply_notes" | "verified_prior_check" | "staff_override" | "qb_check_history";
   bankAccountName: string;
   expenseAccountName: string;
   memo: string;
@@ -264,6 +288,8 @@ export interface ChecksProvider {
   findAccountsByName(name: string): Promise<ProviderAccount[]>;
   findOpenBills(vendorId: string): Promise<Array<{ id: string; balance: string }>>;
   findPaymentsToVendorSince(vendorId: string, since: string): Promise<ProviderPayment[]>;
+  /** Every vendor paid by check since a date (reads only). Optional: absent = no payee lookup. */
+  findCheckPayeesSince?(since: string): Promise<CheckPayee[]>;
   /** Every check/purchase since a date whose private note carries the marker, whatever its payee. */
   findMarkedChecksSince(marker: string, since: string): Promise<ProviderPayment[]>;
   createCheck(input: CheckInput, requestId: string): Promise<CreateResult>;
@@ -322,6 +348,10 @@ export interface Review {
   vendorCandidates?: VendorCandidate[];
   /** Vendors whose name points at the payee but at a different address (information only). */
   vendorNearMisses?: VendorNearMiss[];
+  /** Admin's pick of an earlier QuickBooks check payee (only when Chipply lists no payee). */
+  payeePick?: PayeePick | null;
+  /** Last on-demand search of QuickBooks check history for this store (admin-triggered). */
+  payeeLookup?: { at: string; by: string; since: string; vendorsScanned: number; suggestions: PayeeSuggestion[] } | null;
 }
 
 export interface ConfirmationSummary {

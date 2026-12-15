@@ -704,7 +704,7 @@ test("permissions: review/edit/notes and approval/writes are separate; nobody ne
   }
   assert.equal(canReviewChecks(undefined), false); assert.equal(canApproveChecks(null), false);
   assert.equal(canReviewChecks({ role: "admin" }), true); assert.equal(canApproveChecks({ role: "admin" }), true);
-  assert.deepEqual(CHECK_ACTION_PERMISSION, { stage: "review", edit: "review", notes: "review", approve: "approval", confirm: "approval", vendor: "approval", check: "approval", reconcile: "approval", vendor_choice: "approval" });
+  assert.deepEqual(CHECK_ACTION_PERMISSION, { stage: "review", edit: "review", notes: "review", approve: "approval", confirm: "approval", vendor: "approval", check: "approval", reconcile: "approval", vendor_choice: "approval", payee_lookup: "approval", payee_choice: "approval" });
 });
 
 test("permissions: a reviewer-only role could edit and note but never approve or write", () => {
@@ -1229,4 +1229,108 @@ test("a source that changes to exactly the edited value confirms the edit (no ho
   const r = await svc.stage("syn-1001", "admin");
   assert.ok(!r.holds.some(h => h.code === "override_source_changed"), JSON.stringify(r.holds));
   assert.equal(r.state, "draft"); assert.equal(r.approvedHash, null);
+});
+
+// ---------- payee lookup from QuickBooks check history ----------
+import { rankPayeeSuggestions } from "../src/lib/finance/chipplyChecks/engine";
+const LAX_ADDR = { line1: "5 Example Rd", line2: null, city: "Bedford", state: "NH", postalCode: "03110" };
+function withCheckHistory(p: Fake) {
+  withSuggestions(p);
+  p.findCheckPayeesSince = async (since) => {
+    const m = new Map<string, any>();
+    for (const x of p.purchases.filter(x => x.paymentType === "Check" && x.txnDate >= since)) {
+      const e = m.get(x.vendorId) ?? { vendorId: x.vendorId, checks: [] };
+      e.checks.push({ id: x.id, date: x.txnDate, amount: x.amount, hubCheck: false }); m.set(x.vendorId, e);
+    }
+    return [...m.values()];
+  };
+  p.vendors.push(
+    { id: "501", displayName: "Synthetic Lacrosse Boosters", companyName: null, printOnCheckName: "SYNTHETIC Lacrosse Boosters Inc", billAddr: LAX_ADDR, active: true },
+    { id: "502", displayName: "Bedford Hockey Club", companyName: null, printOnCheckName: null, billAddr: LAX_ADDR, active: true },
+    { id: "503", displayName: "Synthetic Lacrosse (no address)", companyName: null, printOnCheckName: null, billAddr: null, active: true },
+    { id: "504", displayName: "Synthetic Lacrosse Old", companyName: null, printOnCheckName: null, billAddr: LAX_ADDR, active: false },
+  );
+  const chk = (id: string, vendorId: string, txnDate: string) => p.purchases.push({ id, vendorId, amount: "300.00", txnDate, privateNote: null,
+    printStatus: "Printed", paymentType: "Check", bankAccountId: "35", remitTo: null });
+  chk("9001", "501", "2025-05-01"); chk("9002", "501", "2026-03-01"); chk("9003", "502", "2026-01-01");
+  chk("9004", "503", "2026-01-01"); chk("9005", "504", "2026-01-01"); chk("9006", "501", "2022-01-01");
+  return p;
+}
+
+test("payee ranking: shared distinctive words only, active vendors, newest checks first", () => {
+  const p = withCheckHistory(fakeProvider());
+  const c = cand("syn-1005");
+  const payees = [{ vendorId: "501", checks: [{ id: "1", date: "2025-05-01", amount: "1.00", hubCheck: false }, { id: "2", date: "2026-03-01", amount: "2.00", hubCheck: false }] },
+    { vendorId: "502", checks: [{ id: "3", date: "2026-01-01", amount: "1.00", hubCheck: false }] },
+    { vendorId: "504", checks: [{ id: "4", date: "2026-01-01", amount: "1.00", hubCheck: false }] }];
+  const s = rankPayeeSuggestions(c, payees, p.vendors);
+  // "Club" alone is too common to suggest Bedford Hockey Club; the inactive vendor is never suggested.
+  assert.deepEqual(s.map(x => x.vendorId), ["501"]);
+  assert.equal(s[0].recentChecks[0].id, "2");
+  assert.ok(s[0].reasons.some(r => /Shares "synthetic" with the chipply organization/.test(r)));
+  assert.equal(s[0].addressComplete, true);
+});
+
+test("payee lookup: admin picks a past check payee; draft reuses that vendor and never creates one", async () => {
+  const { svc, provider } = setup();
+  withCheckHistory(provider);
+  const s = await svc.stage("syn-1005", "admin");
+  assert.equal(s.draft, null);
+  assert.ok(s.holds.some(h => h.code === "missing_notes_no_verified_prior_check"));
+  const looked = await svc.lookupPayees("syn-1005", "admin");
+  assert.deepEqual(looked.payeeLookup!.suggestions.map(x => x.vendorId), ["501", "503"]);
+  assert.equal(looked.payeeLookup!.since, "2023-12-04");
+  assert.equal(provider.creates.vendor + provider.creates.check, 0);
+  await assert.rejects(svc.choosePayee("syn-1005", { choice: "pick", vendorId: "501" }, "admin"), /reason/);
+  await assert.rejects(svc.choosePayee("syn-1005", { choice: "pick", vendorId: "502", reason: "not suggested" }, "admin"), /no longer a suggested payee/);
+  await assert.rejects(svc.choosePayee("syn-1005", { choice: "pick", vendorId: "503", reason: "no address" }, "admin"), /no complete mailing address/);
+  const picked = await svc.choosePayee("syn-1005", { choice: "pick", vendorId: "501", reason: "Same club, paid last spring" }, "admin");
+  assert.equal(picked.draft!.payeeSource, "qb_check_history");
+  assert.equal(picked.draft!.payeeName, "Synthetic Lacrosse Boosters");
+  assert.equal(picked.draft!.printOnCheckName, "SYNTHETIC Lacrosse Boosters Inc");
+  assert.equal(picked.vendorPlan.kind, "reuse");
+  assert.equal(picked.payeePick!.lastCheck!.id, "9002");
+  assert.ok(picked.notes!.some(n => /Payee picked from QuickBooks check history: Same club/.test(n.text)));
+  // The pick survives re-staging, and approval of the picked draft works as usual.
+  const again = await svc.stage("syn-1005", "admin");
+  assert.equal(again.draftHash, picked.draftHash);
+  assert.equal(again.state, "draft");
+  await svc.approve("syn-1005", again.draftHash!, "admin");
+  assert.equal(provider.creates.vendor, 0);
+});
+
+test("payee lookup: refused when Chipply names the payee; later Chipply payee that differs holds the pick", async () => {
+  const { svc, provider, candidates } = setup();
+  withCheckHistory(provider);
+  await svc.stage("syn-1001", "admin");
+  await assert.rejects(svc.lookupPayees("syn-1001", "admin"), /already names this payee/);
+  await svc.stage("syn-1005", "admin");
+  await svc.lookupPayees("syn-1005", "admin");
+  await svc.choosePayee("syn-1005", { choice: "pick", vendorId: "501", reason: "Same club" }, "admin");
+  const c = candidates.find(x => x.storeId === "syn-1005")!;
+  c.notes = { payeeName: "Someone Else", printOnCheckName: null, mailingAddress: LAX_ADDR, sourceUrl: null };
+  const r = await svc.stage("syn-1005", "admin");
+  assert.equal(r.draft!.payeeSource, "chipply_notes");
+  assert.ok(r.holds.some(h => h.code === "payee_pick_superseded"));
+  // Clearing the pick removes the hold; Chipply's payee stands.
+  const cleared = await svc.choosePayee("syn-1005", { choice: "clear" }, "admin");
+  assert.equal(cleared.payeePick, null);
+  assert.ok(!cleared.holds.some(h => h.code === "payee_pick_superseded"));
+});
+
+test("payee lookup: a picked vendor that is renamed or deactivated holds the draft", async () => {
+  const { svc, provider } = setup();
+  withCheckHistory(provider);
+  await svc.stage("syn-1005", "admin");
+  await svc.lookupPayees("syn-1005", "admin");
+  await svc.choosePayee("syn-1005", { choice: "pick", vendorId: "501", reason: "Same club" }, "admin");
+  provider.vendors.find(v => v.id === "501")!.active = false;
+  const r = await svc.stage("syn-1005", "admin");
+  assert.ok(r.holds.some(h => h.code === "payee_pick_vendor_changed"));
+  assert.equal(r.vendorPlan.kind, "unavailable");
+});
+
+test("payee lookup and choice need approval permission", () => {
+  assert.equal(CHECK_ACTION_PERMISSION.payee_lookup, "approval");
+  assert.equal(CHECK_ACTION_PERMISSION.payee_choice, "approval");
 });

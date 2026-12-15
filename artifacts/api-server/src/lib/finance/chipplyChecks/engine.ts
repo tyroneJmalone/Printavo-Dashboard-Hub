@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
-  Address, ChecksProvider, ChipplyCheckCandidate, DraftOverride, EditableField, Hold, PayoutDraft, ProviderVendor, Review, SourceDescription, VendorCandidate, VendorNearMiss,
+  Address, CheckPayee, ChecksProvider, ChipplyCheckCandidate, DraftOverride, EditableField, Hold, PayeeSuggestion, PayoutDraft, ProviderVendor, Review, SourceDescription, VendorCandidate, VendorNearMiss,
   VendorDecision, VendorPlan,
 } from "./types";
 import { EDITABLE_FIELDS } from "./types";
@@ -90,6 +90,14 @@ export function buildDraft(c: ChipplyCheckCandidate, accounts: SourceDescription
   const notesComplete = !!n && !!squash(n.payeeName) && completeAddress(n.mailingAddress);
   const verifiedPrior = c.priorChecks.filter(p => p.verified);
   let payee: { payeeName: string; printOnCheckName: string; mailingAddress: Address; source: PayoutDraft["payeeSource"] } | null = null;
+  // An admin's pick from QuickBooks check history: only used when nothing else names the payee,
+  // and any later source that disagrees with it holds instead of silently replacing it.
+  const pick = c.payeePick ?? null;
+  const pickDisagrees = (who: string, printOn: string, addr: Address) => {
+    if (pick && (!sameText(pick.printOnCheckName, printOn) || !sameAddress(pick.mailingAddress, addr))) {
+      holds.push(hold("payee_pick_superseded", `${who} now names a payee (“${printOn}”) that differs from the QuickBooks payee an admin picked earlier (“${pick.printOnCheckName}”). Check which is right, then clear the pick or fix the source.`));
+    }
+  };
   if (notesComplete) {
     payee = { payeeName: squash(n!.payeeName), printOnCheckName: squash(n!.printOnCheckName) || squash(n!.payeeName),
       mailingAddress: n!.mailingAddress!, source: "chipply_notes" };
@@ -98,6 +106,13 @@ export function buildDraft(c: ChipplyCheckCandidate, accounts: SourceDescription
         holds.push(hold("prior_check_mismatch", `Chipply notes disagree with verified prior check ${p.reference} on the printed name or address.`));
       }
     }
+    pickDisagrees("Chipply", payee.printOnCheckName, payee.mailingAddress);
+  } else if (verifiedPrior.length === 0 && pick) {
+    // Chipply named a payee but no full address: the pick must still be that payee.
+    if (squash(n?.payeeName) && !sameText(n!.payeeName, pick.displayName) && !sameText(n!.payeeName, pick.printOnCheckName)) {
+      holds.push(hold("payee_pick_superseded", `Chipply now names the payee “${squash(n!.payeeName)}”, which differs from the QuickBooks payee an admin picked earlier (“${pick.printOnCheckName}”). Check which is right, then clear the pick or complete the Chipply payee details.`));
+    }
+    payee = { payeeName: squash(pick.displayName), printOnCheckName: squash(pick.printOnCheckName), mailingAddress: pick.mailingAddress, source: "qb_check_history" };
   } else if (verifiedPrior.length === 0) {
     holds.push(hold("missing_notes_no_verified_prior_check",
       "Chipply notes are missing the payee or a complete mailing address, and there is no verified prior check to this organization."));
@@ -105,7 +120,10 @@ export function buildDraft(c: ChipplyCheckCandidate, accounts: SourceDescription
     const first = verifiedPrior[0];
     const agree = verifiedPrior.every(p => sameText(p.printOnCheckName, first.printOnCheckName) && sameAddress(p.mailingAddress, first.mailingAddress));
     if (!agree) holds.push(hold("prior_check_ambiguous", "Verified prior checks to this organization disagree on the printed name or address."));
-    else payee = { payeeName: squash(first.payeeName), printOnCheckName: squash(first.printOnCheckName), mailingAddress: first.mailingAddress, source: "verified_prior_check" };
+    else {
+      payee = { payeeName: squash(first.payeeName), printOnCheckName: squash(first.printOnCheckName), mailingAddress: first.mailingAddress, source: "verified_prior_check" };
+      pickDisagrees("A verified prior check", payee.printOnCheckName, payee.mailingAddress);
+    }
   }
 
   if (!squash(accounts.bankAccountName) || !squash(accounts.expenseAccountName)) {
@@ -233,6 +251,69 @@ export function vendorSuggestions(draft: PayoutDraft, vendors: ProviderVendor[],
   return { candidates: out.sort(rank).slice(0, 10), nearMisses: near.sort(rank).slice(0, 5) };
 }
 
+// ---------- payee lookup from QuickBooks check history (suggestions only; an admin must pick) ----------
+/** How far back the on-demand payee lookup reads QuickBooks checks. */
+export const PAYEE_LOOKUP_YEARS = 3;
+export function payeeLookupSince(now: Date = new Date()): string {
+  const d = new Date(now); d.setUTCFullYear(d.getUTCFullYear() - PAYEE_LOOKUP_YEARS);
+  return d.toISOString().slice(0, 10);
+}
+/** Words common to many organization names: they count a little but never match on their own. */
+const COMMON_NAME_WORDS = new Set([
+  "the", "of", "and", "for", "at", "a", "an", "in", "on", "inc", "llc", "co", "company", "corp", "group", "org", "organization",
+  "school", "schools", "high", "middle", "elementary", "academy", "charter", "district", "regional", "public", "club", "clubs", "booster", "boosters",
+  "team", "teams", "association", "assoc", "foundation", "league", "youth", "pto", "pta", "parents", "parent", "friends",
+  "sports", "athletic", "athletics", "soccer", "hockey", "lacrosse", "baseball", "softball", "basketball", "football", "volleyball",
+  "swim", "swimming", "track", "tennis", "golf", "wrestling", "cheer", "dance", "band", "chorus", "theater", "theatre", "music",
+  "store", "shop", "merch", "apparel", "spirit", "wear", "gear", "online", "fundraiser", "fundraising", "fall", "spring", "summer", "winter",
+  "new", "nh", "ma", "me", "vt", "fc", "sc", "united", "city", "town", "county", "st", "saint", "north", "south", "east", "west",
+]);
+const distinctive = (w: string) => w.length >= 3 && !COMMON_NAME_WORDS.has(w) && !/^\d+$/.test(w);
+
+/**
+ * Rank vendors paid by check before against this store's names (organization, store, Printavo
+ * customer and invoice names). A suggestion needs a shared distinctive word or matching initials;
+ * the admin sees why each one was suggested and chooses. Nothing here decides the payee.
+ */
+export function rankPayeeSuggestions(c: Pick<ChipplyCheckCandidate, "organizationName" | "storeName" | "relatedNames">,
+  payees: CheckPayee[], vendors: ProviderVendor[], limit = 8): PayeeSuggestion[] {
+  const evidence = [
+    ...(c.organizationName ? [{ label: "Chipply organization", value: c.organizationName }] : []),
+    { label: "Chipply store name", value: c.storeName },
+    ...(c.relatedNames ?? []),
+  ].filter(e => squash(e.value));
+  const byId = new Map(vendors.filter(v => v.active).map(v => [v.id, v]));
+  const out: PayeeSuggestion[] = [];
+  for (const p of payees) {
+    const v = byId.get(p.vendorId);
+    if (!v || !p.checks.length) continue;
+    const names = [...new Set([v.displayName, v.printOnCheckName ?? "", v.companyName ?? ""].filter(x => squash(x)))];
+    const vendorWords = new Set(names.flatMap(words));
+    const vendorInitials = new Set(names.map(n => words(n).join("")).filter(x => x.length >= 2));
+    let score = 0; const reasons: string[] = []; const counted = new Set<string>();
+    for (const e of evidence) {
+      const shared = [...new Set(words(e.value))].filter(w => vendorWords.has(w) && w.length >= 2);
+      const strong = shared.filter(distinctive);
+      const initials = nameInitials(e.value).find(i => vendorInitials.has(i));
+      if (!strong.length && !initials) continue;
+      for (const w of shared) if (!counted.has(w)) { counted.add(w); score += distinctive(w) ? 3 : 1; }
+      if (initials && !counted.has(`#${initials}`)) { counted.add(`#${initials}`); score += 3; }
+      if (looseSame(e.value, v.displayName) || (v.printOnCheckName && looseSame(e.value, v.printOnCheckName))) score += 4;
+      reasons.push(initials && !strong.length
+        ? `"${v.displayName}" is the initials of the ${e.label.toLowerCase()} ("${e.value.slice(0, 80)}")`
+        : `Shares ${strong.map(w => `"${w}"`).join(", ")} with the ${e.label.toLowerCase()} ("${e.value.slice(0, 80)}")`);
+    }
+    if (!reasons.length) continue;
+    const checks = [...p.checks].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+    const addr = v.billAddr ?? null;
+    out.push({ vendorId: v.id, displayName: v.displayName, companyName: v.companyName ?? null, printOnCheckName: v.printOnCheckName ?? v.displayName,
+      mailingAddress: addr, addressText: v.addressText ?? (addr ? formatAddress(addr) : null), addressComplete: completeAddress(addr),
+      checkCount: checks.length, recentChecks: checks.slice(0, 3), score, reasons: reasons.slice(0, 4) });
+  }
+  return out.sort((a, b) => b.score - a.score || (b.recentChecks[0]?.date ?? "").localeCompare(a.recentChecks[0]?.date ?? "") || a.displayName.localeCompare(b.displayName))
+    .slice(0, limit);
+}
+
 /**
  * How far back QuickBooks is searched for an earlier payout. Stores are paid only after they
  * close, so a payment for this store can only be recent (Tyler, Dec 2026: 30 days is enough).
@@ -300,7 +381,7 @@ export function vendorMatches(v: ProviderVendor, d: PayoutDraft): boolean {
 /** Provider lookups: vendor reuse/creation, accounts, open bills and recorded payouts. Reads only. */
 export async function providerFindings(draft: PayoutDraft, provider: ChecksProvider | null,
   opts: { ownPaymentMarker?: string; pinnedAccounts?: { bankAccountId: string; expenseAccountId: string } | null;
-    vendorDecision?: VendorDecision | null; relatedNames?: Array<{ label: string; value: string }>; now?: Date } = {}): Promise<ProviderFindings> {
+    vendorDecision?: VendorDecision | null; relatedNames?: Array<{ label: string; value: string }>; now?: Date; pickedVendorId?: string | null } = {}): Promise<ProviderFindings> {
   const where = provider?.mode === "production" ? "QuickBooks company" : "sandbox company";
   const out: ProviderFindings = { vendorPlan: { kind: "unavailable", reason: provider ? "" : "QuickBooks is not connected" }, vendorCandidates: [], vendorNearMisses: [], bankAccountId: null, expenseAccountId: null, companyName: null, holds: [] };
   if (!provider) return out;
@@ -363,6 +444,9 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
   if (vendors.length > 1) {
     out.holds.push(hold("vendor_ambiguous", `More than one ${provider.mode === "production" ? "QuickBooks" : "sandbox"} vendor is named "${draft.payeeName}".`));
     out.vendorPlan = { kind: "unavailable", reason: "Ambiguous vendor" };
+  } else if (vendors.length === 1 && draft.payeeSource === "qb_check_history" && opts.pickedVendorId && vendors[0].id !== opts.pickedVendorId) {
+    out.holds.push(hold("payee_pick_vendor_changed", `The vendor named "${draft.payeeName}" is no longer the one an admin picked from check history. Look up past payees and pick again.`));
+    out.vendorPlan = { kind: "unavailable", reason: "Picked vendor changed" };
   } else if (vendors.length === 1) {
     const v = vendors[0];
     const nameDiffers = !sameText(v.printOnCheckName ?? v.displayName, draft.printOnCheckName);
@@ -388,6 +472,9 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
     }
   } else if (draft.payeeSource === "chipply_notes" || draft.payeeSource === "staff_override") {
     out.vendorPlan = { kind: "create" };
+  } else if (draft.payeeSource === "qb_check_history") {
+    out.holds.push(hold("payee_pick_vendor_changed", `The vendor picked from check history ("${draft.payeeName}") is no longer an active vendor under that name. Look up past payees and pick again.`));
+    out.vendorPlan = { kind: "unavailable", reason: "Picked vendor missing" };
   } else {
     out.holds.push(hold("prior_check_vendor_missing", `The payee came from a prior check, but no matching ${provider.mode === "production" ? "QuickBooks" : "sandbox"} vendor exists. Complete the Chipply notes first.`));
     out.vendorPlan = { kind: "unavailable", reason: "Vendor missing and notes incomplete" };

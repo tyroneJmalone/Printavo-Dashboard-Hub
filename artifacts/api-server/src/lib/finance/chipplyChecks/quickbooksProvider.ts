@@ -2,7 +2,7 @@ import { QuickBooksSandboxError, type SandboxService } from "../../quickbooks/sa
 import { toCents, fromCents } from "./engine";
 import {
   ProviderRejectedError, ProviderUncertainError,
-  type Address, type ChecksProvider, type ProviderAccount, type ProviderCheck, type ProviderPayment, type ProviderVendor,
+  type Address, type CheckPayee, type ChecksProvider, type ProviderAccount, type ProviderCheck, type ProviderPayment, type ProviderVendor,
 } from "./types";
 
 /**
@@ -198,6 +198,21 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
         out.push(paymentFrom(p, "bill_payment"));
       }
       return out;
+    },
+    async findCheckPayeesSince(since) {
+      // Suggestions only (an admin still chooses), so a check without a readable vendor or amount is skipped, not fatal.
+      const byVendor = new Map<string, CheckPayee>();
+      for (const p of await queryAll("Purchase", `TxnDate >= '${q(since)}'`)) {
+        if (p?.PaymentType !== "Check") continue;
+        const type = p?.EntityRef?.type;
+        if (type !== undefined && type !== "Vendor") continue;
+        const vendorId = refId(p?.EntityRef?.value), id = refId(p?.Id), amount = amountOf(p?.TotalAmt);
+        if (!vendorId || !id || amount === null || typeof p?.TxnDate !== "string") continue;
+        const entry = byVendor.get(vendorId) ?? { vendorId, checks: [] };
+        entry.checks.push({ id, date: p.TxnDate, amount: fromCents(amount), hubCheck: typeof p.PrivateNote === "string" && p.PrivateNote.includes("[hub-chipply-check:") });
+        byVendor.set(vendorId, entry);
+      }
+      return [...byVendor.values()];
     },
     async findMarkedChecksSince(marker, since) {
       const purchases = await queryAll("Purchase", `TxnDate >= '${q(since)}'`);

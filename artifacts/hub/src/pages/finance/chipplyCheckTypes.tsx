@@ -10,7 +10,7 @@ export type Hold = {
 export type Draft = {
   storeId: string; eventId: string | null; storeName: string; organizationName: string; reportFinalizedAt: string | null;
   fundraisingTotal: string; orgFeesDeducted: string; cardFeesNotDeducted: string; amount: string;
-  payeeName: string; printOnCheckName: string; mailingAddress: Address; payeeSource: "chipply_notes" | "verified_prior_check" | "staff_override";
+  payeeName: string; printOnCheckName: string; mailingAddress: Address; payeeSource: "chipply_notes" | "verified_prior_check" | "staff_override" | "qb_check_history";
   bankAccountName: string; expenseAccountName: string; memo: string; sourceLinks: { label: string; url: string }[];
   editedFields?: EditableField[]; amountAdjustment?: string;
 };
@@ -25,7 +25,16 @@ export type Review = {
   environment?: "sandbox" | "production";
   sourceDraft?: Draft | null; overrides?: Partial<Record<EditableField, DraftOverride>>; editRevision?: number; notes?: InternalNote[]; audit?: AuditEntry[];
   vendorDecision?: VendorDecision | null; vendorCandidates?: VendorCandidate[]; vendorNearMisses?: VendorNearMiss[];
+  payeePick?: PayeePick | null;
+  payeeLookup?: { at: string; by: string; since: string; vendorsScanned: number; suggestions: PayeeSuggestion[] } | null;
 };
+export type PastCheck = { id: string; date: string; amount: string; hubCheck: boolean };
+/** A QuickBooks vendor paid by check before that may be this organization (suggestion only). */
+export type PayeeSuggestion = {
+  vendorId: string; displayName: string; companyName: string | null; printOnCheckName: string; mailingAddress: Address | null;
+  addressText: string | null; addressComplete: boolean; checkCount: number; recentChecks: PastCheck[]; score: number; reasons: string[];
+};
+export type PayeePick = { vendorId: string; displayName: string; printOnCheckName: string; mailingAddress: Address; lastCheck: PastCheck | null; reason: string; by: string; at: string };
 /** An active vendor at the payee's mailing address whose name differs (suggestion only). */
 export type VendorCandidate = { id: string; displayName: string; companyName: string | null; printOnCheckName: string; billAddr: Address; addressText?: string; reasons: string[] };
 /** Name points at the payee but the address differs: shown for information, never selectable. */

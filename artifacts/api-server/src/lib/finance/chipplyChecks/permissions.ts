@@ -29,6 +29,10 @@ export const CHECK_ACTION_PERMISSION = {
   approve: "approval",
   /** Choosing an existing QuickBooks vendor (or confirming a new one) decides who gets paid. */
   vendor_choice: "approval",
+  /** Reads QuickBooks check history (admin-only data) to suggest a payee when Chipply lists none. */
+  payee_lookup: "approval",
+  /** Picking a payee from that history decides who gets paid. */
+  payee_choice: "approval",
   confirm: "approval",
   vendor: "approval",
   check: "approval",
