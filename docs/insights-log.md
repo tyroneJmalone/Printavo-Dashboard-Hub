@@ -6,6 +6,12 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 15 — Account Summary import failed on "Digitization of design" (Bruner Celebration of Life, 580978)
+- **What happened:** the auto-download stopped with "The Account Summary repeats 'Digitization of design' under Fees. Nothing was imported." The reader treated every line under Fees as a unique label and refused the file when a fee name appeared twice.
+- **Tyler's rule:** digitizing is a setup fee charged to the store organization as an organization fee. Whatever the individual fee lines are called, the check uses the **Organization Fees total** and the **Net Total**.
+- **Fix:** individually named fee lines under Fees are now kept for reference only (names can vary and repeat). The check amount still comes from Fundraising − Organization Fees, which must equal Net Total, or the file is refused. "Total Organization Fees" wording is also accepted; if both total labels appear with different amounts, the file is refused.
+- **Next step:** publish, then re-run the download for Bruner Celebration of Life.
+
 ### Dec 14 — Chipply Checks: suggest a payee from past QuickBooks checks when Chipply lists none
 - **Question:** "if no payee is listed in chipply, can there be a button that has the Hub check QuickBooks for previous check payees and suggest a match for selection?" **Answer: yes — built.**
 - **How it works:** a store held for "no payee in Chipply and no verified prior check" now shows a **Find past payees in QuickBooks** button in its detail panel. It reads (never changes) QuickBooks checks from the last 3 years, finds which vendors were paid by check, and ranks them against the store's organization name, store name, Printavo customer and invoice names. Each suggestion shows the vendor name, what the check would print, its address on file, how many checks it got with the latest dates and amounts, and why it was suggested.

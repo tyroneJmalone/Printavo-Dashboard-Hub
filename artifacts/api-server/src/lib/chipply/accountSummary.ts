@@ -30,6 +30,11 @@ export interface AccountSummary {
   fundraisingCents: number;
   orgFeesCents: number;
   netTotalCents: number;
+  /**
+   * Individual organization fee lines (e.g. "Digitization of design"), in order, for display only.
+   * Names vary per store and may repeat; the check always uses the Organization Fees total.
+   */
+  orgFeeItems?: Array<{ label: string; cents: number }>;
   chipplyFeesCents: number | null;
   cardFeesCents: number | null;
   profitCheck: {
@@ -69,6 +74,11 @@ export function parseAccountSummaryText(text: string): AccountSummary {
 
   // Label / amount pairs, grouped by section. Amounts sit on the line after their label.
   const sections: Record<Section, Record<string, number>> = { Totals: {}, "Amount Collected": {}, Fees: {}, "Operational Fees": {} };
+  // Fees lines the check uses. Every other Fees line is an individual organization fee
+  // (e.g. "Digitization of design"): its name varies per store and may repeat, so it is kept
+  // for display only; the total and Net Total decide the check (Tyler, 2026-12-15).
+  const FEE_KEYS = new Map(["Fundraising", "Organization Fees", "Total Organization Fees", "Net Total"].map(k => [k.toLowerCase(), k]));
+  const orgFeeItems: Array<{ label: string; cents: number }> = [];
   let section: Section | null = null;
   let notesStart = -1, notesEnd = -1;
   for (let i = 0; i < lines.length; i++) {
@@ -80,8 +90,10 @@ export function parseAccountSummaryText(text: string): AccountSummary {
     let j = i + 1;
     while (j < lines.length && !lines[j]) j++;
     if (j < lines.length && MONEY.test(lines[j])) {
-      if (l in sections[section]) throw new Error(`The Account Summary repeats "${l}" under ${section}.`);
-      sections[section][l] = cents(lines[j]);
+      if (section === "Fees" && !FEE_KEYS.has(l.toLowerCase())) { orgFeeItems.push({ label: l, cents: cents(lines[j]) }); i = j; continue; }
+      const key = section === "Fees" ? FEE_KEYS.get(l.toLowerCase())! : l;
+      if (key in sections[section]) throw new Error(`The Account Summary repeats "${key}" under ${section}.`);
+      sections[section][key] = cents(lines[j]);
       i = j;
     }
   }
@@ -91,7 +103,11 @@ export function parseAccountSummaryText(text: string): AccountSummary {
     return v;
   };
   const fundraisingCents = need("Fees", "Fundraising");
-  const orgFeesCents = need("Fees", "Organization Fees");
+  // The total may be labeled "Organization Fees" or "Total Organization Fees"; if both appear they must agree.
+  const feeTotals = ["Organization Fees", "Total Organization Fees"].map(k => sections.Fees[k]).filter((v): v is number => v !== undefined);
+  if (!feeTotals.length) throw new Error(`"Organization Fees" (Fees) was not found in the Account Summary.`);
+  if (new Set(feeTotals).size > 1) throw new Error("The Account Summary shows two different Organization Fees totals.");
+  const orgFeesCents = feeTotals[0];
   const netTotalCents = need("Fees", "Net Total");
   if (orgFeesCents < 0) throw new Error("The Account Summary shows a negative Organization Fees amount.");
   if (fundraisingCents - orgFeesCents !== netTotalCents) {
@@ -138,7 +154,7 @@ export function parseAccountSummaryText(text: string): AccountSummary {
     orderDate: usDate(field("Order Date")), dueDate: usDate(field("Due Date")),
     totalOrders: int(field("Total Orders")), totalProducts: int(field("Total Products")),
     totalsCents: sections.Totals, collectedCents: sections["Amount Collected"],
-    fundraisingCents, orgFeesCents, netTotalCents,
+    fundraisingCents, orgFeesCents, netTotalCents, orgFeeItems,
     chipplyFeesCents: sections["Operational Fees"]["Chipply Fees"] ?? null,
     cardFeesCents: sections["Operational Fees"]["Credit Card Fees"] ?? null,
     profitCheck,

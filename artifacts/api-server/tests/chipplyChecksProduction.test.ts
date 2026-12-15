@@ -723,3 +723,20 @@ test("admin writes switch: published only, secret false forces off, stored switc
   assert.equal(productionWritesSwitch({ REPLIT_DEPLOYMENT: "1" }, { ...on, enabled: false }).enabled, false);
   assert.equal(productionWritesSwitch({ REPLIT_DEPLOYMENT: "1", CHIPPLY_CHECKS_PRODUCTION_WRITES: "false" }, on).enabled, false);
 });
+
+test("account summary: individually named organization fees (even repeated) are ignored; the total and Net Total decide", () => {
+  // Bruner Celebration of Life (2026-12-15): "Digitization of design" listed twice under Fees.
+  const withItems = AS_TEXT.replace("Organization Fees\n$0.00", "Digitization of design\n$25.00\n\nDigitization of design\n$25.00\n\nOrganization Fees\n$50.00")
+    .replace("Net Total\n$316.00", "Net Total\n$266.00");
+  const s = parseAccountSummaryText(withItems);
+  assert.equal(s.orgFeesCents, 5000); assert.equal(s.netTotalCents, 26600);
+  assert.deepEqual(s.orgFeeItems, [{ label: "Digitization of design", cents: 2500 }, { label: "Digitization of design", cents: 2500 }]);
+  const { draft, holds } = buildDraft(candidateFromStore({ ...AS_ROW, account_summary: s }, []), ACCTS);
+  assert.deepEqual(holds, []); assert.equal(draft!.amount, "266.00"); assert.equal(draft!.orgFeesDeducted, "50.00");
+  // "Total Organization Fees" wording works too; two different totals, or a broken Net Total, still fail closed.
+  const total = parseAccountSummaryText(withItems.replace("Organization Fees\n$50.00", "Total Organization Fees\n$50.00"));
+  assert.equal(total.orgFeesCents, 5000);
+  assert.throws(() => parseAccountSummaryText(withItems.replace("Organization Fees\n$50.00", "Organization Fees\n$50.00\n\nTotal Organization Fees\n$25.00")), /two different Organization Fees totals/);
+  assert.throws(() => parseAccountSummaryText(withItems.replace("Net Total\n$266.00", "Net Total\n$291.00")), /does not equal Net Total/);
+  assert.throws(() => parseAccountSummaryText(withItems.replace("Organization Fees\n$50.00", "")), /Organization Fees/);
+});
