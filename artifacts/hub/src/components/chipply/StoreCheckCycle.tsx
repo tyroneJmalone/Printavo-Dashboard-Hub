@@ -83,7 +83,7 @@ function Body({ storeId, invalidateKey }: { storeId: string; invalidateKey: read
         <div className="text-xs text-slate-400">
           <p className="flex items-center gap-1.5 text-slate-300 font-semibold"><Mail size={12} /> Close emails ({d.closeEmails.length})</p>
           <ul className="mt-1 space-y-0.5">{d.closeEmails.map(e => (
-            <li key={e.messageId}>{when(e.deliveredAt)} — {e.outcome === "created" ? "created this store" : e.outcome === "updated_from_newer_email" ? "refreshed this store" : "already in the Hub"}</li>
+            <li key={e.messageId}>{when(e.deliveredAt)} — {e.outcome === "created" ? "created this store" : e.outcome === "updated_from_newer_email" ? "refreshed this store" : e.outcome === "manual_fetch" ? "fetched on request" : "already in the Hub"}</li>
           ))}</ul>
         </div>
       )}

@@ -52,7 +52,7 @@ export function createChipplyCheckCycleRouter(): IRouter {
         pool.query(`SELECT i.message_id, i.delivered_at, i.outcome, i.detail
                       FROM chipply_close_email_imports i JOIN chipply_stores s ON s.id = $1
                      WHERE (i.store_id = s.id OR (s.event_id IS NOT NULL AND i.sales_id = s.event_id))
-                       AND i.outcome IN ('created','updated_from_newer_email','already_in_hub')
+                       AND i.outcome IN ('created','updated_from_newer_email','already_in_hub','manual_fetch')
                      ORDER BY i.delivered_at DESC NULLS LAST LIMIT 20`, [id]),
         pool.query(`SELECT id, message_id, delivered_at, figures, status, decided_by, decided_at
                       FROM chipply_store_pending_updates WHERE store_id = $1 ORDER BY delivered_at DESC NULLS LAST LIMIT 20`, [id]),

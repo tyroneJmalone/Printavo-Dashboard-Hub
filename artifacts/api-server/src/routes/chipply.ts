@@ -28,6 +28,7 @@ import {
   runCloseEmailImportOnce,
   closeEmailImportConfigured,
 } from "../lib/chipply/closeEmailAutoImport";
+import { fetchCloseEmailForStore } from "../lib/chipply/storeCloseEmailFetch";
 
 /**
  * Chipply web stores — imported via pasted "Web Store Closed" emails
@@ -741,6 +742,25 @@ router.post("/chipply/close-email-imports/run", async (req, res) => {
     res.json({ summary, status: closeEmailImportStatus() });
   } catch (err) {
     req.log.error({ err }, "chipply close-email import run failed");
+    res.status(502).json({ error: "Could not read close emails from Missive. Try again shortly." });
+  }
+});
+
+/** Store page: find this store's newest close email in Missive (by exact Sales ID) and fill empty details. */
+router.post("/chipply/stores/:id/fetch-close-email", async (req, res) => {
+  if (!closeEmailImportConfigured()) {
+    res.status(503).json({ error: "Missive is not connected, so close emails cannot be read." });
+    return;
+  }
+  const id = String(req.params.id);
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) { res.status(404).json({ error: "Store not found" }); return; }
+  try {
+    const by = String(req.staff?.email ?? req.staff?.id ?? "unknown");
+    res.json(await fetchCloseEmailForStore(id, by));
+  } catch (err) {
+    const status = (err as { status?: number }).status;
+    if (status) { res.status(status).json({ error: (err as Error).message }); return; }
+    req.log.error({ err }, "chipply store close-email fetch failed");
     res.status(502).json({ error: "Could not read close emails from Missive. Try again shortly." });
   }
 });

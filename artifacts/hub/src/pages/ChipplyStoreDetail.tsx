@@ -6,6 +6,7 @@ import { DataExportMargins } from "@/components/chipply/DataExportMargins";
 import { SummaryPanel, summaryStoreKey } from "@/components/chipply/SummaryImport";
 import { StoreCheckCycle } from "@/components/chipply/StoreCheckCycle";
 import { StoreCheckHolds } from "@/components/chipply/StoreCheckHolds";
+import { FetchCloseEmailButton } from "@/components/chipply/FetchCloseEmailButton";
 import { StoreReportUploads } from "@/components/chipply/StoreReportUploads";
 import { ThreadLinks } from "@/components/merchPipeline/ThreadLinks";
 import {
@@ -422,6 +423,8 @@ export default function ChipplyStoreDetail() {
               >
                 <Compass size={14} className="mr-1.5" /> Continue setup
               </Link>
+              <FetchCloseEmailButton storeId={id} hasSalesId={!!store.eventId}
+                invalidateKeys={[getGetChipplyStoreQueryKey(id), getListChipplyStoresQueryKey()]} />
               {!editing && (
                 <Button
                   variant="outline"

@@ -10,3 +10,5 @@ Chipply often sends several close emails per store (reopened stores, rising tota
 **Why:** Tyler (2026-12-11) asked to automate run-sheet step 2; the live dry run showed repeated close emails per store. The mirrored correspondence tables hold only one close email and no HTML, so Missive is read directly (GET only).
 
 **How to apply:** scheduler runs only in production/deployment (every 30 min); dev uses "Check now". The first production run after publishing creates ~50 stores from Oct 1 onward. Unreadable bodies are not recorded so they retry.
+
+Per-store "Fetch close email" (Tyler, 2026-12-15): on-demand, any date, exact Sales ID; fills EMPTY fields only, differing values go to chipply_store_pending_updates; audit outcome 'manual_fetch'. List columns come only from close email/Sales Report — Account Summary/Data Export never fill them.
