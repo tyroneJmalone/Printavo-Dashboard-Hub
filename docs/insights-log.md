@@ -6,6 +6,12 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 14 — Why Flow Soccer Fall (Sales ID 612658) isn't on the Chipply Stores page
+- **Question:** why doesn't Flow Soccer store 612658 show in Sales → Chipply Stores?
+- **Answer:** the store was never added to the Hub. Chipply's close email for "Flow Soccer Fall" (17 orders, Sales ID 612658) arrived on Sep 14, 2026. The automatic close-email import only reads emails from Oct 1, 2026 onward, because stores before that date were expected to be entered by hand, and this one wasn't.
+- **What else was checked:** no Printavo invoice nickname starts with 612658, so the store doesn't appear on the "Detected in Printavo" tab either. The Hub does have the other Flow Soccer stores: Spring (475660) and Summer 2026 (537331). There was also a Winter close email in January 2026.
+- **Fix options:** paste the Sep 14 close email into the Chipply import (the normal manual path), or move the automatic import's start date earlier so it also picks up September close emails. The second option would also add any other September stores that are missing.
+
 ### Dec 14 — Built: report downloads start from the store-close email (approved by Tyler)
 - **What it does:** within about an hour of a store's "Web Store Closed" email, the published Hub downloads the store's Data Export and Account Summary. It then retries about once a day until both reports are in and every order shows Complete. A store stays on this watch list for 45 days after its newest close email; if a store reopens and closes again, the watch starts over.
 - **Limits:** at most 10 of these downloads a day, at most 3 per hourly check, and only between 7 AM and 7 PM Eastern. All the existing safeguards apply: the Browserbase-minutes guard, one download at a time, and both files must match each other and the store. If Chipply shows a sign-in page, all downloads stop until someone signs in again.
