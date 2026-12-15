@@ -208,7 +208,14 @@ export interface VendorNearMiss { id: string; displayName: string; addressText: 
  */
 export type VendorDecision =
   | { kind: "link"; vendorId: string; displayName: string; printOnCheckName: string; payeeName: string; mailingAddress: Address; reason: string; by: string; at: string }
-  | { kind: "create_new"; candidateIds: string[]; payeeName: string; mailingAddress: Address; reason: string; by: string; at: string };
+  | { kind: "create_new"; candidateIds: string[]; payeeName: string; mailingAddress: Address; reason: string; by: string; at: string }
+  /**
+   * The vendor named exactly as the payee prints the same name but has a different (or no)
+   * address on file. An admin accepted that THIS check carries the draft's address; the
+   * vendor profile in QuickBooks is not changed. Bound to the payee name, the draft address,
+   * the vendor id and the vendor's address as it was when accepted; any change makes it stale.
+   */
+  | { kind: "accept_draft_address"; vendorId: string; displayName: string; vendorAddressText: string; payeeName: string; mailingAddress: Address; reason: string; by: string; at: string };
 export interface ProviderAccount { id: string; name: string; accountType: string; active: boolean }
 export interface ProviderPayment { id: string; kind: "check" | "bill_payment" | "other_purchase"; amount: string; txnDate: string; privateNote: string | null }
 export interface ProviderCheck {

@@ -500,7 +500,7 @@ export function createChecksService(deps: ChecksDeps) {
         await assertNoPendingWrite(review, storeId, by);
         if (!review.draftHash || input.expectedHash !== review.draftHash) throw new ChecksError(409, "approval_mismatch", "The draft on screen is out of date; reload it");
         const choice = input.choice;
-        if (choice !== "link" && choice !== "create_new" && choice !== "clear") throw new ChecksError(400, "bad_choice", "Choose an existing vendor, a new vendor, or clear the choice");
+        if (choice !== "link" && choice !== "create_new" && choice !== "clear" && choice !== "accept_draft_address") throw new ChecksError(400, "bad_choice", "Choose an existing vendor, a new vendor, accept the draft address, or clear the choice");
         const reason = choice === "clear" ? null : cleanNote(input.reason);
         if (choice !== "clear" && !reason) throw new ChecksError(400, "note_required", "Add a brief reason for this vendor choice.");
         const provider = deps.access.sandbox.connected ? await deps.access.provider().catch(() => null) : null;
@@ -520,6 +520,14 @@ export function createChecksService(deps: ChecksDeps) {
           const ids = fresh.findings?.vendorCandidates.map(x => x.id) ?? [];
           if (!ids.length) throw new ChecksError(409, "no_suggestions", "There are no suggested vendors to set aside.");
           decision = { kind: "create_new", candidateIds: ids, payeeName: fresh.draft.payeeName, mailingAddress: fresh.draft.mailingAddress, reason: reason!, by, at };
+        } else if (choice === "accept_draft_address") {
+          // Only for the exact-name vendor whose printed name agrees and whose address alone differs.
+          const v = fresh.holds.find(h => h.code === "vendor_mismatch")?.vendor;
+          if (!v || v.id !== input.vendorId) throw new ChecksError(409, "no_address_difference", "There is no vendor address difference to accept for this draft. Reload and try again.");
+          if (v.nameDiffers || !v.addrDiffers) throw new ChecksError(409, "name_differs", "The vendor's printed name differs from the draft, so the draft address cannot simply be accepted. Use the vendor's details or fix the vendor first.");
+          decision = { kind: "accept_draft_address", vendorId: v.id, displayName: v.displayName,
+            vendorAddressText: canonicalJson({ billAddr: v.billAddr ?? null, addressText: v.addressText ?? null }),
+            payeeName: fresh.draft.payeeName, mailingAddress: fresh.draft.mailingAddress, reason: reason!, by, at };
         }
         const ev = await evaluateFull(c, all, provider, review.overrides, decision);
         const wasApproved = !!review.approvedHash;
@@ -532,8 +540,8 @@ export function createChecksService(deps: ChecksDeps) {
           const notes = review.notes ?? [];
           if (notes.length < MAX_NOTES) review.notes = [...notes, { id: `note-${notes.length + 1}-${at}`, at, by, text: `Vendor choice: ${reason}`, auditId: null, correctsNoteId: null }];
         }
-        event(review, by, choice === "link" ? "vendor_linked" : choice === "create_new" ? "vendor_new_confirmed" : "vendor_choice_cleared",
-          `${choice === "link" ? `Existing vendor "${decision!.kind === "link" ? decision!.displayName : ""}" (${input.vendorId}); prints "${decision!.kind === "link" ? decision!.printOnCheckName : ""}"` : choice === "create_new" ? "No suggested vendor is this payee" : "Choice removed"}${wasApproved ? "; approval cleared" : ""}`);
+        event(review, by, choice === "link" ? "vendor_linked" : choice === "create_new" ? "vendor_new_confirmed" : choice === "accept_draft_address" ? "vendor_draft_address_accepted" : "vendor_choice_cleared",
+          `${choice === "accept_draft_address" ? `Existing vendor "${decision!.kind === "accept_draft_address" ? decision!.displayName : ""}" (${input.vendorId}); this check carries the draft address; the vendor profile is unchanged` : choice === "link" ? `Existing vendor "${decision!.kind === "link" ? decision!.displayName : ""}" (${input.vendorId}); prints "${decision!.kind === "link" ? decision!.printOnCheckName : ""}"` : choice === "create_new" ? "No suggested vendor is this payee" : "Choice removed"}${wasApproved ? "; approval cleared" : ""}`);
         await deps.store.saveReview(review);
         return review;
       });

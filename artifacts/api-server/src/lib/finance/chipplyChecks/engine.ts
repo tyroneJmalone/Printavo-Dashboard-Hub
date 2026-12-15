@@ -281,6 +281,11 @@ export function canonicalJson(value: unknown): string {
   return `{${Object.keys(rec).filter(k => rec[k] !== undefined).sort().map(k => `${JSON.stringify(k)}:${canonicalJson(rec[k])}`).join(",")}}`;
 }
 
+/** The vendor's address exactly as QuickBooks holds it, for binding an address acceptance. */
+export function vendorAddressSnapshot(v: ProviderVendor): string {
+  return canonicalJson({ billAddr: v.billAddr ?? null, addressText: v.addressText ?? null });
+}
+
 /** A saved vendor decision still applies only to the payee name and address it was made for. */
 export function decisionFits(decision: VendorDecision, draft: PayoutDraft): boolean {
   return sameText(decision.payeeName, draft.payeeName) && sameAddress(decision.mailingAddress, draft.mailingAddress);
@@ -330,7 +335,8 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
   };
 
   const vendors = (await provider.findVendorsByDisplayName(draft.payeeName)).filter(v => v.active);
-  const decision = vendors.length === 0 ? opts.vendorDecision ?? null : null;
+  const addressAcceptance = opts.vendorDecision?.kind === "accept_draft_address" ? opts.vendorDecision : null;
+  const decision = vendors.length === 0 && !addressAcceptance ? opts.vendorDecision ?? null : null;
   const fits = !!decision && decisionFits(decision, draft);
   if (decision && !fits) {
     out.holds.push(hold("vendor_choice_stale", "The payee name or mailing address changed after an admin chose the vendor. Choose the vendor again."));
@@ -359,9 +365,19 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
     out.vendorPlan = { kind: "unavailable", reason: "Ambiguous vendor" };
   } else if (vendors.length === 1) {
     const v = vendors[0];
-    if (!vendorMatches(v, draft)) {
-      const nameDiffers = !sameText(v.printOnCheckName ?? v.displayName, draft.printOnCheckName);
-      const addrDiffers = !sameMailingAddress(draft.mailingAddress, v);
+    const nameDiffers = !sameText(v.printOnCheckName ?? v.displayName, draft.printOnCheckName);
+    const addrDiffers = !sameMailingAddress(draft.mailingAddress, v);
+    // Admin accepted the draft's address for this check only (payee name and printed name agree).
+    const accepted = !!addressAcceptance && addressAcceptance.vendorId === v.id && decisionFits(addressAcceptance, draft)
+      && sameText(v.displayName, draft.payeeName) && !nameDiffers && addrDiffers
+      && addressAcceptance.vendorAddressText === vendorAddressSnapshot(v);
+    if (addressAcceptance && !accepted && addrDiffers && !nameDiffers) {
+      out.holds.push(hold("vendor_choice_stale", "The payee, the draft address, or the vendor's address in QuickBooks changed after an admin accepted the draft address. Accept it again or choose another option."));
+    }
+    if (accepted) {
+      out.vendorPlan = { kind: "reuse", vendorId: v.id, displayName: v.displayName };
+      await reuseChecks(v.id);
+    } else if (!vendorMatches(v, draft)) {
       const what = nameDiffers && addrDiffers ? "printed name and mailing address" : nameDiffers ? "printed name" : "mailing address";
       out.holds.push(hold("vendor_mismatch", `${provider.mode === "production" ? "QuickBooks" : "Sandbox"} vendor "${v.displayName}" has a different ${what} than the draft. Use the vendor's details on this check, or fix the vendor in ${provider.mode === "production" ? "QuickBooks" : "the sandbox"} and re-stage.`,
         { id: v.id, displayName: v.displayName, printOnCheckName: v.printOnCheckName ?? v.displayName, billAddr: v.billAddr, addressText: v.addressText ?? null, nameDiffers, addrDiffers }));

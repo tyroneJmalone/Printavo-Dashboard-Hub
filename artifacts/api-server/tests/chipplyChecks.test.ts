@@ -1187,3 +1187,35 @@ test("reconcile finds a check QuickBooks dated the evening before the UTC approv
   assert.equal(r.state, "check_created");
   assert.equal(provider.creates.check, 1);
 });
+
+test("vendor with matching payee but no/different address: admin can keep the draft address for this check only", async () => {
+  const env = setup();
+  const d = buildDraft(cand("syn-1001"), ACCOUNTS).draft!;
+  env.provider.vendors.push({ id: "9", displayName: d.payeeName, printOnCheckName: d.printOnCheckName, billAddr: null as any, active: true });
+  const s = await env.svc.stage("syn-1001", "admin");
+  const mh = s.holds.find(h => h.code === "vendor_mismatch");
+  assert.equal(mh?.vendor?.nameDiffers, false); assert.equal(mh?.vendor?.addrDiffers, true);
+  await assert.rejects(env.svc.chooseVendor("syn-1001", { choice: "accept_draft_address", vendorId: "9", expectedHash: s.draftHash }, "admin"), /reason/);
+  await assert.rejects(env.svc.chooseVendor("syn-1001", { choice: "accept_draft_address", vendorId: "10", reason: "wrong vendor", expectedHash: s.draftHash }, "admin"), /no vendor address difference/);
+  const ok = await env.svc.chooseVendor("syn-1001", { choice: "accept_draft_address", vendorId: "9", reason: "Payee matches; use Chipply address", expectedHash: s.draftHash }, "admin");
+  assert.equal(ok.state, "draft", JSON.stringify(ok.holds)); assert.deepEqual(ok.holds, []);
+  assert.deepEqual(ok.vendorPlan, { kind: "reuse", vendorId: "9", displayName: d.payeeName });
+  await env.svc.approve("syn-1001", ok.draftHash!, "admin");
+  const done = await env.svc.createCheck("syn-1001", ok.draftHash!, "admin");
+  assert.equal(done.state, "check_created"); assert.equal(env.provider.creates.vendor, 0, "the vendor profile is not changed or created");
+
+  // The acceptance goes stale if the vendor's address in QuickBooks changes afterwards.
+  const env2 = setup();
+  env2.provider.vendors.push({ id: "9", displayName: d.payeeName, printOnCheckName: d.printOnCheckName, billAddr: null as any, active: true });
+  const s2 = await env2.svc.stage("syn-1001", "admin");
+  await env2.svc.chooseVendor("syn-1001", { choice: "accept_draft_address", vendorId: "9", reason: "okay fine", expectedHash: s2.draftHash }, "admin");
+  env2.provider.vendors[0].billAddr = { line1: "1 Other St", line2: null, city: "Nashua", state: "NH", postalCode: "03060" };
+  const re = await env2.svc.stage("syn-1001", "admin");
+  assert.ok(re.holds.some(h => h.code === "vendor_choice_stale")); assert.ok(re.holds.some(h => h.code === "vendor_mismatch"));
+
+  // Not offered when the printed name also differs.
+  const env3 = setup();
+  env3.provider.vendors.push({ id: "9", displayName: d.payeeName, printOnCheckName: "Someone Else", billAddr: null as any, active: true });
+  const s3 = await env3.svc.stage("syn-1001", "admin");
+  await assert.rejects(env3.svc.chooseVendor("syn-1001", { choice: "accept_draft_address", vendorId: "9", reason: "try", expectedHash: s3.draftHash }, "admin"), /printed name differs/);
+});

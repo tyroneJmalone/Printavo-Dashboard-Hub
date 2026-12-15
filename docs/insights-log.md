@@ -6,6 +6,13 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 14 — Keeping the draft's address when the QuickBooks vendor has none
+- **Situation:** Hollis Brookline Baseball's check was held as "Needs Attention". The QuickBooks vendor has the right payee name but no address on file, while the draft carries the address from the Chipply Account Summary.
+- **Tyler's request:** accept the draft address without changing the vendor's profile. QuickBooks lets each check carry its own mailing address, as long as the payee is the right vendor.
+- **Built:** a new first option in "Resolve the vendor difference", **Keep the draft's address**. It appears only when the payee and printed name already match the vendor and the address alone differs (or is missing). It is an admin choice and needs a short reason. It clears the hold, and approval is still required. The check is written to the existing vendor, with the draft address as its mailing address. The vendor profile in QuickBooks is not touched, and no new vendor is created.
+- **Safeguards:** the choice is tied to the payee, the draft address and the vendor's address as they were when accepted. If any of them changes, the hold returns and the choice must be made again. After the check is created, the Hub reads it back and confirms the address QuickBooks saved matches the draft; if not, the check is flagged for manual review. The choice can be undone until the check is created.
+- **Also on Dec 14:** the automatic Account Summary download works live (arrow menu → Generate PDF).
+
 ### Dec 14 — First live Chipply download stopped at the Export button
 - **What happened:** Tyler's first live run for GCCSA worked all the way to Chipply's Data Export page for Sales ID 643571, including the search, opening the store, and clicking the Data Export menu. It then stopped with "no control": the Hub saw no visible buttons at all on that page, so nothing was clicked.
 - **Likely causes:** Chipply was still filling the page (the Hub looked once, about 3 seconds after the page opened), or the page content sits inside an embedded frame or a component the Hub was not reading.

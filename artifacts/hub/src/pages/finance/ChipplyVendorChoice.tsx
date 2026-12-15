@@ -7,25 +7,19 @@ import { useToast } from "@/hooks/use-toast";
 import { Link2, Loader2, Plus, Undo2 } from "lucide-react";
 import { addressLines, CHECKS_BASE, CHECKS_KEY, when, type Review } from "./chipplyCheckTypes";
 
-type Choice = { choice: "link"; vendorId: string } | { choice: "create_new" } | { choice: "clear" };
+type Choice = { choice: "link"; vendorId: string } | { choice: "create_new" } | { choice: "clear" } | { choice: "accept_draft_address"; vendorId: string };
 
-/**
- * Possible existing vendors: active QuickBooks vendors at the payee's exact mailing
- * address whose name differs. The Hub never picks one; an admin chooses with a
- * reason. Nothing in QuickBooks is changed by choosing.
- */
-export function VendorChoicePanel({ review, qbLabel, canChoose }: { review: Review; qbLabel: string; canChoose: boolean }) {
+/** Saves a vendor choice for the draft on screen (bound to its hash); approval is needed again. */
+export function useVendorChoice(review: Review, onDone?: () => void) {
   const cache = useQueryClient();
   const { toast } = useToast();
-  const [picking, setPicking] = useState<Choice | null>(null);
-  const [reason, setReason] = useState("");
-  const decide = useMutation({
+  return useMutation({
     mutationFn: (body: Choice & { reason?: string }) => customFetch<Review>(`${CHECKS_BASE}/${review.storeId}/vendor_choice`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, expectedHash: review.draftHash }),
     }),
     onSuccess: () => {
       toast({ title: "Vendor choice saved", description: "Approval is needed again. Nothing was changed in QuickBooks." });
-      setPicking(null); setReason(""); cache.invalidateQueries({ queryKey: CHECKS_KEY });
+      onDone?.(); cache.invalidateQueries({ queryKey: CHECKS_KEY });
     },
     onError: (e: unknown) => {
       const body = (e as { data?: { error?: string } })?.data;
@@ -33,8 +27,40 @@ export function VendorChoicePanel({ review, qbLabel, canChoose }: { review: Revi
       cache.invalidateQueries({ queryKey: CHECKS_KEY });
     },
   });
+}
+
+/** Shown after an admin accepted the draft's address for an existing vendor (this check only). */
+export function AddressAcceptancePanel({ review, qbLabel, canChoose }: { review: Review; qbLabel: string; canChoose: boolean }) {
+  const decide = useVendorChoice(review);
+  const d = review.vendorDecision;
+  if (d?.kind !== "accept_draft_address") return null;
+  const locked = !!review.check || ["check_created", "uncertain"].includes(review.state);
+  return (
+    <div className="rounded-lg border border-sky-500/30 bg-sky-500/5 px-3 py-3 space-y-1 text-sm" data-testid="panel-address-acceptance">
+      <p><span className="font-semibold text-white">Using {qbLabel} vendor “{d.displayName}” with the draft's address</span> — this check is mailed to:</p>
+      <div className="text-slate-200 pl-2">{addressLines(d.mailingAddress).map((l, i) => <div key={i}>{l}</div>)}</div>
+      <p className="text-xs text-slate-400">The vendor's profile in {qbLabel} is not changed. Reason: {d.reason} · {d.by} · {when(d.at)}</p>
+      {canChoose && !locked && (
+        <Button size="sm" variant="ghost" disabled={decide.isPending} onClick={() => decide.mutate({ choice: "clear" })}
+          className="text-slate-400 hover:text-white h-7 px-2" data-testid="button-clear-address-acceptance">
+          <Undo2 size={13} className="mr-1" /> Undo
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Possible existing vendors: active QuickBooks vendors at the payee's exact mailing
+ * address whose name differs. The Hub never picks one; an admin chooses with a
+ * reason. Nothing in QuickBooks is changed by choosing.
+ */
+export function VendorChoicePanel({ review, qbLabel, canChoose }: { review: Review; qbLabel: string; canChoose: boolean }) {
+  const [picking, setPicking] = useState<Choice | null>(null);
+  const [reason, setReason] = useState("");
+  const decide = useVendorChoice(review, () => { setPicking(null); setReason(""); });
   const candidates = review.vendorCandidates ?? [];
-  const decision = review.vendorDecision ?? null;
+  const decision = review.vendorDecision?.kind === "accept_draft_address" ? null : review.vendorDecision ?? null;
   const locked = !!review.vendor || !!review.check || ["vendor_created", "check_created", "uncertain"].includes(review.state);
   const nearMisses = review.vendorNearMisses ?? [];
   if (!candidates.length && !decision && !nearMisses.length) return null;

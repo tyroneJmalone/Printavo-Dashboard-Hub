@@ -32,7 +32,8 @@ export type VendorCandidate = { id: string; displayName: string; companyName: st
 export type VendorNearMiss = { id: string; displayName: string; addressText: string; reasons: string[] };
 export type VendorDecision =
   | { kind: "link"; vendorId: string; displayName: string; printOnCheckName: string; payeeName: string; mailingAddress: Address; reason: string; by: string; at: string }
-  | { kind: "create_new"; candidateIds: string[]; payeeName: string; mailingAddress: Address; reason: string; by: string; at: string };
+  | { kind: "create_new"; candidateIds: string[]; payeeName: string; mailingAddress: Address; reason: string; by: string; at: string }
+  | { kind: "accept_draft_address"; vendorId: string; displayName: string; vendorAddressText: string; payeeName: string; mailingAddress: Address; reason: string; by: string; at: string };
 export type Confirmation = {
   id: string; stage: "vendor" | "check"; expiresAt: string;
   summary: { companyName: string; payeeName: string; printOnCheckName: string; amount: string; bankAccountName: string; expenseAccountName: string;

@@ -10,7 +10,7 @@ import {
   type Action, type Draft, type Review,
 } from "./chipplyCheckTypes";
 import { StatusPill, type WeekRow } from "./ChipplyChecksThisWeek";
-import { VendorChoicePanel } from "./ChipplyVendorChoice";
+import { AddressAcceptancePanel, VendorChoicePanel } from "./ChipplyVendorChoice";
 import { VendorMismatchPanel } from "./ChipplyVendorMismatch";
 import { day } from "./ChipplyCheckWeeklyCycle";
 
@@ -102,7 +102,8 @@ function DrawerBody({ row, isProd, canWrite, staging, onStage, onAction }: {
             </div>
           )}
 
-          {review.draft && <VendorMismatchPanel review={review} draft={review.draft} isProd={isProd} canEdit={canEdit} />}
+          {review.draft && <VendorMismatchPanel review={review} draft={review.draft} isProd={isProd} canEdit={canEdit} canChoose={canWrite} />}
+          <AddressAcceptancePanel review={review} qbLabel={qbLabel === "sandbox" ? "sandbox" : "QuickBooks"} canChoose={canWrite} />
 
           <VendorChoicePanel review={review} qbLabel={qbLabel === "sandbox" ? "sandbox" : "QuickBooks"} canChoose={canWrite} />
 
