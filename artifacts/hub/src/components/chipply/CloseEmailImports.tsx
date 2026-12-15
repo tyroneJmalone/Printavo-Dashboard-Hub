@@ -29,6 +29,7 @@ const OUTCOME_LABEL: Record<string, string> = {
   no_sales_id: "Needs review: no Sales ID",
   multiple_sales_ids: "Needs review: several Sales IDs",
   not_from_chipply: "Skipped: not sent by Chipply",
+  manual_fetch: "Fetched from store page",
   unreadable: "Needs review: unreadable",
 };
 const NEEDS_REVIEW = new Set(["no_sales_id", "multiple_sales_ids", "unreadable"]);
@@ -44,8 +45,13 @@ export function CloseEmailImports() {
   const [message, setMessage] = useState<string | null>(null);
   const q = useQuery({ queryKey: ["chipply-close-email-imports"], queryFn: () => apiFetch<{ status: Status; imports: ImportRow[] }>("/chipply/close-email-imports") });
   const run = useMutation({
-    mutationFn: () => apiFetch<{ summary: RunSummary }>("/chipply/close-email-imports/run", { method: "POST" }),
+    mutationFn: () => apiFetch<{ summary: RunSummary | null; running?: boolean }>("/chipply/close-email-imports/run", { method: "POST" }),
     onSuccess: ({ summary }) => {
+      if (!summary) {
+        setMessage("Still searching Missive (the first search of every inbox takes a few minutes). Refresh this page shortly to see the results.");
+        qc.invalidateQueries({ queryKey: ["chipply-close-email-imports"] });
+        return;
+      }
       const n = summary.created.length;
       const u = summary.updated.length;
       const parts = [
@@ -89,7 +95,9 @@ export function CloseEmailImports() {
       {open && (
         <div className="space-y-2 pt-1">
           <p className="text-xs text-slate-400">
-            Reads Chipply "Web Store Closed" emails labeled Merch Payouts in Missive (delivered Oct 1, 2026 or later). A store is
+            Reads Chipply "Web Store Closed" emails in Missive (delivered Oct 1, 2026 or later): those labeled Merch Payouts and also
+            any in other inboxes the connected Missive account can see, so untagged emails are not missed. Only emails sent by
+            chipply.com are used. A store is
             created only from the exact Sales ID in the email's Chipply link, never by name. Stores already in the Hub are left
             unchanged; a store created here is refreshed from a newer close email only until someone edits it or imports its Sales
             Report. The email's fundraising figure is not a payout; checks still need the Sales Report.

@@ -124,3 +124,33 @@ test("a store staff entered is never changed", async () => {
   assert.equal(f.created.length, 0);
   assert.equal(s.outcomes.already_in_hub, 2);
 });
+
+test("run also searches every inbox for untagged close emails and remembers how far it got", async () => {
+  const sec = (iso: string) => Math.floor(new Date(iso).getTime() / 1000);
+  const calls: string[] = [];
+  const created: string[] = [];
+  let completed: Date | null = null;
+  const deps: RunDeps = {
+    start: new Date("2026-10-01T04:00:00Z"),
+    async get<T>(path: string): Promise<T> {
+      calls.push(path);
+      if (path.startsWith("/v1/conversations?") && path.includes("shared_label=")) return { conversations: [] } as T;
+      if (path.startsWith("/v1/conversations?all=true")) return { conversations: [
+        { id: "u1", latest_message_subject: "ASD Winter 2026 - Web Store Closed", last_activity_at: sec("2026-11-30T05:00:00Z") },
+        { id: "u2", latest_message_subject: "Re: invoice", last_activity_at: sec("2026-11-29T05:00:00Z") },
+      ] } as T;
+      if (path.includes("/u1/messages")) return { messages: [{ id: "mu1", subject: "ASD Winter 2026 - Web Store Closed", delivered_at: sec("2026-11-30T05:00:00Z"), from_field: { address: "reply@chipply.com" } }] } as T;
+      if (path.includes("/v1/messages/mu1")) return { messages: { id: "mu1", body: body("690734") } } as T;
+      throw new Error(`unexpected ${path}`);
+    },
+    async processedIds() { return new Set(); },
+    async record() {},
+    async applyStore(_e, d) { created.push(d.eventId); return { result: "created" as const, storeId: "s" }; },
+    allMailbox: { async completedThrough() { return completed; }, async markCompleted(at) { completed = at; } },
+  };
+  const s = await runCloseEmailImport(deps);
+  assert.deepEqual(created, ["690734"]);
+  assert.equal(s.allMailboxSearched, true);
+  assert.ok(completed, "a finished all-inbox search is remembered");
+  assert.ok(!calls.some((p) => p.includes("/u2/")), "non-close conversations are never opened");
+});

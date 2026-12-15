@@ -6,7 +6,8 @@ import { parseChipplyEmail } from "./parseEmail";
  * Automatic Sales → Chipply Stores creation from Chipply "Web Store Closed"
  * emails (Tyler, 2026-12-11).
  *
- * Source: Missive conversations carrying the organization label
+ * Source: Missive conversations carrying the organization label (and, since
+ * 2026-12-15, every conversation the Missive account can see — see step 1)
  * "Merch Payouts", read with GET requests only through the shared, paced
  * Missive client. Each close email's "View in your browser" link points at
  * mintprintworks.chipply.com with the store's Sales ID (SID=643571). That
@@ -38,6 +39,11 @@ const CLOSE_SUBJECT_RE = /[-–—]\s*Web\s*Store\s*Closed\s*$/i;
 const SALES_ID_RE = /^\d{5,7}$/;
 const PAGE_LIMIT = 50;
 const MAX_PAGES = 20;
+/** The first all-mailbox scan reads about 135 pages for Oct–Dec 2026; later scans only the newest few. */
+const MAX_ALL_PAGES = 400;
+/** Later all-mailbox scans re-read this much before the last completed scan. */
+const ALL_SCAN_OVERLAP_MS = 2 * 24 * 3600 * 1000;
+export const ALL_SCAN_SETTING_KEY = "chipply_close_email_all_scan";
 
 export type ImportOutcome =
   | "created"
@@ -182,6 +188,8 @@ export interface RunDeps {
    */
   applyStore: (email: Pick<CloseEmail, "messageId" | "conversationId" | "subject" | "deliveredAt">, draft: StoreDraft) => Promise<{ result: "created" | "updated_from_newer_email" | "already_in_hub"; storeId: string | null }>;
   start?: Date;
+  /** Also search every conversation the Missive account can see, not only the label. */
+  allMailbox?: { completedThrough: () => Promise<Date | null>; markCompleted: (at: Date) => Promise<void> };
 }
 
 export interface RunSummary {
@@ -190,6 +198,7 @@ export interface RunSummary {
   created: Array<{ salesId: string; storeName: string; storeId: string }>;
   updated: Array<{ salesId: string; storeName: string; storeId: string }>;
   outcomes: Record<string, number>;
+  allMailboxSearched?: boolean;
 }
 
 export async function runCloseEmailImport(deps: RunDeps): Promise<RunSummary> {
@@ -197,25 +206,43 @@ export async function runCloseEmailImport(deps: RunDeps): Promise<RunSummary> {
   const summary: RunSummary = { conversationsChecked: 0, messagesExamined: 0, created: [], updated: [], outcomes: {} };
   const bump = (o: string) => { summary.outcomes[o] = (summary.outcomes[o] ?? 0) + 1; };
 
-  // 1) Labeled conversations, newest activity first, back to the start date.
+  // 1) Close-email conversations, newest activity first. Two sources (Tyler, 2026-12-15:
+  //    "so that we don't miss anything that wasn't tagged"):
+  //    a) the Merch Payouts label, back to the start date (small);
+  //    b) every conversation the Missive account can see ("All"), back to just before the
+  //       last completed all-mailbox scan (the first scan goes back to the start date).
+  //    The label/subject only choose which conversations to open; the sender, the exact
+  //    Sales ID and the subject of each message still decide.
   const conversations: Array<{ id: string; subject: string }> = [];
-  let until: number | undefined;
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const qs = `shared_label=${MERCH_PAYOUTS_LABEL.id}&limit=${PAGE_LIMIT}${until !== undefined ? `&until=${until}` : ""}`;
-    const items = arr((await deps.get<Json>(`/v1/conversations?${qs}`)).conversations);
-    if (items.length === 0) break;
-    let oldest: number | undefined;
-    for (const c of items) {
-      const last = Number(c.last_activity_at);
-      if (Number.isFinite(last)) oldest = oldest === undefined ? last : Math.min(oldest, last);
-      const subject = str(c.latest_message_subject ?? c.subject);
-      const id = str(c.id);
-      const tooOld = Number.isFinite(last) && last * 1000 < start.getTime();
-      if (id && !tooOld && CLOSE_SUBJECT_RE.test(subject) && !conversations.some((x) => x.id === id)) conversations.push({ id, subject });
+  const listInto = async (filter: string, stopAt: Date): Promise<boolean> => {
+    let until: number | undefined;
+    for (let page = 0; page < (filter.startsWith("all") ? MAX_ALL_PAGES : MAX_PAGES); page++) {
+      const qs = `${filter}&limit=${PAGE_LIMIT}${until !== undefined ? `&until=${until}` : ""}`;
+      const items = arr((await deps.get<Json>(`/v1/conversations?${qs}`)).conversations);
+      if (items.length === 0) return true;
+      let oldest: number | undefined;
+      for (const c of items) {
+        const last = Number(c.last_activity_at);
+        if (Number.isFinite(last)) oldest = oldest === undefined ? last : Math.min(oldest, last);
+        const subject = str(c.latest_message_subject ?? c.subject);
+        const id = str(c.id);
+        const tooOld = Number.isFinite(last) && last * 1000 < start.getTime();
+        if (id && !tooOld && CLOSE_SUBJECT_RE.test(subject) && !conversations.some((x) => x.id === id)) conversations.push({ id, subject });
+      }
+      if (items.length < PAGE_LIMIT || oldest === undefined || oldest * 1000 < stopAt.getTime()) return true;
+      if (until !== undefined && oldest >= until) return true; // no progress
+      until = oldest;
     }
-    if (items.length < PAGE_LIMIT || oldest === undefined || oldest * 1000 < start.getTime()) break;
-    if (until !== undefined && oldest >= until) break; // no progress
-    until = oldest;
+    return false; // page cap reached before stopAt
+  };
+  await listInto(`shared_label=${MERCH_PAYOUTS_LABEL.id}`, start);
+  if (deps.allMailbox) {
+    const scanStartedAt = new Date();
+    const last = await deps.allMailbox.completedThrough();
+    const stopAt = last ? new Date(Math.max(start.getTime(), last.getTime() - ALL_SCAN_OVERLAP_MS)) : start;
+    const complete = await listInto("all=true", stopAt);
+    summary.allMailboxSearched = true;
+    if (complete) await deps.allMailbox.markCompleted(scanStartedAt);
   }
 
   // 2) Message headers for every conversation, then bodies oldest-first, so a
@@ -294,6 +321,19 @@ export const pgRunDeps: Omit<RunDeps, "start"> = {
     return new Set(rows.map((r) => r.message_id));
   },
   record: (email, r) => pgRecord(pool, email, r),
+  allMailbox: {
+    async completedThrough() {
+      const { rows } = await pool.query<{ at: string | null }>("SELECT value->>'completedThrough' AS at FROM app_settings WHERE key = $1", [ALL_SCAN_SETTING_KEY]);
+      const at = rows[0]?.at ? new Date(rows[0].at) : null;
+      return at && !Number.isNaN(at.getTime()) ? at : null;
+    },
+    async markCompleted(at) {
+      await pool.query(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2::jsonb, now())
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+        [ALL_SCAN_SETTING_KEY, JSON.stringify({ completedThrough: at.toISOString() })]);
+    },
+  },
   async applyStore(email, d) {
     const client = await pool.connect();
     try {

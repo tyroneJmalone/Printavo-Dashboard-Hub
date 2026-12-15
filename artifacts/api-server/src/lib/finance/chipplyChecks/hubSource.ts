@@ -98,24 +98,14 @@ export function parseMailTo(v: string | undefined): Address | null {
 }
 
 /**
- * Automatic "Complete": every row of the current Data Export shows Status "Complete" (and
- * Production Status "Complete" when that column exists), and the Account Summary was printed on
- * or after the store's close date. Anything unknown holds; nothing is assumed complete.
+ * Automatic "Complete": the Account Summary was printed on or after the store's close date.
+ * Order statuses in the Data Export are NOT required to be "Complete" (Tyler, 2026-12-15):
+ * the one-week wait after the store closes (weekly cycle) is the safeguard for a store
+ * being reopened or extended, so open or unshipped orders never hold a check.
+ * A missing printed or close date still holds; nothing is assumed.
  */
 function completionFromFiles(row: HubStoreRow, as: AccountSummary, holds: Hold[]): boolean {
   const before = holds.length;
-  const counts = row.de_status_counts ?? null;
-  if (!counts?.Status) {
-    holds.push({ code: "completion_status_missing", message: "This Data Export was imported before the Hub read order statuses. Upload the same Data Export file again (no new download needed)." });
-  } else {
-    for (const col of ["Status", "Production Status"]) {
-      const c = counts[col];
-      if (!c) continue;
-      const total = Object.values(c).reduce((a, b) => a + b, 0);
-      const open = total - (c.Complete ?? 0);
-      if (open > 0) holds.push({ code: "completion_orders_open", message: `${open} of ${total} Data Export rows do not show ${col} “Complete” yet. Download a fresh Data Export once every order is Complete.` });
-    }
-  }
   const printed = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(as.printedAt ?? "");
   const printedIso = printed ? `${printed[3]}-${printed[1].padStart(2, "0")}-${printed[2].padStart(2, "0")}` : null;
   const closed = isoDate(row.closed_at);

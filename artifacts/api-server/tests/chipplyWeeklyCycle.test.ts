@@ -10,12 +10,12 @@ import type { CycleCandidate } from "../src/lib/finance/chipplyChecks/service";
 const addr = { line1: "1 Main St", line2: null, city: "Concord", state: "NH", postalCode: "03301" };
 function cand(over: Partial<CycleCandidate> = {}): CycleCandidate {
   return {
-    storeId: "s1", eventId: "123456", storeName: "Spring Spirit Wear", organizationName: "Concord PTO", closedAt: "2026-12-03",
+    storeId: "s1", eventId: "123456", storeName: "Spring Spirit Wear", organizationName: "Concord PTO", closedAt: "2026-12-08",
     amount: "250.00", payeeName: "Concord PTO", printOnCheckName: "Concord PTO", mailingAddress: addr,
     holds: [], checkId: null, writeInProgress: false, reviewState: null, ...over,
   };
 }
-const email = (id = "m1", count = 1): LatestEmail => ({ messageId: id, deliveredAt: "2026-12-03T15:00:00Z", count });
+const email = (id = "m1", count = 1, deliveredAt = "2026-12-08T15:00:00Z"): LatestEmail => ({ messageId: id, deliveredAt, count });
 
 // ── Schedule ─────────────────────────────────────────────────────────
 
@@ -50,10 +50,11 @@ test("next scheduled day", () => {
 
 // ── Week transitions ─────────────────────────────────────────────────
 
-test("week 1 pending, week 2 final, then stays final", () => {
+test("pending until a week after the store closed, then final, then stays final", () => {
   const w1 = decideStore(null, cand(), email(), "2026-12-09");
   assert.equal(w1.group, "pending");
-  assert.equal(w1.entry.finalOn, "2026-12-16");
+  assert.equal(w1.next!.intakeCycle, "2026-12-08", "the week counts from the close date");
+  assert.equal(w1.entry.finalOn, "2026-12-15");
   const w2 = decideStore(w1.next, cand(), email(), "2026-12-16");
   assert.equal(w2.group, "final");
   assert.equal(w2.next!.finalizedCycle, "2026-12-16");
@@ -65,7 +66,7 @@ test("a manual run mid-week does not shorten the pause", () => {
   const w1 = decideStore(null, cand(), email(), "2026-12-09");
   const mid = decideStore(w1.next, cand(), email(), "2026-12-12");
   assert.equal(mid.group, "pending");
-  assert.equal(mid.next!.intakeCycle, "2026-12-09");
+  assert.equal(mid.next!.intakeCycle, "2026-12-08");
 });
 
 test("held for error with plain reasons; clearing the hold starts a new pause", () => {
@@ -73,10 +74,24 @@ test("held for error with plain reasons; clearing the hold starts a new pause", 
   const h = decideStore(null, cand({ holds }), email(), "2026-12-09");
   assert.equal(h.group, "held");
   assert.deepEqual(h.entry.reasons, ["The payee name is missing."]);
-  const c = decideStore(h.next, cand(), email(), "2026-12-16");
+  const c = decideStore(h.next, cand(), email(), "2026-12-12");
   assert.equal(c.group, "pending");
   assert.equal(c.entry.restartReason, "Hold cleared");
-  assert.equal(c.next!.intakeCycle, "2026-12-16");
+  assert.equal(c.next!.intakeCycle, "2026-12-08", "clearing a hold does not restart the week after close");
+  const late = decideStore(h.next, cand(), email(), "2026-12-16");
+  assert.equal(late.group, "final", "a hold cleared after the week has passed goes straight to final");
+});
+
+test("a store first seen more than a week after it closed is final right away; open orders are not a reason to wait", () => {
+  const d = decideStore(null, cand({ closedAt: "2026-11-20" }), email("m1", 1, "2026-11-20T15:00:00Z"), "2026-12-09");
+  assert.equal(d.group, "final");
+  assert.equal(d.next!.finalizedCycle, "2026-12-09");
+});
+
+test("a reopened store waits a week from its newest close email", () => {
+  const d = decideStore(null, cand({ closedAt: "2026-11-20" }), email("m2", 2, "2026-12-05T15:00:00Z"), "2026-12-09");
+  assert.equal(d.group, "pending");
+  assert.equal(d.entry.finalOn, "2026-12-12");
 });
 
 test("account configuration is a notice, not a per-store hold", () => {
@@ -90,12 +105,12 @@ test("account configuration is a notice, not a per-store hold", () => {
 
 test("reopened store (newer close email) restarts the pause", () => {
   const w1 = decideStore(null, cand(), email("m1"), "2026-12-09");
-  const w2 = decideStore(w1.next, cand(), email("m2", 2), "2026-12-16");
+  const w2 = decideStore(w1.next, cand(), email("m2", 2, "2026-12-14T15:00:00Z"), "2026-12-16");
   assert.equal(w2.group, "pending");
   assert.match(w2.entry.restartReason!, /Reopened/);
   assert.equal(w2.entry.reopened, true);
   assert.equal(w2.next!.restarts, 1);
-  assert.equal(w2.next!.intakeCycle, "2026-12-16");
+  assert.equal(w2.next!.intakeCycle, "2026-12-14", "the week restarts from the newer close email");
 });
 
 test("changed amount or payee restarts the pause, even after final", () => {
@@ -114,7 +129,7 @@ test("a store with a check or a write in progress is reported, never moved", () 
   const busy = decideStore(w1.next, cand({ writeInProgress: true }), email(), "2026-12-16");
   assert.equal(busy.group, "notMoved");
   assert.equal(busy.next!.state, "pending");
-  assert.equal(busy.next!.intakeCycle, "2026-12-09");
+  assert.equal(busy.next!.intakeCycle, "2026-12-08");
   const done = decideStore(w1.next, cand({ checkId: "991" }), email(), "2026-12-16");
   assert.equal(done.group, "notMoved");
   assert.equal(done.next!.state, "completed");
@@ -138,7 +153,7 @@ test("email: three sections, required columns, draft wording, no internal notes 
   assert.equal(m.to, "info@mintprintworks.com");
   assert.ok(!("cc" in m) && !("bcc" in m));
   for (const s of ["HELD FOR ERROR (1)", "PENDING 1-WEEK PAUSE (1)", "FINAL — READY FOR APPROVAL (0)"]) assert.ok(m.text.includes(s), s);
-  assert.match(m.text, /Spring Spirit Wear \(#123456\) \| Organization: Concord PTO \| Closed: Dec 3, 2026 \| Payee: Concord PTO \| Draft amount: \$250\.00/);
+  assert.match(m.text, /Spring Spirit Wear \(#123456\) \| Organization: Concord PTO \| Closed: Dec 8, 2026 \| Payee: Concord PTO \| Draft amount: \$250\.00/);
   assert.match(m.text, /Reason: Reason here\./);
   assert.match(m.text, /draft amounts/);
   assert.doesNotMatch(m.text, /paid amount|amount paid|was paid|paid on/i);
@@ -183,7 +198,7 @@ test("runs once per day; a repeat run is refused and sends nothing", async () =>
   await assert.rejects(runCycle(deps, { cycleDate: "2026-12-09", trigger: "manual", by: "a", allowRetryFailed: true }),
     (e: unknown) => e instanceof CycleError && e.code === "already_ran");
   assert.equal(sent.length, 1);
-  assert.equal(states.get("s1")!.intakeCycle, "2026-12-09");
+  assert.equal(states.get("s1")!.intakeCycle, "2026-12-08");
   await deliverCycleEmail(deps, "2026-12-09");
   assert.equal(sent.length, 1, "delivery after a claim never re-sends");
 });

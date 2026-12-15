@@ -738,7 +738,12 @@ router.post("/chipply/close-email-imports/run", async (req, res) => {
     return;
   }
   try {
-    const summary = await runCloseEmailImportOnce("manual");
+    // The first all-mailbox search can take several minutes; answer before the proxy
+    // timeout and let the run finish in the background (its result shows as "last checked").
+    const run = runCloseEmailImportOnce("manual");
+    const timer = new Promise<null>((r) => setTimeout(() => r(null), 35_000));
+    const summary = await Promise.race([run, timer]);
+    if (!summary) { run.catch(() => undefined); res.status(202).json({ summary: null, running: true, status: closeEmailImportStatus() }); return; }
     res.json({ summary, status: closeEmailImportStatus() });
   } catch (err) {
     req.log.error({ err }, "chipply close-email import run failed");

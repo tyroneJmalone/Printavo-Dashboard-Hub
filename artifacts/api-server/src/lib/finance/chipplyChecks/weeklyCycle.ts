@@ -9,11 +9,14 @@ import { CHECK_BATCH_SUMMARY_RECIPIENT } from "./batch";
  *  - Runs every Wednesday at 8 AM Eastern in the published Hub (no catch-up for
  *    a missed run, never twice on one day). Admins can preview at any time and,
  *    in development, run it by hand.
- *  - Week 1: a closed store with a complete draft enters "Pending 1-week pause".
- *    A store whose draft holds is "Held for error" with plain reasons.
- *  - Week 2 (7+ days after intake): it becomes "Final" = ready for approval,
- *    only if no newer close email arrived and its figures and payee still match
- *    what was recorded at intake. Otherwise the pause restarts.
+ *  - A closed store with a complete draft is "Pending 1-week pause" until 7 days
+ *    have passed since it closed (Tyler, 2026-12-15: counted from the close date —
+ *    the later of the store's closed date and its newest close email — not from
+ *    the run that first saw it). A store whose draft holds is "Held for error".
+ *  - It becomes "Final" = ready for approval once that week has passed, only if no
+ *    newer close email arrived and its figures and payee still match what was
+ *    recorded. A newer close email restarts the week from that email; changed
+ *    figures or payee restart it from the run day.
  *  - A store with a check, or a write in progress, is reported and never moved.
  *  - Hub-only: nothing here calls QuickBooks, approves, or creates anything.
  */
@@ -181,21 +184,35 @@ export function decideStore(prev: CycleStoreRow | null, c: CycleCandidate, email
     latestEmailId: email?.messageId ?? null,
   };
   const fp = fingerprintOf(snapshot);
-  const startPause = (event: string, reason: string | null) => {
-    base.state = "pending"; base.intakeCycle = cycleDate; base.fingerprint = fp; base.snapshot = snapshot; base.finalizedCycle = null;
-    log(event, reason ?? undefined);
-    entry.intakeCycle = cycleDate; entry.finalOn = addDays(cycleDate, PAUSE_DAYS); entry.restartReason = reason;
+  // Tyler (2026-12-15): a store can be paid once a week has passed since it closed; the week
+  // leaves time for it to be reopened or extended. The pause therefore starts on the close
+  // date — the later of the store's closed date and its newest close email (a reopened store
+  // waits a week from its newest close). Changed figures or payee restart the pause from today.
+  const latestEmailDay = email?.deliveredAt ? easternDay(new Date(email.deliveredAt)) : null;
+  const closeDay = [c.closedAt?.slice(0, 10) ?? null, latestEmailDay].filter((d): d is string => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().pop() ?? null;
+  const startPause = (event: string, reason: string | null, from: string | null) => {
+    const anchor = from && from < cycleDate ? from : cycleDate;
+    base.intakeCycle = anchor; base.fingerprint = fp; base.snapshot = snapshot; base.finalizedCycle = null;
+    log(event, [reason, anchor !== cycleDate ? `week counted from ${anchor}` : null].filter(Boolean).join(" · ") || undefined);
+    entry.intakeCycle = anchor; entry.restartReason = reason;
+    if (daysBetween(anchor, cycleDate) >= PAUSE_DAYS) {
+      base.state = "final"; base.finalizedCycle = cycleDate;
+      log("final", "Ready for approval (a week has passed since the store closed)");
+      return { next: base, group: "final" as const, entry };
+    }
+    base.state = "pending";
+    entry.finalOn = addDays(anchor, PAUSE_DAYS);
     return { next: base, group: "pending" as const, entry };
   };
   if (!prev || prev.state === "held" || prev.state === "completed" || !prev.intakeCycle || !prev.fingerprint) {
-    return startPause("intake", prev?.state === "held" ? "Hold cleared" : null);
+    return startPause("intake", prev?.state === "held" ? "Hold cleared" : null, closeDay);
   }
   if (prev.fingerprint !== fp) {
     base.restarts = prev.restarts + 1;
     const reopened = (prev.snapshot?.latestEmailId ?? null) !== snapshot.latestEmailId;
-    return startPause("restarted", reopened
-      ? "Reopened: a newer Chipply close email arrived"
-      : "The amount or payee details changed since intake");
+    return reopened
+      ? startPause("restarted", "Reopened: a newer Chipply close email arrived", latestEmailDay)
+      : startPause("restarted", "The amount or payee details changed since intake", null);
   }
   if (prev.state === "final") {
     entry.intakeCycle = prev.intakeCycle;

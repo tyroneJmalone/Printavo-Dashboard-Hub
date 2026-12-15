@@ -707,10 +707,11 @@ test("hub source: with an Account Summary, ready and Complete are automatic; Not
   assert.equal(candidateFromStore(AS_ROW, []).label, "check_ready", "no Notes lines needed");
   assert.equal(candidateFromStore({ ...AS_ROW, notes: "Check status: hold" }, []).label, null);
   assert.ok(codes({ ...AS_ROW, notes: "Check status: hold" }).includes("not_labeled"));
-  assert.ok(codes({ ...AS_ROW, notes: "Report finalized: Complete", de_status_counts: { Status: { Complete: 60, Open: 2 } } }).includes("completion_orders_open"), "Notes cannot override open orders");
-  assert.ok(codes({ ...AS_ROW, de_status_counts: { Status: { Complete: 62 }, "Production Status": { Complete: 61, New: 1 } } }).includes("completion_orders_open"));
-  const missing = codes({ ...AS_ROW, de_status_counts: null });
-  assert.ok(missing.includes("completion_status_missing")); assert.ok(!missing.includes("report_not_finalized"), "no vague duplicate hold");
+  // Tyler (2026-12-15): open or unshipped orders never hold a check; the week after close is the safeguard.
+  assert.deepEqual(codes({ ...AS_ROW, de_status_counts: { Status: { Complete: 60, Open: 2 } } }), [], "open orders do not hold");
+  assert.deepEqual(codes({ ...AS_ROW, de_status_counts: { Status: { Complete: 62 }, "Production Status": { Complete: 61, New: 1 } } }), []);
+  assert.deepEqual(codes({ ...AS_ROW, de_status_counts: null }), [], "no order statuses needed");
+  assert.equal(candidateFromStore({ ...AS_ROW, de_status_counts: { Status: { Open: 62 } } }, []).report?.status, "finalized");
   assert.ok(codes({ ...AS_ROW, closed_at: "2026-12-20" }).includes("completion_summary_before_close"));
   assert.ok(codes({ ...AS_ROW, account_summary: { ...AS_ROW.account_summary!, printedAt: null } }).includes("completion_summary_date_unknown"));
   // Older SalesReport stores keep the Notes lines.

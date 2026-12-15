@@ -7,11 +7,12 @@ const body = (sid: string, orders = 135) => `<div>ASD Fall '26 - Web Store Close
 <p>Number of Orders: ${orders}</p><p>Number of Products: 200</p><p>Total Dollars: $5,000.00</p><p>Fundraising: $841.50</p>
 <a href="https://mintprintworks.chipply.com/view-confirmation-email.html?id=1&amp;SID=${sid}&amp;key=k">View</a>`;
 
-function fakeGet(convs: Array<{ id: string; subject: string; msgs: Array<{ id: string; at: number; html: string; from?: string }> }>) {
+type Conv = { id: string; subject: string; labeled?: boolean; msgs: Array<{ id: string; at: number; html: string; from?: string }> };
+function fakeGet(convs: Conv[]) {
   const calls: string[] = [];
   const get = async <T,>(p: string): Promise<T> => {
     calls.push(p);
-    if (p.startsWith("/v1/conversations?")) return { conversations: convs.map(c => ({ id: c.id, latest_message_subject: c.subject, last_activity_at: 1790000000 })) } as T;
+    if (p.startsWith("/v1/conversations?")) return { conversations: convs.filter(c => p.includes("all=true") || c.labeled !== false).map(c => ({ id: c.id, latest_message_subject: c.subject, last_activity_at: 1790000000 })) } as T;
     const cm = p.match(/^\/v1\/conversations\/([^/]+)\/messages/);
     if (cm) return { messages: convs.find(c => c.id === cm[1])!.msgs.map(m => ({ id: m.id, subject: convs.find(c => c.id === cm[1])!.subject, delivered_at: m.at, from_field: { address: m.from ?? "reply@chipply.com" } })) } as T;
     const mm = p.match(/^\/v1\/messages\/(.+)$/);
@@ -54,4 +55,13 @@ test("conversations already tied to the Sales ID are opened even if the name dif
   const { get } = fakeGet([{ id: "known", subject: "Renamed Store - Web Store Closed", msgs: [{ id: "m", at: 1790000000, html: body("603693") }] }]);
   const r = await findStoreCloseEmail(get, { eventId: "603693", storeName: "ASD Fall '26" }, [{ messageId: "m", conversationId: "known" }]);
   assert.equal(r.found?.messageId, "m");
+});
+
+test("finds an untagged close email by searching every inbox after the label", async () => {
+  const { get, calls } = fakeGet([{ id: "u", subject: "ASD Winter 2026 - Web Store Closed", labeled: false, msgs: [{ id: "w", at: 1790000000, html: body("690734") }] }]);
+  const r = await findStoreCloseEmail(get, { eventId: "690734", storeName: "ASD Winter 2026" });
+  assert.equal(r.found?.messageId, "w");
+  assert.ok(calls.some(c => c.includes("shared_label=")) && calls.some(c => c.includes("all=true")));
+  const none = await findStoreCloseEmail(fakeGet([]).get, { eventId: "690734", storeName: "ASD Winter 2026" }, [], { deadline: Date.now() - 1 });
+  assert.equal(none.found, null, "an expired time budget stops the search without a match");
 });

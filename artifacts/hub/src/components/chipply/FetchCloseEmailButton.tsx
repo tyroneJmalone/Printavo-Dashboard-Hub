@@ -10,6 +10,7 @@ type Result = {
   email: { subject: string; deliveredAt: string } | null;
   skipped: Array<{ subject: string; deliveredAt: string | null; reason: string }>;
   conversationsChecked: number;
+  searchedAllMailboxesBackTo?: string | null;
 };
 const LABEL: Record<string, string> = {
   orgContact: "org contact", storeAdmin: "store admin", closedAt: "closed date", numOrders: "orders",
@@ -37,7 +38,7 @@ export function FetchCloseEmailButton({ storeId, hasSalesId, invalidateKeys }: {
       else toast({
         title: "No close email found", variant: "destructive",
         description: r.skipped.length ? `Close emails were found but couldn't be used: ${r.skipped[0].reason}`
-          : "No Chipply close email with this store's Sales ID was found in Missive's Merch Payouts label. Check the email is labeled, or paste it with Import store.",
+          : `No Chipply close email with this store's Sales ID was found in the Merch Payouts label${r.searchedAllMailboxesBackTo ? ` or in any inbox back to ${day(r.searchedAllMailboxesBackTo)}` : " or in any inbox"}. For an older store, add the Merch Payouts label to its close email in Missive and try again, or paste the email.`,
       });
     },
     onError: (e) => toast({ title: "Fetch failed", description: (e as { data?: { error?: string } })?.data?.error ?? "Request failed", variant: "destructive" }),

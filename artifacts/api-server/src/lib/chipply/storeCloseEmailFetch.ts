@@ -8,7 +8,9 @@ import { evaluateCloseEmail, MERCH_PAYOUTS_LABEL, type StoreDraft } from "./clos
  * details from it, instead of pasting the email by hand.
  *
  * Rules (same trust rules as the automatic import):
- *  - Only emails sent by chipply.com in the "Merch Payouts" label are read (GET only).
+ *  - Only emails sent by chipply.com are used (GET only). The "Merch Payouts" label is searched
+ *    first, then (Tyler, 2026-12-15) every inbox the Missive account can see, newest first,
+ *    within a time budget, so untagged close emails are found too.
  *  - The email must carry exactly this store's Sales ID in its chipply.com link.
  *    The subject name only narrows which conversations are opened; it never decides.
  *  - Empty store fields are filled. A filled field whose value differs is never
@@ -21,6 +23,9 @@ const CLOSE_SUBJECT_RE = /\s*[-–—]\s*Web\s*Store\s*Closed\s*$/i;
 const PAGE_LIMIT = 50;
 const MAX_PAGES = 30;
 const MAX_CONVERSATIONS = 12;
+const MAX_ALL_PAGES = 60;
+/** The store-page request must answer before the ~48 s proxy limit. */
+const SEARCH_BUDGET_MS = 30_000;
 
 type Json = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -58,50 +63,73 @@ export async function findStoreCloseEmail(
   get: <T>(path: string) => Promise<T>,
   store: { eventId: string; storeName: string },
   knownMessages: Array<{ messageId: string; conversationId: string }> = [],
-): Promise<FindResult> {
-  const convIds = new Set<string>(knownMessages.map(m => m.conversationId));
-  let until: number | undefined;
-  for (let page = 0; page < MAX_PAGES && convIds.size < MAX_CONVERSATIONS; page++) {
-    const qs = `shared_label=${MERCH_PAYOUTS_LABEL.id}&limit=${PAGE_LIMIT}${until !== undefined ? `&until=${until}` : ""}`;
-    const items = arr((await get<Json>(`/v1/conversations?${qs}`)).conversations);
-    if (!items.length) break;
-    let oldest: number | undefined;
-    for (const c of items) {
-      const last = Number(c.last_activity_at);
-      if (Number.isFinite(last)) oldest = oldest === undefined ? last : Math.min(oldest, last);
-      const id = str(c.id);
-      if (id && subjectMatchesStore(str(c.latest_message_subject ?? c.subject), store.storeName)) convIds.add(id);
-    }
-    if (items.length < PAGE_LIMIT || oldest === undefined || (until !== undefined && oldest >= until)) break;
-    until = oldest;
-  }
-
-  const candidates: Array<{ messageId: string; conversationId: string; subject: string; deliveredAt: Date; fromAddress: string }> = [];
-  for (const convId of [...convIds].slice(0, MAX_CONVERSATIONS)) {
-    const msgs = arr((await get<Json>(`/v1/conversations/${encodeURIComponent(convId)}/messages?limit=10`)).messages);
-    for (const m of msgs) {
-      const deliveredAt = epochDate(m.delivered_at ?? m.created_at);
-      const subject = str(m.subject);
-      if (!str(m.id) || !deliveredAt || !CLOSE_SUBJECT_RE.test(subject)) continue;
-      candidates.push({ messageId: str(m.id), conversationId: convId, subject, deliveredAt, fromAddress: str((m.from_field as Json | undefined)?.address) });
-    }
-  }
-  candidates.sort((a, b) => b.deliveredAt.getTime() - a.deliveredAt.getTime());
-
+  opts: { deadline?: number; allMailbox?: boolean } = {},
+): Promise<FindResult & { searchedAllMailboxesBackTo?: string | null }> {
+  const deadline = opts.deadline ?? Number.POSITIVE_INFINITY;
+  const opened = new Set<string>();
   const skipped: FindResult["skipped"] = [];
-  for (const m of candidates) {
-    const payload = await get<Json>(`/v1/messages/${encodeURIComponent(m.messageId)}`);
-    const msg = (Array.isArray(payload.messages) ? arr(payload.messages)[0] : (payload.messages as Json | undefined)) ?? {};
-    const html = str(msg.body);
-    const ev = evaluateCloseEmail({ ...m, html });
-    if (ev.outcome === "ready" && ev.salesId === store.eventId) {
-      return { found: { ...m, draft: ev.draft }, skipped, conversationsChecked: convIds.size };
+
+  /** Conversation ids from one Missive list, newest activity first, whose subject names this store. */
+  const scan = async (filter: string, maxPages: number) => {
+    const ids: string[] = [];
+    let until: number | undefined, oldestSeen: number | undefined;
+    for (let page = 0; page < maxPages && ids.length < MAX_CONVERSATIONS && Date.now() < deadline; page++) {
+      const qs = `${filter}&limit=${PAGE_LIMIT}${until !== undefined ? `&until=${until}` : ""}`;
+      const items = arr((await get<Json>(`/v1/conversations?${qs}`)).conversations);
+      if (!items.length) break;
+      let oldest: number | undefined;
+      for (const c of items) {
+        const last = Number(c.last_activity_at);
+        if (Number.isFinite(last)) oldest = oldest === undefined ? last : Math.min(oldest, last);
+        const id = str(c.id);
+        if (id && !opened.has(id) && !ids.includes(id) && subjectMatchesStore(str(c.latest_message_subject ?? c.subject), store.storeName)) ids.push(id);
+      }
+      oldestSeen = oldest;
+      if (items.length < PAGE_LIMIT || oldest === undefined || (until !== undefined && oldest >= until)) { oldestSeen = undefined; break; }
+      until = oldest;
     }
-    // Emails for a different Sales ID (another store with a similar name) are simply not this store's.
-    if (ev.salesId && ev.salesId !== store.eventId) continue;
-    skipped.push({ subject: m.subject, deliveredAt: m.deliveredAt.toISOString(), reason: ev.outcome === "ready" ? "Different Sales ID" : ev.detail });
-  }
-  return { found: null, skipped, conversationsChecked: convIds.size };
+    return { ids, oldestSeen };
+  };
+
+  /** Newest usable message for this Sales ID among these conversations. */
+  const check = async (convIds: string[]): Promise<FoundEmail | null> => {
+    const candidates: Array<{ messageId: string; conversationId: string; subject: string; deliveredAt: Date; fromAddress: string }> = [];
+    for (const convId of convIds) {
+      if (opened.has(convId) || opened.size >= MAX_CONVERSATIONS * 2) continue;
+      opened.add(convId);
+      const msgs = arr((await get<Json>(`/v1/conversations/${encodeURIComponent(convId)}/messages?limit=10`)).messages);
+      for (const m of msgs) {
+        const deliveredAt = epochDate(m.delivered_at ?? m.created_at);
+        const subject = str(m.subject);
+        if (!str(m.id) || !deliveredAt || !CLOSE_SUBJECT_RE.test(subject)) continue;
+        candidates.push({ messageId: str(m.id), conversationId: convId, subject, deliveredAt, fromAddress: str((m.from_field as Json | undefined)?.address) });
+      }
+    }
+    candidates.sort((a, b) => b.deliveredAt.getTime() - a.deliveredAt.getTime());
+    for (const m of candidates) {
+      const payload = await get<Json>(`/v1/messages/${encodeURIComponent(m.messageId)}`);
+      const msg = (Array.isArray(payload.messages) ? arr(payload.messages)[0] : (payload.messages as Json | undefined)) ?? {};
+      const ev = evaluateCloseEmail({ ...m, html: str(msg.body) });
+      if (ev.outcome === "ready" && ev.salesId === store.eventId) return { ...m, draft: ev.draft };
+      // Emails for a different Sales ID (another store with a similar name) are simply not this store's.
+      if (ev.salesId && ev.salesId !== store.eventId) continue;
+      skipped.push({ subject: m.subject, deliveredAt: m.deliveredAt.toISOString(), reason: ev.outcome === "ready" ? "Different Sales ID" : ev.detail });
+    }
+    return null;
+  };
+
+  // 1) Conversations the automatic import already tied to this Sales ID, plus the Merch Payouts label.
+  const labeled = await scan(`shared_label=${MERCH_PAYOUTS_LABEL.id}`, MAX_PAGES);
+  let found = await check([...new Set([...knownMessages.map(k => k.conversationId), ...labeled.ids])]);
+  if (found) return { found, skipped, conversationsChecked: opened.size };
+  // 2) Untagged emails: every conversation the Missive account can see, newest first, until the time budget runs out.
+  if (opts.allMailbox === false) return { found: null, skipped, conversationsChecked: opened.size };
+  const all = await scan("all=true", MAX_ALL_PAGES);
+  found = await check(all.ids);
+  return {
+    found, skipped, conversationsChecked: opened.size,
+    searchedAllMailboxesBackTo: all.oldestSeen === undefined ? null : new Date(all.oldestSeen * 1000).toISOString(),
+  };
 }
 
 const FIELDS = [
@@ -121,8 +149,8 @@ export async function fetchCloseEmailForStore(storeId: string, by: string) {
   const known = await pool.query<{ message_id: string; conversation_id: string }>(
     "SELECT message_id, conversation_id FROM chipply_close_email_imports WHERE sales_id = $1", [store.event_id]);
   const r = await findStoreCloseEmail(<T,>(path: string) => missiveGet<T>(path), { eventId: store.event_id, storeName: store.store_name },
-    known.rows.map(k => ({ messageId: k.message_id, conversationId: k.conversation_id })));
-  if (!r.found) return { outcome: "not_found" as FetchOutcome, filled: [] as string[], differing: [] as string[], email: null, skipped: r.skipped, conversationsChecked: r.conversationsChecked };
+    known.rows.map(k => ({ messageId: k.message_id, conversationId: k.conversation_id })), { deadline: Date.now() + SEARCH_BUDGET_MS });
+  if (!r.found) return { outcome: "not_found" as FetchOutcome, filled: [] as string[], differing: [] as string[], email: null, skipped: r.skipped, conversationsChecked: r.conversationsChecked, searchedAllMailboxesBackTo: r.searchedAllMailboxesBackTo ?? null };
   return applyFoundEmail(storeId, r.found, by, r);
 }
 
