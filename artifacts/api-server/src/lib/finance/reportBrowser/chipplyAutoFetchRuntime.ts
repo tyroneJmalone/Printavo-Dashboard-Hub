@@ -1,7 +1,7 @@
 import { pool } from "@workspace/db";
 import { openGlobalWebSocket } from "./browserbase";
 import { createLiveChipplyReportProvider } from "./chipplyReportLive";
-import { createChipplyAutoFetch, type AutoFetchRecord, type AutoFetchStore } from "./chipplyAutoFetch";
+import { createChipplyAutoFetch, WATCH_DAYS, type AutoFetchRecord, type AutoFetchStore, type WatchRow } from "./chipplyAutoFetch";
 import { parseAccountSummaryText, pdfText, saveAccountSummary } from "../../chipply/accountSummary";
 import { parseDataUpload } from "../../chipply/dataUpload";
 import { confirmChipplyData, previewChipplyData } from "../../chipply/dataService";
@@ -88,6 +88,33 @@ export async function weeklyDueStores(): Promise<string[]> {
   return rows.map(r => r.id);
 }
 
+/**
+ * Stores watched after their close email: a close email (any outcome tied to a Hub store)
+ * delivered in the last WATCH_DAYS days, not archived, with a valid Sales ID.
+ */
+export async function watchRows(): Promise<WatchRow[]> {
+  const { rows } = await pool.query<{ store_id: string; store_name: string; sales_id: string; last_close: Date; data_at: Date | null;
+    status_counts: WatchRow["statusCounts"]; summary_at: Date | null }>(
+    `SELECT s.id::text AS store_id, s.store_name, s.event_id AS sales_id, max(i.delivered_at) AS last_close,
+            (SELECT c.updated_at FROM chipply_data_current c WHERE c.store_id = s.id) AS data_at,
+            (SELECT d.payload->'summary'->'lineStatusCounts' FROM chipply_data_current c JOIN chipply_data_snapshots d ON d.id = c.snapshot_id
+              WHERE c.store_id = s.id) AS status_counts,
+            (SELECT max(a.created_at) FROM chipply_account_summaries a WHERE a.store_id = s.id) AS summary_at
+       FROM chipply_stores s JOIN chipply_close_email_imports i ON i.store_id = s.id
+      WHERE s.archived = false AND s.event_id ~ '^[0-9]{5,7}$' AND i.delivered_at IS NOT NULL
+        AND i.delivered_at > now() - make_interval(days => $1)
+      GROUP BY s.id ORDER BY last_close LIMIT 200`, [WATCH_DAYS]);
+  const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
+  return rows.map(r => ({ storeId: r.store_id, storeName: r.store_name, salesId: r.sales_id, lastCloseEmailAt: iso(r.last_close)!,
+    dataAt: iso(r.data_at), statusCounts: r.status_counts ?? null, summaryAt: iso(r.summary_at) }));
+}
+
+/** Close-email watch runs hourly between 7 AM and 7 PM Eastern; returns the Eastern date or null. */
+export function watchSlotDue(now: Date): string | null {
+  const p = easternParts(now);
+  return p.hour >= 7 && p.hour < 19 ? p.date : null;
+}
+
 /** Wednesday 7:00–7:14 AM Eastern: one hour before the 8 AM check cycle. No catch-up if the server was down. */
 export function autoFetchSlotDue(now: Date): string | null {
   const p = easternParts(now);
@@ -112,4 +139,20 @@ export function startChipplyAutoFetchScheduler(log: { error: (o: object, m: stri
   };
   setInterval(() => void tick(), 60_000).unref();
   void tick();
+
+  // Close-email watch: hourly (first check 5 minutes after start), skipped while the weekly run is busy.
+  let watching = false;
+  const watchTick = async () => {
+    const day = watchSlotDue(new Date());
+    if (watching || busy || !day) return;
+    watching = true;
+    try {
+      const w = await chipplyAutoFetch(env, log).runWatch(day, watchRows);
+      log.info({ day: w.day, watched: w.list.length, startedToday: w.started, skipped: w.skippedReason }, "Chipply close-email download check finished");
+    } catch (err) {
+      log.error({ kind: err instanceof Error ? err.name : typeof err }, "Chipply close-email download check failed");
+    } finally { watching = false; }
+  };
+  setTimeout(() => void watchTick(), 5 * 60_000).unref();
+  setInterval(() => void watchTick(), 60 * 60_000).unref();
 }

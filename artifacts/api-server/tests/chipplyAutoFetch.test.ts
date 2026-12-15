@@ -8,7 +8,7 @@ import {
 } from "../src/lib/finance/reportBrowser/chipplyDownloadPage";
 import type { PageRead } from "../src/lib/finance/reportBrowser/chipplyReportPage";
 import { readZipEntries } from "../src/lib/finance/reportBrowser/zipEntries";
-import { createChipplyAutoFetch, crossCheck, type AutoFetchRecord } from "../src/lib/finance/reportBrowser/chipplyAutoFetch";
+import { createChipplyAutoFetch, crossCheck, watchNeed, type AutoFetchRecord, type WatchRow } from "../src/lib/finance/reportBrowser/chipplyAutoFetch";
 import type { ReportDownloadResult } from "../src/lib/finance/reportBrowser/chipplyReportProvider";
 
 const SID = "643571";
@@ -377,4 +377,67 @@ test("account summary menu: only \"Generate PDF\" is chosen, never \"Generate CS
   assert.equal(none.d.blocked, "no-choice"); assert.deepEqual(none.clicks, []);
   const two = run(AS_URL, menu + `<span>Generate PDF</span>`, generatePdfChoiceScript(SID));
   assert.equal(two.d.blocked, "choices-ambiguous"); assert.deepEqual(two.clicks, []);
+});
+
+// ── Close-email watch ──
+const row = (o: Partial<WatchRow> = {}): WatchRow => ({ storeId: "st1", storeName: "GCCSA Fall '26", salesId: SID, lastCloseEmailAt: "2026-12-15T12:00:00.000Z",
+  dataAt: null, statusCounts: null, summaryAt: null, ...o });
+const done = { Status: { Complete: 32 }, "Production Status": { Complete: 32 } };
+
+test("watch need: missing reports, open orders and a newer close email keep a store watched", () => {
+  assert.equal(watchNeed(row(), undefined), "No Data Export yet");
+  assert.equal(watchNeed(row({ dataAt: "2026-12-15T13:00:00Z" }), undefined), "No Account Summary yet");
+  assert.equal(watchNeed(row({ dataAt: "2026-12-15T13:00:00Z", summaryAt: "2026-12-15T13:00:00Z", statusCounts: { Status: { Complete: 30, Processing: 2 } } }), undefined), "2 of 32 orders not Complete yet");
+  assert.equal(watchNeed(row({ dataAt: "2026-12-15T13:00:00Z", summaryAt: "2026-12-15T13:00:00Z", statusCounts: done }), undefined), null);
+  const reclosed = row({ dataAt: "2026-12-10T13:00:00Z", summaryAt: "2026-12-10T13:00:00Z", statusCounts: done });
+  assert.equal(watchNeed(reclosed, undefined), "Store closed again after the last download");
+  // Unchanged files after the new close email: a successful download since the email settles it.
+  assert.equal(watchNeed(reclosed, { tries: 1, lastTryAt: "2026-12-15T14:00:00Z", lastResult: "ok", lastImportedAt: "2026-12-15T14:00:00Z" }), null);
+});
+
+test("watch: downloads soon after the close email, retries about daily, capped; skipped when off", async () => {
+  const off = env();
+  const w0 = await off.svc.runWatch("2026-12-16", async () => [row()]);
+  assert.equal(w0.skippedReason, "Automatic downloads are turned off"); assert.deepEqual(off.calls, []);
+  assert.equal(w0.list.length, 1, "the watch list is still shown");
+
+  const e = env();
+  await ready(e);
+  let state = row();
+  const w1 = await e.svc.runWatch("2026-12-16", async () => [state]);
+  assert.equal(w1.started, 1); assert.equal(e.calls.filter(c => c.startsWith("download:")).length, 1);
+  assert.deepEqual(e.imports.map(i => i.kind), ["data", "summary"]);
+  // Imported, but orders are still open: one hour later it is NOT retried.
+  state = row({ dataAt: "2026-12-16T12:00:00Z", summaryAt: "2026-12-16T12:00:00Z", statusCounts: { Status: { Complete: 1, Processing: 31 } } });
+  e.t.now = new Date("2026-12-16T13:00:00Z");
+  const w2 = await e.svc.runWatch("2026-12-16", async () => [state]);
+  assert.equal(w2.started, 1); assert.equal(w2.list[0].reason, "31 of 32 orders not Complete yet");
+  // The next day it is retried; once Complete it leaves the list.
+  e.t.now = new Date("2026-12-17T12:00:00Z");
+  const w3 = await e.svc.runWatch("2026-12-17", async () => [state]);
+  assert.equal(w3.started, 1); assert.equal(e.calls.filter(c => c.startsWith("download:")).length, 2);
+  const w4 = await e.svc.runWatch("2026-12-17", async () => [row({ dataAt: "2026-12-17T12:00:00Z", summaryAt: "2026-12-17T12:00:00Z", statusCounts: done })]);
+  assert.equal(w4.list.length, 0);
+  // Older than the watch window: ignored.
+  e.t.now = new Date("2027-03-01T12:00:00Z");
+  const w5 = await e.svc.runWatch("2027-03-01", async () => [row()]);
+  assert.equal(w5.list.length, 0); assert.equal(e.calls.filter(c => c.startsWith("download:")).length, 2);
+});
+
+test("watch: per-check and daily caps; a sign-in page stops the rest", async () => {
+  const stores: Record<string, any> = {}; const rows: WatchRow[] = [];
+  for (let i = 0; i < 12; i++) { stores[`s${i}`] = { storeId: `s${i}`, salesId: String(600000 + i), storeName: `S${i}`, archived: false }; rows.push(row({ storeId: `s${i}`, salesId: String(600000 + i), storeName: `S${i}` })); }
+  const e = env({ stores });
+  await ready(e);
+  const a = await e.svc.runWatch("2026-12-16", async () => rows);
+  assert.equal(a.started, 3, "at most 3 per hourly check");
+  for (let h = 1; h < 6; h++) { e.t.now = new Date(Date.parse("2026-12-16T12:00:00Z") + h * 3_600_000); await e.svc.runWatch("2026-12-16", async () => rows); }
+  const last = await e.svc.runWatch("2026-12-16", async () => rows);
+  assert.equal(last.started, 10); assert.match(last.skippedReason ?? "", /Daily limit/);
+  assert.equal(e.calls.filter(c => c.startsWith("download:")).length, 10);
+
+  const s = env({ stores, dl: { stop: { code: "login_challenge", message: "Chipply asked to sign in." }, dataExport: null, accountSummary: null } });
+  await ready(s);
+  const w = await s.svc.runWatch("2026-12-16", async () => rows);
+  assert.equal(s.calls.filter(c => c.startsWith("download:")).length, 1); assert.match(w.skippedReason ?? "", /sign in again/);
 });

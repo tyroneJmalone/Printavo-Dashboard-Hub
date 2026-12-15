@@ -81,3 +81,8 @@ Tyler's screen recording (2026-12-11) shows the staff path: search option → On
 - Both Data Export and Account Summary have ONE unlabelled download-arrow icon at the top right, level with the page title; the dark top bar above also has unlabelled icons (gear, help), so match only icons level with the title.
 - The arrow never downloads directly: it opens a menu. Data Export → "All Results"; Account Summary → "Generate PDF" (never "Generate CSV").
 - **Why:** each wrong guess cost Tyler a publish + live run; ask him for screenshots of the real page first instead of guessing selectors.
+
+## Close-email watch (built 2026-12-14)
+- Published Hub only: hourly 7 AM–7 PM Eastern; stores with a close email in the last 45 days are downloaded soon after the email, then retried ~daily until both reports exist and every Data Export order is Complete. Cap: 10 per day, 3 per hour.
+- Identical re-imports don't bump chipply_data_current.updated_at, so "closed again" must be settled by a successful download after the email (tracked per store), not by file timestamps.
+- Tyler (2026-12-14) approved the Hub signing itself in to Chipply for report fetching (password as a secret). This supersedes "never types a password" for that purpose only; still stop at any verification code/challenge unless Tyler approves otherwise.

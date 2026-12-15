@@ -26,13 +26,20 @@ import type { ParsedData } from "../../chipply/dataImport";
  */
 export const SAVED_SIGNIN_DAYS = 30;
 export const WEEKLY_STORE_CAP = 10;
+/** Close-email watch (Tyler, 2026-12-14): stores are watched this many days after their latest close email. */
+export const WATCH_DAYS = 45;
+/** At most this many close-email downloads start per Eastern day, and per hourly check. */
+export const WATCH_DAILY_CAP = 10;
+export const WATCH_PER_TICK = 3;
+/** A watched store is retried at most once in this many hours (unless a newer close email arrives). */
+export const WATCH_RETRY_HOURS = 20;
 const RUN_HISTORY = 60;
 const EVENT_HISTORY = 40;
 
 export interface AutoFetchRun {
   id: string;
   storeId: string; salesId: string; storeName: string;
-  trigger: "button" | "weekly";
+  trigger: "button" | "weekly" | "close_email";
   by: string;
   startedAt: string; finishedAt: string | null;
   state: "running" | "imported" | "stopped" | "failed";
@@ -50,6 +57,53 @@ export interface AutoFetchRecord {
   runs: AutoFetchRun[];
   weekly: { slot: string; at: string; picked: number; imported: number; stopped: number; skippedReason: string | null } | null;
   events: Array<{ at: string; by: string; text: string }>;
+  /** Close-email watch: per-store attempt tracking plus the last check's list (sanitized). */
+  watch?: WatchRecord | null;
+}
+export interface WatchTrack { tries: number; lastTryAt: string | null; lastResult: string | null; lastImportedAt: string | null }
+export interface WatchItem { storeId: string; storeName: string; salesId: string; closeEmailAt: string; reason: string; tries: number; lastTryAt: string | null; lastResult: string | null }
+export interface WatchRecord {
+  day: string; started: number;
+  checkedAt: string | null; skippedReason: string | null;
+  stores: Record<string, WatchTrack>;
+  list: WatchItem[];
+}
+/** One Hub store that has a close email within the watch window. */
+export interface WatchRow {
+  storeId: string; storeName: string; salesId: string;
+  /** Newest close email's delivery time. */
+  lastCloseEmailAt: string;
+  /** When the current Data Export became current (null: none). */
+  dataAt: string | null;
+  /** Data Export line counts by status column ("Status", "Production Status"). */
+  statusCounts: Record<string, Record<string, number>> | null;
+  /** Newest Account Summary import (null: none). */
+  summaryAt: string | null;
+}
+
+/**
+ * Why a watched store still needs a download, or null when its reports are complete:
+ * both reports present, every Data Export order "Complete", and nothing older than the
+ * newest close email (unless a download after that email already succeeded — the
+ * files may simply be unchanged).
+ */
+export function watchNeed(row: WatchRow, track: WatchTrack | undefined): string | null {
+  if (!row.dataAt) return "No Data Export yet";
+  if (!row.summaryAt) return "No Account Summary yet";
+  const counts = row.statusCounts;
+  if (!counts?.Status) return "Order statuses not read yet";
+  for (const col of ["Status", "Production Status"]) {
+    const c = counts[col];
+    if (!c) continue;
+    const total = Object.values(c).reduce((a, b) => a + b, 0);
+    const open = total - (c.Complete ?? 0);
+    if (open > 0) return `${open} of ${total} orders not Complete yet`;
+  }
+  const close = Date.parse(row.lastCloseEmailAt);
+  const oldest = Math.min(Date.parse(row.dataAt), Date.parse(row.summaryAt));
+  const importedSince = track?.lastImportedAt ? Date.parse(track.lastImportedAt) >= close : false;
+  if (oldest < close && !importedSince) return "Store closed again after the last download";
+  return null;
 }
 export interface AutoFetchStore { load(): Promise<AutoFetchRecord | null>; save(r: AutoFetchRecord): Promise<void> }
 export interface HubStore { storeId: string; salesId: string | null; storeName: string; archived: boolean }
@@ -72,7 +126,7 @@ export interface AutoFetchDeps {
 }
 
 const err = (code: string, message: string, status = 409) => new ReportBrowserError(code, message, status);
-const empty = (): AutoFetchRecord => ({ enabled: false, enabledBy: null, enabledAt: null, context: null, signIn: null, runs: [], weekly: null, events: [] });
+const empty = (): AutoFetchRecord => ({ enabled: false, enabledBy: null, enabledAt: null, context: null, signIn: null, runs: [], weekly: null, events: [], watch: null });
 const usd = (c: number) => (c / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
 
 /** The Data Export must agree with the Account Summary before either is imported. */
@@ -111,8 +165,10 @@ export function createChipplyAutoFetch(deps: AutoFetchDeps) {
       },
       running: r.runs.find(x => x.state === "running") ?? null,
       weekly: r.weekly,
+      watch: r.watch ? { checkedAt: r.watch.checkedAt, skippedReason: r.watch.skippedReason, startedToday: r.watch.started, list: r.watch.list } : null,
       events: r.events.slice(0, 15),
-      limits: { savedSignInDays: SAVED_SIGNIN_DAYS, signInMinutes: SIGNIN_SESSION_SECONDS / 60, downloadMinutes: DOWNLOAD_SESSION_SECONDS / 60, weeklyStoreCap: WEEKLY_STORE_CAP },
+      limits: { savedSignInDays: SAVED_SIGNIN_DAYS, signInMinutes: SIGNIN_SESSION_SECONDS / 60, downloadMinutes: DOWNLOAD_SESSION_SECONDS / 60, weeklyStoreCap: WEEKLY_STORE_CAP,
+        watchDays: WATCH_DAYS, watchDailyCap: WATCH_DAILY_CAP, watchRetryHours: WATCH_RETRY_HOURS },
     };
   }
 
@@ -324,5 +380,59 @@ export function createChipplyAutoFetch(deps: AutoFetchDeps) {
     return record({ slot, at: at(), picked: ids.length, imported, stopped, skippedReason: ids.length ? null : "No stores were due" });
   }
 
-  return { status, setEnabled, startSignIn, reissueLink, finishSignIn, disconnect, startStore, storeRuns, runWeekly, /** test hook */ idle: () => active ?? Promise.resolve() };
+  /**
+   * Close-email watch (hourly, published Hub only): every store whose close email arrived in
+   * the last WATCH_DAYS days is downloaded soon after the email, then retried about daily
+   * until both reports are in and every order is Complete. Capped per day and per check.
+   */
+  async function runWatch(day: string, rows: () => Promise<WatchRow[]>) {
+    const t0 = now();
+    const r0 = await load();
+    const prev: WatchRecord = r0.watch && r0.watch.day === day ? r0.watch : { day, started: 0, checkedAt: null, skippedReason: null, stores: r0.watch?.stores ?? {}, list: [] };
+    const all = (await rows()).filter(x => t0.getTime() - Date.parse(x.lastCloseEmailAt) <= WATCH_DAYS * 86_400_000);
+    const stores: Record<string, WatchTrack> = {};
+    for (const x of all) if (prev.stores[x.storeId]) stores[x.storeId] = prev.stores[x.storeId];
+    const listOf = () => all.map(x => ({ x, reason: watchNeed(x, stores[x.storeId]) })).filter(i => i.reason)
+      .map(({ x, reason }): WatchItem => ({ storeId: x.storeId, storeName: x.storeName, salesId: x.salesId, closeEmailAt: x.lastCloseEmailAt, reason: reason!,
+        tries: stores[x.storeId]?.tries ?? 0, lastTryAt: stores[x.storeId]?.lastTryAt ?? null, lastResult: stores[x.storeId]?.lastResult ?? null }))
+      .sort((a, b) => a.closeEmailAt.localeCompare(b.closeEmailAt));
+    const save = async (w: WatchRecord) => serial(async () => { const r = await load(); r.watch = w; await deps.store.save(r); return w; });
+    let started = prev.started;
+    const base = () => ({ day, started, checkedAt: t0.toISOString(), stores, list: listOf() });
+    if (!r0.enabled) return save({ ...base(), skippedReason: "Automatic downloads are turned off" });
+    if (!signedIn(r0)) return save({ ...base(), skippedReason: "No saved Chipply sign-in (or it expired)" });
+
+    const retryMs = WATCH_RETRY_HOURS * 3_600_000;
+    const due = listOf().filter(i => {
+      const tr = stores[i.storeId];
+      if (!tr?.lastTryAt) return true;
+      const last = Date.parse(tr.lastTryAt);
+      return last < Date.parse(i.closeEmailAt) || t0.getTime() - last >= retryMs;
+    }).sort((a, b) => (a.lastTryAt ? 1 : 0) - (b.lastTryAt ? 1 : 0) || a.closeEmailAt.localeCompare(b.closeEmailAt));
+    let skippedReason: string | null = null;
+    for (const item of due) {
+      if (started >= WATCH_DAILY_CAP) { skippedReason = `Daily limit of ${WATCH_DAILY_CAP} close-email downloads reached`; break; }
+      if (started - prev.started >= WATCH_PER_TICK) break;
+      const track = stores[item.storeId] ?? { tries: 0, lastTryAt: null, lastResult: null, lastImportedAt: null };
+      let begun: Awaited<ReturnType<typeof begin>>;
+      try { begun = await begin(item.storeId, "close email", "close_email"); }
+      catch (e) {
+        const code = e instanceof ReportBrowserError ? e.code : "";
+        if (["signin_required", "disabled", "browser_time_low", "busy", "not_configured"].includes(code)) { skippedReason = e instanceof Error ? e.message : "Stopped"; break; }
+        stores[item.storeId] = { ...track, tries: track.tries + 1, lastTryAt: now().toISOString(), lastResult: e instanceof Error ? e.message : "Could not start" };
+        continue;
+      }
+      started++;
+      const p = execute(begun.run, begun.contextId);
+      active = p;
+      const done = await p.finally(() => { active = null; });
+      stores[item.storeId] = { tries: track.tries + 1, lastTryAt: done.finishedAt ?? now().toISOString(), lastResult: done.message,
+        lastImportedAt: done.state === "imported" ? done.finishedAt : track.lastImportedAt };
+      // A sign-in page means every later store would stop the same way.
+      if (/sign in to chipply again/i.test(done.message)) { skippedReason = "Chipply asked to sign in again"; break; }
+    }
+    return save({ ...base(), skippedReason });
+  }
+
+  return { status, setEnabled, startSignIn, reissueLink, finishSignIn, disconnect, startStore, storeRuns, runWeekly, runWatch, /** test hook */ idle: () => active ?? Promise.resolve() };
 }

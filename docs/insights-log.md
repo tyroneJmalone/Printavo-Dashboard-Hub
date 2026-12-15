@@ -6,6 +6,13 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 14 — Built: report downloads start from the store-close email (approved by Tyler)
+- **What it does:** within about an hour of a store's "Web Store Closed" email, the published Hub downloads the store's Data Export and Account Summary. It then retries about once a day until both reports are in and every order shows Complete. A store stays on this watch list for 45 days after its newest close email; if a store reopens and closes again, the watch starts over.
+- **Limits:** at most 10 of these downloads a day, at most 3 per hourly check, and only between 7 AM and 7 PM Eastern. All the existing safeguards apply: the Browserbase-minutes guard, one download at a time, and both files must match each other and the store. If Chipply shows a sign-in page, all downloads stop until someone signs in again.
+- **Where to see it:** Chipply Checks → Admin & setup → Automatic Chipply report downloads. A new "Close-email check" line shows the last check, and the "Waiting for complete reports" list shows each store with its reason and last try.
+- The same on/off switch controls it. The store-page button and the Wednesday run are unchanged.
+- **Hub signs itself in (Tyler's request, Dec 14):** Tyler approved the Hub signing in to Chipply on its own to fetch reports. This changes the earlier "the Hub never types a password" rule for this purpose only. The password is kept as a secret and never shown or logged. Not built yet: it needs the sign-in page layout and confirmation of whether Chipply asks for a verification code.
+
 ### Dec 14 — Could the Chipply report download start from the store-close email? (feasibility question)
 - **Question (Tyler):** Could the report download run automatically when the "Web Store Closed" email arrives? Is the Chipply browser session the roadblock, and are there alternatives?
 - **Answer: yes, it's feasible, and the session is not the main roadblock.** The Hub already finds close emails every 30 minutes and creates the stores automatically. The download already runs unattended with Tyler's saved Chipply sign-in, which the Hub keeps for 30 days. Starting the download from the close email is a moderate change.

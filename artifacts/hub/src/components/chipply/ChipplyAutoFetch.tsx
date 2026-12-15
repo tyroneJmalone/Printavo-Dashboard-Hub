@@ -14,7 +14,7 @@ import { useToast } from "@/hooks/use-toast";
  */
 const BASE = "/finance/chipply-report-fetch";
 type Run = {
-  id: string; storeId: string; salesId: string; storeName: string; trigger: "button" | "weekly"; by: string;
+  id: string; storeId: string; salesId: string; storeName: string; trigger: "button" | "weekly" | "close_email"; by: string;
   startedAt: string; finishedAt: string | null; state: "running" | "imported" | "stopped" | "failed"; message: string;
   steps: Array<{ page: string; note: string }>;
   diagnostics: Array<{ step: string; blocked: string | null; matches: number; controls: string[]; page?: { elements: number; textChars: number; frames: number; sameSiteFrames: number; shadowRoots: number; frameInfo?: Array<{ src: string; width: number; height: number; shown: boolean; readable: boolean }>; words?: string[]; hiddenExport?: number; viewport?: { width: number; height: number }; ready?: string } | null }>;
@@ -25,8 +25,10 @@ type Status = {
   signIn: { saved: boolean; signedInAt: string | null; signedInBy: string | null; expiresAt: string | null; open: boolean; openStartedByYou: boolean; openExpiresAt: string | null };
   running: Run | null;
   weekly: { slot: string; at: string; picked: number; imported: number; stopped: number; skippedReason: string | null } | null;
+  watch: { checkedAt: string | null; skippedReason: string | null; startedToday: number;
+    list: Array<{ storeId: string; storeName: string; salesId: string; closeEmailAt: string; reason: string; tries: number; lastTryAt: string | null; lastResult: string | null }> } | null;
   events: Array<{ at: string; by: string; text: string }>;
-  limits: { savedSignInDays: number; signInMinutes: number; downloadMinutes: number; weeklyStoreCap: number };
+  limits: { savedSignInDays: number; signInMinutes: number; downloadMinutes: number; weeklyStoreCap: number; watchDays?: number; watchDailyCap?: number; watchRetryHours?: number };
 };
 type Takeover = { url: string; expiresAt: string };
 const KEY = ["chipply-report-fetch"];
@@ -62,7 +64,7 @@ export function ChipplyAutoFetchPanel() {
         )}
       </div>
       <p className="text-xs text-slate-400">
-        Downloads a store's Data Export ("All Results") and Account Summary PDF from Chipply with your saved Chipply sign-in, checks that they match each other and this store, and imports them like a manual upload (earlier versions are kept). Runs from the store page's button, and on Wednesdays at 7 AM Eastern for up to {s?.limits.weeklyStoreCap ?? 10} closed stores still missing a report (published Hub only).
+        Downloads a store's Data Export ("All Results") and Account Summary PDF from Chipply with your saved Chipply sign-in, checks that they match each other and this store, and imports them like a manual upload (earlier versions are kept). Runs from the store page's button; automatically within about an hour of a store's close email, then about once a day until every order is Complete (up to {s?.limits.watchDays ?? 45} days, at most {s?.limits.watchDailyCap ?? 10} downloads a day, 7 AM–7 PM Eastern); and on Wednesdays at 7 AM Eastern for up to {s?.limits.weeklyStoreCap ?? 10} closed stores still missing a report. Automatic runs happen in the published Hub only.
       </p>
       {q.isLoading && <p className="text-xs text-slate-500">Loading…</p>}
       {q.isError && <p className="text-xs text-red-300">The status could not be loaded.</p>}
@@ -75,7 +77,22 @@ export function ChipplyAutoFetchPanel() {
           <div className="flex justify-between gap-3"><span className="text-slate-400">Running now</span><span className="text-slate-200">{s.running ? `${s.running.storeName} (Sales ID ${s.running.salesId})` : "—"}</span></div>
           <div className="flex justify-between gap-3"><span className="text-slate-400">Last weekly run</span>
             <span className="text-slate-200">{s.weekly ? `${s.weekly.slot}: ${s.weekly.skippedReason ?? `${s.weekly.imported} imported, ${s.weekly.stopped} stopped`}` : "—"}</span></div>
+          <div className="flex justify-between gap-3"><span className="text-slate-400">Close-email check</span>
+            <span className="text-slate-200">{s.watch?.checkedAt ? `${when(s.watch.checkedAt)} · ${s.watch.skippedReason ?? `${s.watch.startedToday} download(s) today`}` : "—"}</span></div>
         </div>
+      )}
+      {s?.watch && s.watch.list.length > 0 && (
+        <details className="text-xs" data-testid="autofetch-watch-list">
+          <summary className="cursor-pointer text-slate-400">Waiting for complete reports ({s.watch.list.length} store{s.watch.list.length === 1 ? "" : "s"})</summary>
+          <ul className="mt-1 space-y-1">
+            {s.watch.list.map(w => (
+              <li key={w.storeId} className="text-slate-300">
+                <span className="text-slate-100">{w.storeName}</span> <span className="text-slate-500">(Sales ID {w.salesId}, closed {when(w.closeEmailAt)})</span> · {w.reason}
+                {w.lastTryAt && <span className="text-slate-500"> · last try {when(w.lastTryAt)} ({w.tries}): {w.lastResult}</span>}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {s?.enabled && (
         <div className="space-y-2 border-t border-slate-800 pt-3">
@@ -177,7 +194,7 @@ function StoreRow({ storeId }: { storeId: string }) {
         <div className="text-xs space-y-1" data-testid="autofetch-last-run">
           <p className={last.state === "imported" ? "text-emerald-300" : "text-amber-300"}>
             {last.state === "imported" ? <CheckCircle2 size={12} className="inline mr-1" /> : <XCircle size={12} className="inline mr-1" />}
-            {when(last.finishedAt)} ({last.trigger === "weekly" ? "weekly run" : last.by}): {last.message}
+            {when(last.finishedAt)} ({last.trigger === "weekly" ? "weekly run" : last.trigger === "close_email" ? "after close email" : last.by}): {last.message}
           </p>
           {last.crossCheck.length > 0 && (
             <p className="text-slate-400">Check: {last.crossCheck.map(c => `${c.label} ${c.dataExport}${c.ok ? " ✓" : ` ≠ ${c.accountSummary}`}`).join(" · ")}</p>
