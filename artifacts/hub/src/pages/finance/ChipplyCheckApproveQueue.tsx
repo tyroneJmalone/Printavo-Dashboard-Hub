@@ -37,6 +37,37 @@ export function reviewedHash(r: WeekRow): string | null {
   return c.eligible && !c.sourceHolds.length ? c.draftHash ?? null : null;
 }
 
+export const WRITE_IN_PROGRESS = "A QuickBooks write is in progress for this store.";
+
+/** True when staff edits are layered on this row's draft (the one-click hash then binds the edited version). */
+export const isEdited = (r: WeekRow) => !!r.candidate?.review?.draft?.editedFields?.length;
+
+/**
+ * Short reason a row has no one-click checkbox, or null when it is selectable
+ * (or already written, where the status says it all). Mirrors reviewedHash.
+ */
+export function notSelectableReason(r: WeekRow): string | null {
+  if (reviewedHash(r) || r.status === "queued") return null;
+  const c = r.candidate, rv = c?.review ?? null;
+  const edited = isEdited(r);
+  const hold = (m: string | undefined) => m ? (m.length > 90 ? `${m.slice(0, 87)}…` : m) : null;
+  if (r.status === "reconcile" || rv?.state === "uncertain") return "Unresolved QuickBooks write — reconcile first.";
+  if (r.reasons.includes(WRITE_IN_PROGRESS)) return "QuickBooks write in progress — wait for its result.";
+  if (r.status === "waiting") return "Report not final yet.";
+  if (!c) return "No Hub draft for this store — open it for details.";
+  if (rv?.state === "stopped_changed") return `${edited ? "Edited after approval" : "Changed after approval"} — re-stage and approve in the store.`;
+  if (rv?.state === "held") return `${edited ? "Edited draft held" : "Held"}: ${hold(rv.holds[0]?.message) ?? "open the store for details."}`;
+  if (!rv && c.sourceHolds.length) return `Held: ${hold(c.sourceHolds[0].message)}`;
+  if (!c.eligible && !rv) return "Not labeled “Check ready”.";
+  if (r.status === "attention") {
+    const first = hold(rv?.holds[0]?.message ?? r.reasons[0]);
+    return `${edited ? "Edited draft held" : "Held in the weekly run"}${first ? `: ${first}` : " — open the store for details."}`;
+  }
+  if (rv && (rv.state === "approved" || rv.state === "vendor_created") && !rv.approvedHash) return "Approval record is incomplete — open the store.";
+  if (!rv && !c.draftHash) return "No draft could be built — open the store.";
+  return "Open the store to review.";
+}
+
 const newRequestId = () => (crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/[^A-Za-z0-9_-]/g, "");
 const errText = (e: unknown) => (e as { data?: { error?: string } })?.data?.error ?? (e instanceof Error ? e.message : "Request failed");
 

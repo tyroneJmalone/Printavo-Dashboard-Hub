@@ -6,7 +6,7 @@ import { fmtMoney } from "../ChipplyStores";
 import { checkWrittenAt, easternDay, qboCheckUrl, Pill, type Candidate, type Overview } from "./chipplyCheckTypes";
 import { day, type Entry, type Result, type WeeklyOverview } from "./ChipplyCheckWeeklyCycle";
 import type { Batch } from "./ChipplyCheckBatches";
-import { ApproveAndQueue, BatchResults, reviewedHash } from "./ChipplyCheckApproveQueue";
+import { ApproveAndQueue, BatchResults, isEdited, notSelectableReason, reviewedHash, WRITE_IN_PROGRESS } from "./ChipplyCheckApproveQueue";
 
 /**
  * Day-to-day view of Chipply Checks: one status line, the This week table,
@@ -36,6 +36,14 @@ export const statusText = (r: WeekRow) =>
       : r.status === "queued" ? "Queued to print" : "Needs reconciliation";
 export const StatusPill = ({ r }: { r: WeekRow }) => <Pill cls={STATUS_STYLE[r.status]}>{statusText(r)}</Pill>;
 
+/** Under the status: why a row has no one-click checkbox, or that its approval binds the edited draft. */
+function SelectNote({ r }: { r: WeekRow }) {
+  const why = notSelectableReason(r);
+  if (why) return <div className="text-xs text-slate-400 mt-1 break-words" data-testid={`text-not-selectable-${r.key}`}>Not in one-click: {why}</div>;
+  if (reviewedHash(r) && isEdited(r)) return <div className="text-xs text-sky-300/90 mt-1" data-testid={`text-edited-${r.key}`}>Edited — approves the edited draft</div>;
+  return null;
+}
+
 type Bucket = "final" | "pending" | "held" | "notMoved";
 /** One row for a store, from its review (if any) and its place in the latest weekly run (if any). */
 export function makeRow(c: Candidate | null, entry: Entry | null, bucket: Bucket | null): WeekRow {
@@ -54,7 +62,7 @@ export function makeRow(c: Candidate | null, entry: Entry | null, bucket: Bucket
     if (r?.state === "stopped_changed") reasons.push("The draft changed after approval. Re-stage it and approve again.");
     if (r) reasons.push(...r.holds.map(h => h.message));
     else if (c) reasons.push(...c.sourceHolds.map(h => h.message));
-    if (bucket === "notMoved") reasons.push("A QuickBooks write is in progress for this store.");
+    if (bucket === "notMoved") reasons.push(WRITE_IN_PROGRESS);
     reasons.push(...(entry?.reasons ?? []));
   } else if (!r && c && !c.eligible && !entry) {
     // Only reachable from the diagnostic candidate list; such stores never appear in This week.
@@ -251,7 +259,7 @@ export function ThisWeekCard({ rows, isProd, loading, error, weeklyError, latest
                   <td className="px-3 py-2.5 whitespace-nowrap text-slate-300">{day(closedDate(r))}</td>
                   <td className="px-3 py-2.5 text-slate-300">{r.payee ?? <span className="text-amber-300">Missing</span>}</td>
                   <td className="px-3 py-2.5 text-right text-slate-100 font-semibold whitespace-nowrap">{fmtMoney(r.amount)}</td>
-                  <td className="px-3 py-2.5"><StatusPill r={r} /></td>
+                  <td className="px-3 py-2.5 max-w-[18rem]"><StatusPill r={r} /><SelectNote r={r} /></td>
                   <td className="px-3 py-2.5 whitespace-nowrap"><CheckDateCell r={r} isProd={isProd} /></td>
                   <td className="px-3 pr-4 py-2.5 text-slate-300">{r.checkId ?? <span className="text-slate-500">—</span>}</td>
                 </tr>
@@ -277,6 +285,7 @@ export function ThisWeekCard({ rows, isProd, loading, error, weeklyError, latest
                     {r.checkId && <span className="text-slate-400">Check #{r.checkId} ·</span>}
                     {r.checkId && <CheckDateCell r={r} isProd={isProd} />}
                   </div>
+                  <SelectNote r={r} />
                 </div>
                 <ChevronRight size={16} className="text-slate-600 shrink-0 self-center" />
               </li>
