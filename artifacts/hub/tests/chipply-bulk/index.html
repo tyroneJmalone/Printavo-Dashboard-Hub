@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; connect-src 'none'; style-src 'self' 'unsafe-inline'; img-src data:"
+    />
+    <title>Isolated bulk and review regression</title>
+  </head>
+  <body class="bg-slate-950">
+    <div id="root"></div>
+    <output
+      style="
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        z-index: 99999;
+        background: black;
+        color: white;
+        pointer-events: none;
+      "
+      >Starting</output
+    >
+    <script type="module" src="/main.tsx"></script>
+  </body>
+</html>
