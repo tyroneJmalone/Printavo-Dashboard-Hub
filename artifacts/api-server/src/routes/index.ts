@@ -1,3 +1,4 @@
+import bulkFetchRouter from "./chipplyBulkFetch";
 import { Router, type IRouter } from "express";
 import healthRouter from "./health";
 import purchasingPublicRouter from "./purchasingPublic";
@@ -123,6 +124,7 @@ if (shouldMountLegalDraftPreview()) router.use(createLegalDraftsRouter());
 // Finance → Chipply Checks (admin-only per route). Development: synthetic fixture + QuickBooks
 // sandbox (writes need CHIPPLY_CHECKS_SANDBOX_WRITES=true). Published Hub: real Hub stores + the
 // connected live company; writes need the admin switch in Settings → QuickBooks (off by default).
+router.use(bulkFetchRouter);
 router.use(createFinanceChipplyChecksRouter());
 // Weekly Wednesday cycle (admin-only; Hub bookkeeping only, never QuickBooks).
 router.use(createChipplyCheckCycleRouter());

@@ -24,6 +24,14 @@ const pgStore: AutoFetchStore = {
     return rows[0]?.value ?? null;
   },
   async save(r) {
+    // Preserve successful fetch times beyond the bounded diagnostic run log.
+    const run = r.runs[0];
+    if (run?.state === "imported" && run.finishedAt) {
+      await pool.query(`INSERT INTO app_settings (key,value) VALUES ($1,jsonb_build_object('at',$2::text))
+        ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()
+        WHERE (app_settings.value->>'at')::timestamptz < ($2::text)::timestamptz`,
+        [`chipply_report_success:${run.storeId}:${run.salesId}`, run.finishedAt]);
+    }
     await pool.query(
       `INSERT INTO app_settings (key, value, updated_at) VALUES ($1, $2::jsonb, now())
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [KEY, JSON.stringify(r)]);

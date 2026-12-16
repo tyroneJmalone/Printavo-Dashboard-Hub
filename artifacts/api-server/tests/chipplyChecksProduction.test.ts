@@ -1,3 +1,4 @@
+import "./chipplyBulkFetch.test";
 /**
  * Finance → Chipply Checks on the LIVE QuickBooks company — synthetic fixtures only.
  * No network, no database, no Intuit credentials: QuickBooks is an in-memory fake
@@ -90,7 +91,7 @@ const json = (body: unknown, status = 200, tid = "fixture-tid-1") =>
 /** In-memory live company reached through production.ts. */
 function fakeQbo() {
   const q = {
-    vendors: [] as any[], purchases: [] as any[], posts: [] as Array<{ url: string; body: any }>, calls: [] as string[],
+    includeActiveList: false, vendors: [] as any[], purchases: [] as any[], posts: [] as Array<{ url: string; body: any }>, calls: [] as string[],
     accounts: [
       { Id: "35", Name: "Checking", AccountType: "Bank", Classification: "Asset", Active: true, CurrentBalance: 999 },
       { Id: "60", Name: "Miscellaneous", AccountType: "Expense", Classification: "Expense", Active: true },
@@ -131,7 +132,7 @@ function fakeQbo() {
       if (bad === "shape") return json({ QueryResponse: { [entity]: { Id: "1" } } });
       if (bad === "no_envelope") return json({ time: "2026-12-05" });
       const eq = /= '((?:[^'\\]|\\.)*)'/.exec(sql)?.[1]?.replace(/\\'/g, "'");
-      if (/from Vendor/i.test(sql)) return json({ QueryResponse: { Vendor: q.vendors.filter(v => v.DisplayName === eq) } });
+      if (/from Vendor/i.test(sql)) return json({ QueryResponse: { Vendor: q.includeActiveList && eq === undefined ? q.vendors.filter(v=>v.Active) : q.vendors.filter(v => v.DisplayName === eq) } });
       if (/from Account/i.test(sql)) return json({ QueryResponse: { Account: eq === undefined ? q.accounts : q.accounts.filter(a => a.Name === eq) } });
       if (/from Bill /i.test(sql)) return json({ QueryResponse: q.bills.length ? { Bill: q.bills } : {} });
       if (/from BillPayment/i.test(sql)) return json({ QueryResponse: q.billPayments.length ? { BillPayment: q.billPayments } : {} });
@@ -758,4 +759,23 @@ test("account summary: individually named organization fees (even repeated) are 
   assert.throws(() => parseAccountSummaryText(withItems.replace("Organization Fees\n$50.00", "Organization Fees\n$50.00\n\nTotal Organization Fees\n$25.00")), /two different Organization Fees totals/);
   assert.throws(() => parseAccountSummaryText(withItems.replace("Net Total\n$266.00", "Net Total\n$291.00")), /does not equal Net Total/);
   assert.throws(() => parseAccountSummaryText(withItems.replace("Organization Fees\n$50.00", "")), /Organization Fees/);
+});
+
+test('bulk history reads one set of checks and vendors; never chooses or writes',async()=>{
+ const summary=parseAccountSummaryText(AS_TEXT.replace('PROFIT CHECK:', 'PAYOUT:'));
+ const a={...AS_ROW,account_summary:summary};
+ const b={...a,id:'8b1e2c1a-0000-4000-8000-000000000002',event_id:'234567',de_sales_order:'234567',account_summary:{...summary,salesOrder:'234567'},store_name:'Unrelated',organization_name:'Unrelated'};
+ const {svc,q,store}=await prodService({rows:[a,b]});
+ q.includeActiveList=true;
+ q.vendors.push({Id:'15',Active:true,DisplayName:'Lincoln PTO',PrintOnCheckName:'Lincoln PTO',BillAddr:{Line1:'1 Main St',City:'Concord',CountrySubDivisionCode:'NH',PostalCode:'03301'}});
+ q.purchases.push({Id:'34',PaymentType:'Check',EntityRef:{value:'15'},TotalAmt:25,TxnDate:'2025-12-01'});
+ const batch=svc.historyBatch('admin',false);
+ assert.equal((await batch(a.id,'123456')).state,'review');
+ assert.equal((await batch(b.id,'234567')).state,'none');
+ for(const entity of ['Purchase','Vendor'])assert.equal(q.calls.filter(url=>new URL(url.split(" ")[1]).searchParams.get("query")?.toLowerCase().includes(`from ${entity.toLowerCase()}`)).length,1);
+ assert.equal(store.reviews.get(a.id)?.payeePick,null);assert.equal(store.reviews.get(a.id)?.state,'held');
+ assert.equal(q.posts.length,0);
+ a.account_summary=AS_ROW.account_summary!;
+ await assert.rejects(svc.choosePayee(a.id,{choice:'pick',vendorId:'15',reason:'Confirmed'},'admin'),/already names/);
+ assert.equal((await batch(a.id,'123456')).state,'skipped');
 });

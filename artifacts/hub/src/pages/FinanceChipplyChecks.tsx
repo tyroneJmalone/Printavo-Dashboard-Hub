@@ -1,3 +1,4 @@
+import { PayeeReviewList } from "./finance/PayeeReviewList";
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
@@ -163,6 +164,7 @@ function ChecksBody() {
       <ThisWeekCard rows={rows} isProd={isProd} loading={overview.isLoading || weekly.isLoading} error={overview.isError} weeklyError={weekly.isError}
         latest={latest} onOpen={(r) => setSelected(r.key)} approveBlockedReason={approveBlockedReason} />
 
+      {data && <PayeeReviewList candidates={data.candidates} canRead={sandboxReady} isProd={isProd} />}
       <NeedsAttention rows={rows} onOpen={(r) => setSelected(r.key)} />
       <RecentlyQueued candidates={data?.candidates ?? []} batches={batches.data?.batches ?? []} isProd={isProd} onOpen={(id) => setSelected(id)} />
 

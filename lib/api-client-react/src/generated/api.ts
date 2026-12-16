@@ -101,6 +101,9 @@ import type {
   ChipplyCategoryPreviewResponse,
   ChipplyDataDetail,
   ChipplyDataPreview,
+  ChipplyFetchJob,
+  ChipplyFetchOverview,
+  ChipplyFetchRequest,
   ChipplyReport,
   ChipplySetupRequest,
   ChipplySetupResponse,
@@ -579,6 +582,141 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getGetChipplyBulkFetchUrl = () => {
+
+
+
+
+  return `/api/finance/chipply-checks/bulk-fetch`
+}
+
+export const getChipplyBulkFetch = async ( options?: RequestInit): Promise<ChipplyFetchOverview> => {
+
+  return customFetch<ChipplyFetchOverview>(getGetChipplyBulkFetchUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetChipplyBulkFetchQueryKey = () => {
+    return [
+    `/api/finance/chipply-checks/bulk-fetch`
+    ] as const;
+    }
+
+
+export const getGetChipplyBulkFetchQueryOptions = <TData = Awaited<ReturnType<typeof getChipplyBulkFetch>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getChipplyBulkFetch>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetChipplyBulkFetchQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getChipplyBulkFetch>>> = ({ signal }) => getChipplyBulkFetch({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getChipplyBulkFetch>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetChipplyBulkFetchQueryResult = NonNullable<Awaited<ReturnType<typeof getChipplyBulkFetch>>>
+export type GetChipplyBulkFetchQueryError = ErrorType<unknown>
+
+
+
+export function useGetChipplyBulkFetch<TData = Awaited<ReturnType<typeof getChipplyBulkFetch>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getChipplyBulkFetch>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetChipplyBulkFetchQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getQueueChipplyFetchUrl = () => {
+
+
+
+
+  return `/api/finance/chipply-checks/bulk-fetch`
+}
+
+export const queueChipplyFetch = async (chipplyFetchRequest: ChipplyFetchRequest, options?: RequestInit): Promise<ChipplyFetchJob> => {
+
+  return customFetch<ChipplyFetchJob>(getQueueChipplyFetchUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(chipplyFetchRequest)
+  }
+);}
+
+
+
+
+export const getQueueChipplyFetchMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof queueChipplyFetch>>, TError,{data: BodyType<ChipplyFetchRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof queueChipplyFetch>>, TError,{data: BodyType<ChipplyFetchRequest>}, TContext> => {
+
+const mutationKey = ['queueChipplyFetch'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof queueChipplyFetch>>, {data: BodyType<ChipplyFetchRequest>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  queueChipplyFetch(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type QueueChipplyFetchMutationResult = NonNullable<Awaited<ReturnType<typeof queueChipplyFetch>>>
+    export type QueueChipplyFetchMutationBody = BodyType<ChipplyFetchRequest>
+    export type QueueChipplyFetchMutationError = ErrorType<unknown>
+
+    export const useQueueChipplyFetch = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof queueChipplyFetch>>, TError,{data: BodyType<ChipplyFetchRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof queueChipplyFetch>>,
+        TError,
+        {data: BodyType<ChipplyFetchRequest>},
+        TContext
+      > => {
+      return useMutation(getQueueChipplyFetchMutationOptions(options));
+    }
 
 export const getGetAutoPrintSummaryEmailUrl = () => {
 

@@ -284,7 +284,7 @@ export function createChipplyAutoFetch(deps: AutoFetchDeps) {
   }
 
   /** Checks preconditions and records a running row. The download itself runs in the background. */
-  async function begin(storeId: string, by: string, trigger: AutoFetchRun["trigger"]) {
+  async function begin(storeId: string, by: string, trigger: AutoFetchRun["trigger"], expectedSalesId?: string) {
     return serial(async () => {
       const r = await load(); settleStale(r);
       if (!r.enabled) throw err("disabled", "Automatic Chipply downloads are turned off");
@@ -292,6 +292,7 @@ export function createChipplyAutoFetch(deps: AutoFetchDeps) {
       if (active || r.signIn) throw err("busy", "Another Chipply download or sign-in is running; try again in a few minutes");
       const s = await deps.getStore(storeId);
       if (!s || s.archived) throw err("bad_store", "Store not found", 404);
+      if (expectedSalesId && s.salesId !== expectedSalesId) throw err("bad_store", "Sales ID changed");
       if (!s.salesId || !/^\d{5,7}$/.test(s.salesId)) throw err("no_sales_id", "This store has no Chipply Sales ID, so its reports cannot be found");
       if ((await deps.countSalesId(s.salesId)) > 1) throw err("ambiguous_store", "More than one Hub store uses this Sales ID; fix the store records first");
       await needFreeTime(DOWNLOAD_SESSION_SECONDS / 60);
@@ -330,6 +331,9 @@ export function createChipplyAutoFetch(deps: AutoFetchDeps) {
         const bad = run.crossCheck.filter(c => !c.ok);
         if (bad.length) return finish("stopped", `The Data Export and Account Summary disagree on ${bad.map(c => c.label).join(", ")}. Nothing was imported; check the store in Chipply.`);
 
+        const current = await deps.getStore(run.storeId);
+        if (!current || current.archived || current.salesId !== run.salesId || (await deps.countSalesId(run.salesId)) !== 1)
+          return finish("stopped", "The Hub store changed or the Sales ID became ambiguous during download. Nothing was imported.");
         const actor = `chipply-auto-fetch:${run.by}`;
         const stamp = now().toISOString().slice(0, 10);
         const dataName = `Chipply auto-download ${stamp} · ${dl.dataExport.name || "Data Export"}`.slice(0, 200);
@@ -346,6 +350,13 @@ export function createChipplyAutoFetch(deps: AutoFetchDeps) {
       const msg = e instanceof ReportBrowserError ? e.message : "Unexpected error";
       return finish("failed", `${msg}. Nothing was imported.`);
     }
+  }
+
+  async function runQueued(storeId: string, by: string, expectedSalesId: string) {
+    const {run,contextId}=await begin(storeId,by,"button",expectedSalesId);
+    const work=execute(run,contextId).finally(()=>{active=null;});
+    active=work;
+    return work;
   }
 
   /** Store-page button: starts the run in the background and returns the running row. */
@@ -434,5 +445,5 @@ export function createChipplyAutoFetch(deps: AutoFetchDeps) {
     return save({ ...base(), skippedReason });
   }
 
-  return { status, setEnabled, startSignIn, reissueLink, finishSignIn, disconnect, startStore, storeRuns, runWeekly, runWatch, /** test hook */ idle: () => active ?? Promise.resolve() };
+  return { runQueued, status, setEnabled, startSignIn, reissueLink, finishSignIn, disconnect, startStore, storeRuns, runWeekly, runWatch, /** test hook */ idle: () => active ?? Promise.resolve() };
 }

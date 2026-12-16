@@ -1,3 +1,4 @@
+import { result } from "../../chipply/bulkFetch";
 import { createHash, randomBytes } from "node:crypto";
 import {
   activeOverrides, applyOverrides, buildDraft, completeAddress, draftHash, duplicateHolds, FIELD_LABEL, fromCents, overrideHolds,
@@ -166,10 +167,14 @@ export function createChecksService(deps: ChecksDeps) {
     if (!p.findCheckPayeesSince || !p.listActiveVendors) throw new ChecksError(409, "lookup_unavailable", "This QuickBooks connection cannot search check history.");
     return p;
   }
-  async function readPayeeSuggestions(c: ChipplyCheckCandidate) {
+  async function readHistory() {
     const p = await readProvider();
     const since = payeeLookupSince(now());
     const [payees, vendors] = await Promise.all([p.findCheckPayeesSince!(since), p.listActiveVendors!()]);
+    return {since,payees,vendors};
+  }
+  async function readPayeeSuggestions(c: ChipplyCheckCandidate, history = readHistory()) {
+    const {since,payees,vendors}=await history;
     return { since, vendorsScanned: payees.length, suggestions: rankPayeeSuggestions(c, payees, vendors) };
   }
   function assertPayeeOpen(review: Review) {
@@ -286,7 +291,57 @@ export function createChecksService(deps: ChecksDeps) {
     throw new ChecksError(409, "uncertain", "An earlier write for this store has no confirmed result. Reconcile it before doing anything else; nothing was changed.");
   }
 
+  function stagedReview(storeId: string, by: string, existing: Review | null, ev: Awaited<ReturnType<typeof readOnlyEvaluate>>) {
+    const overrides=existing?.overrides ?? {};
+    const review: Review = {
+      storeId, state: ev.holds.length ? "held" : "draft", draft: ev.draft, draftHash: ev.hash, holds: ev.holds,
+      sourceDraft: ev.sourceDraft, overrides, editRevision: existing?.editRevision ?? 0,
+      notes: existing?.notes ?? [], audit: existing?.audit ?? [],
+      vendorPlan: ev.findings?.vendorPlan ?? { kind: "unavailable", reason: !ev.draft ? "Complete the draft before vendor verification" : `QuickBooks ${environment === "production" ? "" : "sandbox "}is not connected` },
+      stagedAt: ts(), stagedBy: by, approvedAt: null, approvedBy: null, approvedHash: null,
+      vendor: null, check: null, sandboxCompany: ev.findings?.companyName ?? null,
+      attempts: existing?.attempts ?? { vendor: 0, check: 0 }, uncertain: null,
+      events: [...(existing?.events ?? [])],
+      environment, pendingConfirmation: null, writeLog: existing?.writeLog ?? [],
+      vendorDecision: existing?.vendorDecision ?? null, vendorCandidates: ev.findings?.vendorCandidates ?? [], vendorNearMisses: ev.findings?.vendorNearMisses ?? [],
+      payeePick: existing?.payeePick ?? null, payeeLookup: existing?.payeeLookup ?? null,
+    };
+    event(review, by, "staged", review.holds.length ? `${review.holds.length} hold(s)` : undefined);
+    return review;
+  }
+
+  // Return a batch-scoped lookup, never a company-wide persistent cache. A failed
+  // read is shared too: don't hammer QuickBooks or substitute an empty result.
+  function historyBatch(by: string, refresh: boolean) {
+    let history: ReturnType<typeof readHistory> | undefined;
+    return (storeId: string, salesId: string) => deps.store.withStoreLock(storeId, async () => {
+      const saved = await deps.store.getReview(storeId);
+      if (saved?.check || saved?.vendor || saved?.approvedHash || saved?.payeePick || saved?.pendingConfirmation ||
+          (saved && (saved.state !== "held" || !!saved.draft || activeOverrides(saved.overrides).length)))
+        return result("skipped", "Existing draft, pick or locked check");
+      await assertNoPendingWrite(saved, storeId, by);
+      const {c,all} = await loadCandidate(storeId);
+      if (c.eventId !== salesId || c.chipplyStoreId !== storeId || c.pendingEmail || !c.hasAccountSummary || c.report?.status !== "finalized" || c.label !== "check_ready")
+        return result("blocked", "Check reports and store readiness");
+      const ev = await evaluateSource(c,all,saved?.overrides);
+      const issue = ev.holds.find(h=> !["missing_notes_no_verified_prior_check","accounts_missing"].includes(h.code));
+      if (issue || c.partialInstructions || (c.notes?.payeeName && !completeAddress(c.notes.mailingAddress))) return result("blocked", issue?.message ?? "Incomplete payment instructions");
+      if (c.notes?.payeeName || c.priorChecks.some(p=>p.verified) || ev.draft)
+        return result("skipped",c.notes?.payeeName ? "Payee in store instructions" : "Verified prior check");
+      assertNoSourcePayee(c);
+      if (!refresh && saved?.payeeLookup && (!saved.payeeLookup.bulkSalesId || saved.payeeLookup.bulkSalesId === salesId) && saved.holds.some(h=>h.code === "missing_notes_no_verified_prior_check"))
+        return result(saved.payeeLookup.suggestions.length ? "review" : "none", "Already searched");
+      const found=await readPayeeSuggestions(c,history ??= readHistory());
+      const review=stagedReview(storeId,by,saved,{...ev,findings:null});
+      review.payeeLookup={bulkSalesId:salesId,at:ts(),by,...found};
+      event(review,by,"payee_lookup",`Bulk lookup: ${found.suggestions.length} suggestions`);
+      await deps.store.saveReview(review);
+      return found.suggestions.length ? result("review",`${found.suggestions.length} to review`) : result("none","No match — review Notes");
+    });
+  }
+
   const svcRef = {
+    historyBatch,
     async overview() {
       const [candidates, reviews] = await Promise.all([deps.source.listCandidates(), deps.store.listReviews()]);
       const byStore = new Map(reviews.map(r => [r.storeId, r]));
@@ -384,20 +439,7 @@ export function createChecksService(deps: ChecksDeps) {
         // Staff edits are kept across re-staging; they are re-checked against the fresh source.
         const overrides = existing?.overrides ?? {};
         const ev = await readOnlyEvaluate(c, all, overrides, existing?.vendorDecision);
-        const review: Review = {
-          storeId, state: ev.holds.length ? "held" : "draft", draft: ev.draft, draftHash: ev.hash, holds: ev.holds,
-          sourceDraft: ev.sourceDraft, overrides, editRevision: existing?.editRevision ?? 0,
-          notes: existing?.notes ?? [], audit: existing?.audit ?? [],
-          vendorPlan: ev.findings?.vendorPlan ?? { kind: "unavailable", reason: `QuickBooks ${environment === "production" ? "" : "sandbox "}is not connected` },
-          stagedAt: ts(), stagedBy: by, approvedAt: null, approvedBy: null, approvedHash: null,
-          vendor: null, check: null, sandboxCompany: ev.findings?.companyName ?? null,
-          attempts: existing?.attempts ?? { vendor: 0, check: 0 }, uncertain: null,
-          events: [...(existing?.events ?? [])],
-          environment, pendingConfirmation: null, writeLog: existing?.writeLog ?? [],
-          vendorDecision: existing?.vendorDecision ?? null, vendorCandidates: ev.findings?.vendorCandidates ?? [], vendorNearMisses: ev.findings?.vendorNearMisses ?? [],
-          payeePick: existing?.payeePick ?? null, payeeLookup: existing?.payeeLookup ?? null,
-        };
-        event(review, by, "staged", review.holds.length ? `${review.holds.length} hold(s)` : undefined);
+        const review = stagedReview(storeId, by, existing, ev);
         await deps.store.saveReview(review);
         return review;
       });
@@ -615,6 +657,12 @@ export function createChecksService(deps: ChecksDeps) {
         if (choice === "pick") {
           if (review.payeePick) throw new ChecksError(409, "payee_already_picked", "A payee is already picked. Clear it first.");
           assertNoSourcePayee(c);
+          if (review.payeeLookup?.bulkSalesId && (review.payeeLookup.bulkSalesId !== c.eventId || !c.hasAccountSummary ||
+              c.pendingEmail || c.report?.status !== "finalized" || c.label !== "check_ready" ||
+              !review.payeeLookup.suggestions.some(s => s.vendorId === input.vendorId)))
+            throw new ChecksError(409, "source_changed", "Store or suggestions changed; review this store and search again.");
+          if (c.hasAccountSummary && (c.notes?.payeeName || c.partialInstructions || c.sourceHolds?.length))
+            throw new ChecksError(409,"source_changed","Check current report and payment instructions before picking a payee.");
           reason = cleanNote(input.reason);
           if (!reason) throw new ChecksError(400, "note_required", "Add a brief reason for picking this payee.");
           const fresh = await readPayeeSuggestions(c);

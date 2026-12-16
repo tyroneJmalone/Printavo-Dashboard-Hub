@@ -1,3 +1,4 @@
+import { BulkFetch, fetchTime, useBulkFetch } from "@/components/chipply/BulkFetch";
 import { useListSort } from "@/components/chipply/useListSort";
 import { ReportDatePresets } from "@/components/ReportDatePresets";
 import { useMemo, useRef, useState } from "react";
@@ -822,6 +823,7 @@ export default function ChipplyStores() {
       })),
     [storesQuery.data, filters],
   );
+  const bulk = useBulkFetch(filteredStores.map(r => r.store.id), JSON.stringify(filters));
   const list = useListSort(filteredStores, [
     { label: "Store", value: r => r.store.storeName },
     { label: "Closed date", value: r => r.store.closedAt?.slice(0, 10) },
@@ -830,6 +832,10 @@ export default function ChipplyStores() {
     { label: "Fundraising", value: r => r.store.fundraising == null ? null : Number(r.store.fundraising), right: true },
     { label: "Customer", value: r => r.store.pvCustomerCompany },
     { label: "Invoices", value: r => r.linkedInvoiceCount, right: true },
+    ...(bulk.admin ? [
+      { label: "Reports fetched", value: (r: typeof filteredStores[number]) => bulk.times.get(r.store.id)?.reports },
+      { label: "Close email fetched", value: (r: typeof filteredStores[number]) => bulk.times.get(r.store.id)?.email },
+    ] : []),
   ]);
   // Detected rows have no closed date — only the text search applies there.
   const filteredDetected = useMemo(
@@ -1010,6 +1016,7 @@ export default function ChipplyStores() {
           </div>
         )}
 
+        {tab === "stores" && <BulkFetch bulk={bulk} />}
         {tab === "categories" && <InvoiceCategories />}
         {tab === "stores" && (
           <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
@@ -1039,6 +1046,7 @@ export default function ChipplyStores() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-800 text-left text-xs text-slate-400">
+                      {bulk.admin && <th className="pl-3"><input type="checkbox" aria-label="Select all filtered stores" checked={bulk.all} onChange={bulk.toggleAll} className="accent-emerald-600" /></th>}
                       {list.headers}
                     </tr>
                   </thead>
@@ -1048,6 +1056,7 @@ export default function ChipplyStores() {
                         key={store.id}
                         className="border-b border-slate-800/60 last:border-0 hover:bg-slate-800/40"
                       >
+                        {bulk.admin && <td className="pl-3"><input type="checkbox" aria-label={`Select ${store.storeName} ${store.eventId}`} checked={bulk.picked.includes(store.id)} onChange={()=>bulk.toggle(store.id)} className="accent-emerald-600" /></td>}
                         <td className="px-4 py-2.5">
                           <Link
                             href={`/chipply/${store.id}`}
@@ -1086,6 +1095,10 @@ export default function ChipplyStores() {
                             {linkedInvoiceCount}
                           </span>
                         </td>
+                        {bulk.admin && <>
+                          <td className="px-3 py-2 text-xs text-slate-300">{fetchTime(bulk.times.get(store.id)?.reports)}</td>
+                          <td className="px-3 py-2 text-xs text-slate-300">{fetchTime(bulk.times.get(store.id)?.email)}</td>
+                        </>}
                       </tr>
                     ))}
                   </tbody>

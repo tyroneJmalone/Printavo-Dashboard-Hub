@@ -441,3 +441,10 @@ test("watch: per-check and daily caps; a sign-in page stops the rest", async () 
   const w = await s.svc.runWatch("2026-12-16", async () => rows);
   assert.equal(s.calls.filter(c => c.startsWith("download:")).length, 1); assert.match(w.skippedReason ?? "", /sign in again/);
 });
+
+test('bulk download waits for both imports and refuses changed Sales ID',async()=>{
+ const e=env();await ready(e);
+ await assert.rejects(e.svc.runQueued('st1',A,'123456'),/Sales ID changed/);
+ assert.equal((await e.svc.runQueued('st1',A,SID)).state,'imported');
+ assert.deepEqual(e.imports.map(i=>i.kind),['data','summary']);
+});

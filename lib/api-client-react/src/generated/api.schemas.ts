@@ -5,6 +5,71 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+export interface ChipplyFetchRequest {
+  retryId?: string;
+  /**
+     * @minItems 1
+     * @maxItems 500
+     */
+  storeIds?: string[];
+  refresh?: boolean;
+  email?: boolean;
+  reports?: boolean;
+  payees?: boolean;
+}
+
+export type ChipplyFetchStepState = typeof ChipplyFetchStepState[keyof typeof ChipplyFetchStepState];
+
+
+export const ChipplyFetchStepState = {
+  queued: 'queued',
+  running: 'running',
+  done: 'done',
+  skipped: 'skipped',
+  failed: 'failed',
+  paused: 'paused',
+  review: 'review',
+  none: 'none',
+  blocked: 'blocked',
+} as const;
+
+export interface ChipplyFetchStep {
+  state: ChipplyFetchStepState;
+  detail: string;
+  started?: string;
+}
+
+export interface ChipplyFetchItem {
+  id: string;
+  name: string;
+  salesId: string;
+  email?: ChipplyFetchStep;
+  reports?: ChipplyFetchStep;
+  payees?: ChipplyFetchStep;
+}
+
+export interface ChipplyFetchJob {
+  id: string;
+  created: string;
+  active: boolean;
+  refresh: boolean;
+  items: ChipplyFetchItem[];
+}
+
+export interface ChipplyFetchTimes {
+  id: string;
+  /** @nullable */
+  reports: string | null;
+  /** @nullable */
+  email: string | null;
+}
+
+export interface ChipplyFetchOverview {
+  live: boolean;
+  job?: ChipplyFetchJob;
+  times: ChipplyFetchTimes[];
+}
+
 export type AutoPrintSummaryEmailDeliveriesItem = {
   slot: string;
   state: string;

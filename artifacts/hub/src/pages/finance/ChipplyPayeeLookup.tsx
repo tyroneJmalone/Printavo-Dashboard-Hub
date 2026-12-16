@@ -28,7 +28,7 @@ export function PayeeLookupPanel({ review, qbLabel, canRead }: { review: Review;
     onSuccess: (r) => {
       const n = r.payeeLookup?.suggestions.length ?? 0;
       toast({ title: n ? `${n} possible payee${n === 1 ? "" : "s"} found` : "No likely payee found", description: `Read-only search of ${qbLabel} checks. Nothing was changed.` });
-      cache.invalidateQueries({ queryKey: CHECKS_KEY });
+      cache.invalidateQueries({ queryKey: CHECKS_KEY }); cache.invalidateQueries({queryKey: ["chipply-store-check-holds"]});
     },
     onError: (e) => toast({ title: "Lookup failed", description: errText(e), variant: "destructive" }),
   });
@@ -36,7 +36,7 @@ export function PayeeLookupPanel({ review, qbLabel, canRead }: { review: Review;
     mutationFn: (body: { choice: "pick"; vendorId: string; reason: string } | { choice: "clear" }) => post("payee_choice", body),
     onSuccess: (_r, body) => {
       toast({ title: body.choice === "pick" ? "Payee picked" : "Payee pick removed", description: `Approval is needed again. Nothing was changed in ${qbLabel}.` });
-      setPicking(null); setReason(""); cache.invalidateQueries({ queryKey: CHECKS_KEY });
+      setPicking(null); setReason(""); cache.invalidateQueries({ queryKey: CHECKS_KEY }); cache.invalidateQueries({queryKey: ["chipply-store-check-holds"]});
     },
     onError: (e) => { toast({ title: "Payee not saved", description: errText(e), variant: "destructive" }); cache.invalidateQueries({ queryKey: CHECKS_KEY }); },
   });

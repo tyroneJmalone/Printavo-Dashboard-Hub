@@ -8,6 +8,83 @@
 import * as zod from 'zod';
 
 
+export const GetChipplyBulkFetchResponse = zod.object({
+  "live": zod.boolean(),
+  "job": zod.object({
+  "id": zod.string(),
+  "created": zod.string(),
+  "active": zod.boolean(),
+  "refresh": zod.boolean(),
+  "items": zod.array(zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "salesId": zod.string(),
+  "email": zod.object({
+  "state": zod.enum(['queued', 'running', 'done', 'skipped', 'failed', 'paused', 'review', 'none', 'blocked']),
+  "detail": zod.string(),
+  "started": zod.string().optional()
+}).optional(),
+  "reports": zod.object({
+  "state": zod.enum(['queued', 'running', 'done', 'skipped', 'failed', 'paused', 'review', 'none', 'blocked']),
+  "detail": zod.string(),
+  "started": zod.string().optional()
+}).optional(),
+  "payees": zod.object({
+  "state": zod.enum(['queued', 'running', 'done', 'skipped', 'failed', 'paused', 'review', 'none', 'blocked']),
+  "detail": zod.string(),
+  "started": zod.string().optional()
+}).optional()
+}))
+}).optional(),
+  "times": zod.array(zod.object({
+  "id": zod.string(),
+  "reports": zod.string().nullable(),
+  "email": zod.string().nullable()
+}))
+})
+
+
+export const queueChipplyFetchBodyStoreIdsMax = 500;
+
+
+
+export const QueueChipplyFetchBody = zod.object({
+  "retryId": zod.string().optional(),
+  "storeIds": zod.array(zod.string().uuid()).min(1).max(queueChipplyFetchBodyStoreIdsMax).optional(),
+  "refresh": zod.boolean().optional(),
+  "email": zod.boolean().optional(),
+  "reports": zod.boolean().optional(),
+  "payees": zod.boolean().optional()
+})
+
+export const QueueChipplyFetchResponse = zod.object({
+  "id": zod.string(),
+  "created": zod.string(),
+  "active": zod.boolean(),
+  "refresh": zod.boolean(),
+  "items": zod.array(zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "salesId": zod.string(),
+  "email": zod.object({
+  "state": zod.enum(['queued', 'running', 'done', 'skipped', 'failed', 'paused', 'review', 'none', 'blocked']),
+  "detail": zod.string(),
+  "started": zod.string().optional()
+}).optional(),
+  "reports": zod.object({
+  "state": zod.enum(['queued', 'running', 'done', 'skipped', 'failed', 'paused', 'review', 'none', 'blocked']),
+  "detail": zod.string(),
+  "started": zod.string().optional()
+}).optional(),
+  "payees": zod.object({
+  "state": zod.enum(['queued', 'running', 'done', 'skipped', 'failed', 'paused', 'review', 'none', 'blocked']),
+  "detail": zod.string(),
+  "started": zod.string().optional()
+}).optional()
+}))
+})
+
+
 export const GetAutoPrintSummaryEmailResponse = zod.object({
   "recipient": zod.string(),
   "schedule": zod.string(),

@@ -31,6 +31,9 @@ export interface ChipplyCheckCandidate {
    * names. Synthetic fixture rows always carry null.
    */
   chipplyStoreId: string | null;
+  hasAccountSummary?: boolean;
+  partialInstructions?: boolean;
+  pendingEmail?: boolean;
   report: {
     status: "finalized" | "draft";
     finalizedAt: string | null;
@@ -351,7 +354,7 @@ export interface Review {
   /** Admin's pick of an earlier QuickBooks check payee (only when Chipply lists no payee). */
   payeePick?: PayeePick | null;
   /** Last on-demand search of QuickBooks check history for this store (admin-triggered). */
-  payeeLookup?: { at: string; by: string; since: string; vendorsScanned: number; suggestions: PayeeSuggestion[] } | null;
+  payeeLookup?: { bulkSalesId?: string; at: string; by: string; since: string; vendorsScanned: number; suggestions: PayeeSuggestion[] } | null;
 }
 
 export interface ConfirmationSummary {

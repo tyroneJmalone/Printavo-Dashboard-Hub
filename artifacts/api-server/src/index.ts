@@ -21,6 +21,7 @@ import { refreshDueShipments } from "./lib/purchasing/carrierTracking";
 import { launchBackgroundWorkers } from "./lib/backgroundWorkers";
 import { startQuoteQueueMonitor } from "./lib/quoteIntake/quoteQueue";
 import { createPgDirectDeps } from "./lib/quoteIntake/pgDirect";
+import { startBulkRecovery } from "./routes/chipplyBulkFetch";
 import { startCloseEmailImportScheduler } from "./lib/chipply/closeEmailAutoImport";
 import { startWeeklyCycleScheduler } from "./lib/finance/chipplyChecks/weeklyCycleRuntime";
 import { startChipplyAutoFetchScheduler } from "./lib/finance/reportBrowser/chipplyAutoFetchRuntime";
@@ -82,6 +83,7 @@ initializePrintavoConnection().then(() => app.listen(port, (err) => {
     { name: "chipply-checks-weekly-cycle", start: () => startWeeklyCycleScheduler(logger) },
     // Chipply report downloads: published Hub only, Wednesdays 7 AM Eastern, only when an admin turned it on.
     { name: "chipply-report-auto-download", start: () => startChipplyAutoFetchScheduler(logger) },
+    { name: "chipply-bulk-recovery", start: startBulkRecovery },
     { name: "knowledge-drive-sync", start: () => startKnowledgeDriveScheduler(logger) },
     { name: "shipment-tracking-refresh", start: () => {
       if (process.env.NODE_ENV !== "production") return;

@@ -141,10 +141,11 @@ const same = (a: unknown, b: unknown) => (a === null || a === undefined || a ===
 
 export type FetchOutcome = "filled" | "pending_review" | "already_up_to_date" | "not_found";
 
-export async function fetchCloseEmailForStore(storeId: string, by: string) {
+export async function fetchCloseEmailForStore(storeId: string, by: string, expectedSalesId?: string) {
   const s = await pool.query<{ event_id: string | null; store_name: string }>("SELECT event_id, store_name FROM chipply_stores WHERE id = $1", [storeId]);
   const store = s.rows[0];
   if (!store) throw Object.assign(new Error("Store not found"), { status: 404 });
+  if (expectedSalesId && expectedSalesId !== store.event_id) throw new Error("Sales ID changed");
   if (!store.event_id) throw Object.assign(new Error("This store has no Chipply Sales ID, so its close email cannot be matched."), { status: 409 });
   const known = await pool.query<{ message_id: string; conversation_id: string }>(
     "SELECT message_id, conversation_id FROM chipply_close_email_imports WHERE sales_id = $1", [store.event_id]);
@@ -192,6 +193,10 @@ async function applyFoundEmail(storeId: string, f: FoundEmail, by: string, r: Fi
        VALUES ($1,$2,$3,$4,$5,'manual_fetch',$6,$7) ON CONFLICT (message_id) DO NOTHING`,
       [f.messageId, f.conversationId, f.subject.slice(0, 500), f.deliveredAt, f.draft.eventId,
         `Fetched on request by ${by}. Filled: ${filled.join(", ") || "nothing"}${differing.length ? `; differing (for review): ${differing.join(", ")}` : ""}.`, storeId]);
+    // The import ledger is unique per message, so it cannot timestamp repeat fetches.
+    await client.query(`INSERT INTO app_settings (key,value) VALUES ($1,jsonb_build_object('at',now()))
+      ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`,
+      [`chipply_email_success:${storeId}:${f.draft.eventId}`]);
     await client.query("COMMIT");
     return { outcome, filled, differing, email: { subject: f.subject, deliveredAt: f.deliveredAt.toISOString() }, skipped: r.skipped, conversationsChecked: r.conversationsChecked };
   } catch (e) {

@@ -50,6 +50,7 @@ export interface HubStoreRow {
   account_summary?: AccountSummary | null;
   /** Current Data Export snapshot: its Sales Order and extended Fundraising total in cents. */
   de_sales_order?: string | null;
+  pending_email?: boolean;
   de_fundraising_cents?: string | number | null;
   /** Current Data Export: row counts per "Status" / "Production Status" value (absent on older imports). */
   de_status_counts?: Record<string, Record<string, number>> | null;
@@ -207,6 +208,10 @@ export function candidateFromStore(row: HubStoreRow, prior: ChipplyCheckCandidat
     label: (as ? !n.status || /^ready$/i.test(n.status) : !!n.status && /^ready$/i.test(n.status)) ? "check_ready" : null,
     labeledBy: null,
     chipplyStoreId: row.id,
+    hasAccountSummary: !!as,
+    pendingEmail: !!row.pending_email,
+    partialInstructions: !payee && (!!(n.mailTo || n.printOn || as?.profitCheck.mailTo) ||
+      /^\s*(?:check\s+payee|payee|print\s+on\s+check|mail\s+(?:check\s+)?to)\s*:/im.test(row.notes ?? "")),
     report,
     notes: (payee || mailingAddress || n.printOn) ? {
       payeeName: payee, printOnCheckName: n.printOn ?? null, mailingAddress, sourceUrl: null,
@@ -241,6 +246,7 @@ export function createHubChipplySource(deps: {
     `SELECT id::text AS id, event_id, store_name, organization_name, org_contact, closed_at::text AS closed_at,
             fundraising::text AS fundraising, org_fee::text AS org_fee, cc_processing_fee::text AS cc_processing_fee,
             order_total::text AS order_total, pv_customer_id, notes,
+            EXISTS(SELECT FROM chipply_store_pending_updates u WHERE u.store_id=chipply_stores.id AND u.status='pending') AS pending_email,
             (SELECT a.parsed FROM chipply_account_summaries a WHERE a.store_id = chipply_stores.id
               ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS account_summary,
             (SELECT d.payload->>'salesOrder' FROM chipply_data_current c JOIN chipply_data_snapshots d ON d.id = c.snapshot_id

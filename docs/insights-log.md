@@ -6,6 +6,11 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 16 — Bulk store preparation and Payee Review approved and built
+Tyler approved the two proposals below. Admins can select up to 500 filtered stores and confirm a saved queue for close emails, report pairs and/or payee lookup. One queue runs at a time; the latest queue stays visible until replaced. Missing-only skips existing report pairs (including manual uploads), recorded emails and previous searches. Refresh requests new results. A dash in a fetch column means no successful fetch time is recorded, not proof that files are missing. Older repeat email reads and downloads outside the retained history cannot be reconstructed.
+
+Email and report results are independent. Retry failed, paused and blocked work after fixing sign-in, browser time or source issues. Payee lookup runs last in the published Hub, or by itself for stores already prepared. Finance → Chipply Checks → Payee Review shows suggestions for individual confirmation with a reason. The queue never approves, creates vendors or writes checks. Verification used simulations, not live providers.
+
 ### Dec 16 — Find past QuickBooks payees after bulk store imports
 **Could payee lookup be a second batch step because the Account Summary is needed?** Yes. Proposed, not approved or built. Offer an admin-selected **Find past QuickBooks payees** step after imports, or run it by itself for selected stores with current reports. The Account Summary tells us whether Chipply already specifies a recipient; it isn't the search key. Check each store's report pair and Notes first, then verified prior Hub checks. Skip resolved or locked checks. Distinguish a missing report or a partial/conflicting instruction from a genuinely missing payee. Do not replace staged edits or existing choices.
 

@@ -43,6 +43,28 @@ tags:
   - name: knowledge
     description: Staff knowledge base and grounded customer-message playground
 paths:
+  /finance/chipply-checks/bulk-fetch:
+    get:
+      operationId: getChipplyBulkFetch
+      responses:
+        '200':
+          description: Latest queue and successful fetch times
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChipplyFetchOverview' }
+    post:
+      operationId: queueChipplyFetch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChipplyFetchRequest' }
+      responses:
+        '202':
+          description: Saved queue
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChipplyFetchJob' }
   /print-queue/autoprint/summary-email:
     get:
       operationId: getAutoPrintSummaryEmail
@@ -9219,6 +9241,55 @@ components:
       description: Current invoice/quote owner email
       schema: { type: string }
   schemas:
+    ChipplyFetchRequest:
+      type: object
+      properties:
+        retryId: { type: string }
+        storeIds: { type: array, minItems: 1, maxItems: 500, items: { type: string, format: uuid } }
+        refresh: { type: boolean }
+        email: { type: boolean }
+        reports: { type: boolean }
+        payees: { type: boolean }
+    ChipplyFetchStep:
+      type: object
+      required: [state, detail]
+      properties:
+        state: { type: string, enum: [queued, running, done, skipped, failed, paused, review, none, blocked] }
+        detail: { type: string }
+        started: { type: string }
+    ChipplyFetchItem:
+      type: object
+      required: [id, name, salesId]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        salesId: { type: string }
+        email: { $ref: '#/components/schemas/ChipplyFetchStep' }
+        reports: { $ref: '#/components/schemas/ChipplyFetchStep' }
+        payees: { $ref: '#/components/schemas/ChipplyFetchStep' }
+    ChipplyFetchJob:
+      type: object
+      required: [id, created, refresh, items, active]
+      properties:
+        id: { type: string }
+        created: { type: string }
+        active: { type: boolean }
+        refresh: { type: boolean }
+        items: { type: array, items: { $ref: '#/components/schemas/ChipplyFetchItem' } }
+    ChipplyFetchTimes:
+      type: object
+      required: [id, reports, email]
+      properties:
+        id: { type: string }
+        reports: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+    ChipplyFetchOverview:
+      type: object
+      required: [times, live]
+      properties:
+        live: { type: boolean }
+        job: { $ref: '#/components/schemas/ChipplyFetchJob' }
+        times: { type: array, items: { $ref: '#/components/schemas/ChipplyFetchTimes' } }
     AutoPrintSummaryEmail:
       type: object
       required: [recipient, schedule, deliveries]
