@@ -8,6 +8,7 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ### Dec 16 — Moose Pond Association payee not recognized
 Both Account Summary imports for Sales ID 652082 lack a recognized payee, and the Hub's separate store Notes are empty. The import saves extracted fields, not the original PDF or all Notes text. “No PROFIT CHECK note” means no recognized label, not proof there are no instructions. Compare the original wording and layout before changing matching or relying on a history suggestion.
+Tyler confirmed a standalone organization and mailing address here is a payee instruction. Added recognition for one-line PO box and street addresses with clear separators, tested through the draft. After publishing, download both reports again to parse the original instructions; previously saved versions are retained.
 
 ### Dec 16 — Bulk store preparation and Payee Review approved and built
 Tyler approved the two proposals below. Admins can select up to 500 filtered stores and confirm a saved queue for close emails, report pairs and/or payee lookup. One queue runs at a time; the latest queue stays visible until replaced. Missing-only skips existing report pairs (including manual uploads), recorded emails and previous searches. Refresh requests new results. A dash in a fetch column means no successful fetch time is recorded, not proof that files are missing. Older repeat email reads and downloads outside the retained history cannot be reconstructed.

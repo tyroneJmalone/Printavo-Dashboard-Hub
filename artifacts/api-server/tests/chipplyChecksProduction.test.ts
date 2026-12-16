@@ -683,8 +683,29 @@ test("account summary: fails closed on a broken Net Total, a missing fee line, o
   assert.equal(none.profitCheck.payeeName, null); assert.ok(none.profitCheck.problem);
 });
 
+const withNote = (note: string) => parseAccountSummaryText(AS_TEXT.replace(/PROFIT CHECK:[\s\S]*?\nTotals\n/, `${note}\n\nTotals\n`));
+
+test("unlabeled one-line Account Summary payee reaches the draft without changing totals", () => {
+  const summary = withNote("Moose Pond Association PO Box 674. Bridgton, ME 04009");
+  assert.equal(summary.profitCheck.problem, null);
+  assert.equal(summary.profitCheck.mailTo, "PO Box 674, Bridgton, ME 04009");
+  const row = { ...AS_ROW, account_summary: summary };
+  const {draft, holds} = buildDraft(candidateFromStore(row, []), ACCTS);
+  assert.deepEqual(holds, []);
+  assert.equal(draft?.payeeName, "Moose Pond Association");
+  assert.equal(draft?.amount, "316.00");
+  assert.deepEqual(draft?.mailingAddress, {line1:"PO Box 674",line2:null,city:"Bridgton",state:"ME",postalCode:"04009"});
+  assert.ok(candidateFromStore({...row,notes:"Check payee: Other"}, []).sourceHolds?.some(h=>h.code==="payee_sources_disagree"));
+  assert.equal(withNote("Lincoln PTO 1 Main St, Concord, NH 03301").profitCheck.payeeName, "Lincoln PTO");
+  for (const note of ["Ship to School PO Box 7, Concord, NH 03301", "Club PO Box 674.", "Club PO Box 7, Concord, NH 03301\nOther PO Box 8, Concord, NH 03301", "1 Main St, Concord, NH 03301"]) {
+    const result = withNote(note).profitCheck;
+    assert.equal(result.payeeName, null);
+    assert.ok(result.problem && !result.problem.startsWith("No PROFIT"));
+  }
+});
+
 test("an absent PROFIT CHECK note allows a history pick, but ambiguous notes still hold", () => {
-  const summary = parseAccountSummaryText(AS_TEXT.replace("PROFIT CHECK:", "PAYOUT:"));
+  const summary = withNote("");
   const c = candidateFromStore({ ...AS_ROW, account_summary: summary }, []);
   assert.deepEqual(buildDraft(c, ACCTS).holds.map(h => h.code), ["missing_notes_no_verified_prior_check"]);
   const payeePick = { vendorId: "v1", displayName: "Lincoln PTO", printOnCheckName: "Lincoln PTO",
@@ -762,7 +783,7 @@ test("account summary: individually named organization fees (even repeated) are 
 });
 
 test('bulk history reads one set of checks and vendors; never chooses or writes',async()=>{
- const summary=parseAccountSummaryText(AS_TEXT.replace('PROFIT CHECK:', 'PAYOUT:'));
+ const summary=withNote("");
  const a={...AS_ROW,account_summary:summary};
  const b={...a,id:'8b1e2c1a-0000-4000-8000-000000000002',event_id:'234567',de_sales_order:'234567',account_summary:{...summary,salesOrder:'234567'},store_name:'Unrelated',organization_name:'Unrelated'};
  const {svc,q,store}=await prodService({rows:[a,b]});

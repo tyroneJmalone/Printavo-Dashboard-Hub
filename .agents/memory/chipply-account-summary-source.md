@@ -10,3 +10,6 @@ Ready + Complete are automatic for Account-Summary stores (all DE rows Status an
 **Why:** Tyler asked (2026-12-13) to drop those Notes lines unless automatable; admin approval in Chipply Checks remains the human gate.
 
 **PROFIT CHECK label wording varies** (2026-12-14): stores write "Profit checks made to:" etc. Consume the whole label; a payee that still looks like a label fragment must become a hold, never the payee. A parser-flagged `problem` means the Account Summary payee/address is not used at all.
+
+**Unlabeled Notes (2026-12-16):** Tyler confirms a standalone organization and mailing address in the Account Summary Notes is payee information even without PROFIT CHECK.
+**Why:** “payee info is the only time this type of address info is recorded in that spot.” Keep this specific to Account Summary Notes, not arbitrary addresses elsewhere.
