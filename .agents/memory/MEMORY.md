@@ -125,3 +125,4 @@
 - [Mint Ask pilot rules](mint-ask-pilot.md) — GET never writes answers; one claimed send per record, never retried; primary Missive token can send as it@.
 - [Chipply payee pick from QB history](chipply-payee-lookup.md) — admin pick only when no source payee; later disagreement holds; pick never creates a vendor.
 - [Chipply check one-week rule](chipply-check-week-rule.md) — payable 7 days after close (latest close email); order statuses never hold a check.
+- [Stale lib declarations](stale-lib-declarations.md) — per-artifact typecheck reads gitignored lib dist; phantom "no exported member" errors = run typecheck:libs, not regen.
