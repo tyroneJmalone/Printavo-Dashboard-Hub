@@ -1,3 +1,4 @@
+import { useListSort } from "@/components/chipply/useListSort";
 import { useMemo, useState } from "react";
 import { Link } from "wouter";
 import { AlertTriangle, CheckCircle2, ChevronRight, ExternalLink, History, Loader2, XCircle } from "lucide-react";
@@ -171,6 +172,16 @@ export function ThisWeekCard({ rows, isProd, loading, error, weeklyError, latest
   /** Why one-click approval is unavailable (writes off, not connected, batches off); null when it can run. */
   approveBlockedReason: string | null;
 }) {
+  const closedDate = (r: WeekRow) => (r.candidate?.closedAt ?? r.entry?.closedAt)?.slice(0, 10);
+  const list = useListSort(rows, [
+    { label: "Store", value: r => r.storeName },
+    { label: "Store Closed Date", value: closedDate },
+    { label: "Payee", value: r => r.payee },
+    { label: "Amount", value: r => r.amount == null ? null : Number(r.amount), right: true },
+    { label: "Status", value: statusText },
+    { label: "Check date", value: r => r.checkAt ? Date.parse(r.checkAt) : null },
+    { label: "QuickBooks check #", value: r => r.checkId },
+  ]);
   // Every selectable row starts ticked; the admin unticks exceptions.
   const [unpicked, setUnpicked] = useState<Set<string>>(new Set());
   const [result, setResult] = useState<Batch | null>(null);
@@ -217,23 +228,19 @@ export function ThisWeekCard({ rows, isProd, loading, error, weeklyError, latest
       ) : (
         <>
           {/* Desktop / tablet table */}
-          <table className="hidden md:table w-full text-sm">
+          <div className="hidden md:block overflow-x-auto">
+          <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-800 text-left text-xs text-slate-400">
                 <th className="pl-4 pr-1 py-2.5 w-8">
                   {readyKeys.size > 0 && <input type="checkbox" aria-label="Select all ready" checked={allOn} className="h-4 w-4 accent-[#059669]"
                     onChange={e => setUnpicked(e.target.checked ? new Set() : new Set(readyKeys))} data-testid="checkbox-week-all" />}
                 </th>
-                <th className="px-3 py-2.5 font-semibold">Store</th>
-                <th className="px-3 py-2.5 font-semibold">Payee</th>
-                <th className="px-3 py-2.5 font-semibold text-right">Amount</th>
-                <th className="px-3 py-2.5 font-semibold">Status</th>
-                <th className="px-3 py-2.5 font-semibold">Check date</th>
-                <th className="px-3 pr-4 py-2.5 font-semibold">QuickBooks check #</th>
+                {list.headers}
               </tr>
             </thead>
             <tbody>
-              {rows.map(r => (
+              {list.sorted.map(r => (
                 <tr key={r.key} onClick={() => onOpen(r)} data-testid={`row-check-${r.key}`}
                   className="border-b border-slate-800/60 last:border-0 cursor-pointer hover:bg-slate-800/40 align-top">
                   <td className="pl-4 pr-1 py-2.5">{box(r)}</td>
@@ -241,6 +248,7 @@ export function ThisWeekCard({ rows, isProd, loading, error, weeklyError, latest
                     <span className="font-semibold text-slate-100">{r.storeName}</span>
                     <div className="text-xs text-slate-500">{r.eventId ? `Sales ID ${r.eventId}` : "No Sales ID"}{r.entry?.reopened ? " · Reopened" : ""}</div>
                   </td>
+                  <td className="px-3 py-2.5 whitespace-nowrap text-slate-300">{day(closedDate(r))}</td>
                   <td className="px-3 py-2.5 text-slate-300">{r.payee ?? <span className="text-amber-300">Missing</span>}</td>
                   <td className="px-3 py-2.5 text-right text-slate-100 font-semibold whitespace-nowrap">{fmtMoney(r.amount)}</td>
                   <td className="px-3 py-2.5"><StatusPill r={r} /></td>
@@ -250,9 +258,11 @@ export function ThisWeekCard({ rows, isProd, loading, error, weeklyError, latest
               ))}
             </tbody>
           </table>
+          </div>
+          {list.mobile}
           {/* Phone: stacked rows, no horizontal scrolling */}
           <ul className="md:hidden divide-y divide-slate-800">
-            {rows.map(r => (
+            {list.sorted.map(r => (
               <li key={r.key} className="px-4 py-3 flex gap-3 cursor-pointer active:bg-slate-800/40" onClick={() => onOpen(r)} data-testid={`card-check-${r.key}`}>
                 <div className="pt-0.5 w-4 shrink-0">{box(r)}</div>
                 <div className="min-w-0 flex-1 space-y-1">
@@ -260,6 +270,7 @@ export function ThisWeekCard({ rows, isProd, loading, error, weeklyError, latest
                     <span className="font-semibold text-slate-100 break-words">{r.storeName}</span>
                     <span className="text-slate-100 font-semibold whitespace-nowrap">{fmtMoney(r.amount)}</span>
                   </div>
+                  <div className="text-xs text-slate-300">Store Closed Date: {day(closedDate(r))}</div>
                   <div className="text-xs text-slate-400 break-words">{r.eventId ? `Sales ID ${r.eventId}` : "No Sales ID"} · {r.payee ?? <span className="text-amber-300">payee missing</span>}</div>
                   <div className="flex items-center gap-2 flex-wrap text-xs">
                     <StatusPill r={r} />

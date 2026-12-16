@@ -1,3 +1,4 @@
+import { useListSort } from "@/components/chipply/useListSort";
 import { ReportDatePresets } from "@/components/ReportDatePresets";
 import { useMemo, useRef, useState } from "react";
 import {
@@ -821,6 +822,15 @@ export default function ChipplyStores() {
       })),
     [storesQuery.data, filters],
   );
+  const list = useListSort(filteredStores, [
+    { label: "Store", value: r => r.store.storeName },
+    { label: "Closed date", value: r => r.store.closedAt?.slice(0, 10) },
+    { label: "Orders", value: r => r.store.numOrders, right: true },
+    { label: "Total", value: r => r.store.totalDollars == null ? null : Number(r.store.totalDollars), right: true },
+    { label: "Fundraising", value: r => r.store.fundraising == null ? null : Number(r.store.fundraising), right: true },
+    { label: "Customer", value: r => r.store.pvCustomerCompany },
+    { label: "Invoices", value: r => r.linkedInvoiceCount, right: true },
+  ]);
   // Detected rows have no closed date — only the text search applies there.
   const filteredDetected = useMemo(
     () =>
@@ -1025,20 +1035,15 @@ export default function ChipplyStores() {
               </div>
             ) : (
               <div className="overflow-x-auto">
+                <div className="sticky left-0 w-fit">{list.mobile}</div>
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-800 text-left text-xs text-slate-400">
-                      <th className="px-4 py-2.5 font-semibold">Store</th>
-                      <th className="px-4 py-2.5 font-semibold">Closed date</th>
-                      <th className="px-4 py-2.5 font-semibold text-right">Orders</th>
-                      <th className="px-4 py-2.5 font-semibold text-right">Total</th>
-                      <th className="px-4 py-2.5 font-semibold text-right">Fundraising</th>
-                      <th className="px-4 py-2.5 font-semibold">Customer</th>
-                      <th className="px-4 py-2.5 font-semibold text-right">Invoices</th>
+                      {list.headers}
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredStores.map(({ store, linkedInvoiceCount }) => (
+                    {list.sorted.map(({ store, linkedInvoiceCount }) => (
                       <tr
                         key={store.id}
                         className="border-b border-slate-800/60 last:border-0 hover:bg-slate-800/40"
