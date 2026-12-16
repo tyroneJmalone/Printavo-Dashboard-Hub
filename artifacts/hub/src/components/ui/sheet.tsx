@@ -56,13 +56,24 @@ interface SheetContentProps
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof SheetPrimitive.Content>,
   SheetContentProps
->(({ side = "right", className, children, ...props }, ref) => (
+>(({ side = "right", className, children, onInteractOutside, ...props }, ref) => (
   <SheetPortal>
     <SheetOverlay />
     <SheetPrimitive.Content
       ref={ref}
       className={cn(sheetVariants({ side }), className)}
       {...props}
+      onInteractOutside={(e) => {
+        onInteractOutside?.(e)
+        if (e.defaultPrevented) return
+        // Confirmation/other dialogs opened from a drawer often render as page-level
+        // siblings (separate portal). Clicks inside them count as "outside" this
+        // sheet and would close it underneath the dialog; keep the sheet open.
+        const target = e.target
+        if (target instanceof Element && target.closest('[role="alertdialog"], [role="dialog"]')) {
+          e.preventDefault()
+        }
+      }}
     >
       <SheetPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-secondary">
         <X className="h-4 w-4" />

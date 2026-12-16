@@ -54,8 +54,9 @@ Chromium (`CHROMIUM_EXECUTABLE_PATH` or `chromium` on PATH). Screenshots go to
 
 Clicking Cancel (or any button) in a confirmation dialog also closed the store
 drawer a moment later: the dialogs render outside the drawer, so the drawer
-treated the click as an outside click. The drawer now ignores outside
-interactions that land inside an alert dialog.
+treated the click as an outside click. The shared `SheetContent`
+(`src/components/ui/sheet.tsx`) now ignores outside interactions that land
+inside any dialog or alert dialog, so every Hub drawer gets the same guard.
 
 The first confirmation dialog briefly switched to "Reconcile by reading
 QuickBooks?" (and the live dialog lost its values) while animating closed,
