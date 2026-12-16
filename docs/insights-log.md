@@ -6,6 +6,11 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 16 — Bulk report and close-email fetching from Chipply Stores
+**Can we select stores and queue Chipply reports and Missive close emails?** Yes, proposed, not built. Add checkboxes and Select all filtered results, confirm the count, then choose reports (Data Export + Account Summary), close emails, or both. Default to missing items only, with an explicit refresh option. Show separate results and last successful fetch times so a missed email doesn't hide a successful download.
+
+Use a saved background queue: the current Chipply downloader only handles one store at a time (typically 2–5 minutes), so wait for active downloads, avoid duplicates, pause for expired sign-in or usage limits and allow retrying failed items. Search Missive across accessible inboxes, including untagged conversations. Keep exact Sales ID checks, preserve existing report versions and flag conflicting email figures for review. Fetching can update check drafts but should never approve or write checks.
+
 ### Dec 16 — Close email arrival versus Hub fetch time
 Admins can see recorded close emails on the store under **Chipply check cycle → Close emails**. The timestamp is delivery time (Eastern), not when the Hub fetched the email. The Hub records when it first processes each message, but re-fetching the same message does not update that record. A reliable “Last fetched” next to the button would require recording repeat fetches separately. Suggested only.
 
