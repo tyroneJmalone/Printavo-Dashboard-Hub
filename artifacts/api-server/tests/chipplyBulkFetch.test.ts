@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { queueAlert } from "../src/lib/chipply/bulkFetchAlert";
 import {
   newJob,
   processQueue,
@@ -118,4 +119,28 @@ test("busy downloader waits; changes to Sales ID and pending email are never ign
   assert.deepEqual(calls, ["email one", "report one"]);
   assert.equal(job.items[0].payees?.state, "blocked");
   assert.equal(job.items[1].email?.state, "blocked");
+});
+test("only finished paused or blocked queues produce a count-only alert", async () => {
+  const { job, worker } = harness();
+  job.items[0].name = "Sensitive name";
+  await processQueue(job, {
+    ...worker,
+    reports: async () => result("paused", "Sensitive $999"),
+    save: async (checkpoint) => {
+      if (checkpoint.active) assert.equal(queueAlert(checkpoint), null);
+    },
+  });
+  const alert = queueAlert(job)!;
+  assert.equal(alert.href, "/chipply");
+  assert.match(alert.reason, /2 paused, 2 blocked/);
+  assert.doesNotMatch(JSON.stringify(alert), /Sensitive|999|123456|admin/);
+  retry(job, "admin");
+  await processQueue(job, worker);
+  assert.equal(queueAlert(job), null);
+  job.items[0].reports = result("failed", "error");
+  assert.equal(queueAlert(job), null);
+  for (const state of ["paused", "blocked"] as const) {
+    job.items[0].reports = result(state, "detail");
+    assert.ok(queueAlert(job));
+  }
 });

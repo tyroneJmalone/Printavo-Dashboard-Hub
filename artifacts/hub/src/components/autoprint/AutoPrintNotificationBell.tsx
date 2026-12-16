@@ -19,7 +19,7 @@ function BellInner({ align }: { align: "left" | "right" }) {
   }, [open]);
   const unread = data?.unread ?? 0;
   const badge = query.isError ? "!" : query.isLoading ? null : unread > 0 ? (unread > 99 ? "99+" : String(unread)) : null;
-  const title = query.isError ? "AutoPrint notifications could not load" : query.isLoading ? "Loading AutoPrint notifications" : `${unread} unread AutoPrint notifications`;
+  const title = query.isError ? "Hub notifications could not load" : query.isLoading ? "Loading Hub notifications" : `${unread} unread Hub notifications`;
 
   return (
     <div className="relative" ref={ref}>
@@ -31,9 +31,9 @@ function BellInner({ align }: { align: "left" | "right" }) {
         )}
       </button>
       {open && (
-        <div role="dialog" aria-label="AutoPrint notifications" className={`fixed inset-x-2 top-14 z-50 rounded-xl border border-slate-700 bg-[#0f172a] p-3 shadow-2xl sm:absolute sm:inset-x-auto ${align === "left" ? "sm:left-0" : "sm:right-0"} sm:top-full sm:mt-1 sm:w-[440px]`}>
+        <div role="dialog" aria-label="Hub notifications" className={`fixed inset-x-2 top-14 z-50 rounded-xl border border-slate-700 bg-[#0f172a] p-3 shadow-2xl sm:absolute sm:inset-x-auto ${align === "left" ? "sm:left-0" : "sm:right-0"} sm:top-full sm:mt-1 sm:w-[440px]`}>
           <div className="mb-2 flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-slate-100">AutoPrint alerts</h2>
+            <h2 className="text-sm font-semibold text-slate-100">Hub alerts</h2>
             <Link href="/auto-print#autoprint-notifications" onClick={() => setOpen(false)} data-testid="link-notification-inbox" className="ml-auto text-[12px] text-sky-300 underline underline-offset-2">Open inbox</Link>
             <button type="button" onClick={() => setOpen(false)} aria-label="Close notifications" className="rounded p-1 text-slate-400 hover:text-white"><X size={14} /></button>
           </div>

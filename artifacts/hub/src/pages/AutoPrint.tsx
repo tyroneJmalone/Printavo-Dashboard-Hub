@@ -1494,8 +1494,8 @@ function AdminNotificationInbox() {
   const { role } = useStaff();
   if (role !== "admin") return null;
   return (
-    <AutoPrintSection title="Failure notifications" id="autoprint-notifications" testId="autoprint-notification-inbox">
-      <p className="text-[12px] text-slate-400 mb-2">Unresolved failures needing review only. Successful retries, scheduled retries, and ordinary skips are excluded. Full attempt history remains in the run logs. Use the linked run or retry review for any action; nothing here retries, prints, or changes status.</p>
+    <AutoPrintSection title="Hub notifications" id="autoprint-notifications" testId="autoprint-notification-inbox">
+      <p className="text-[12px] text-slate-400 mb-2">Chipply queues needing attention and unresolved AutoPrint failures. Successful retries, scheduled retries, and ordinary skips are excluded. Full attempt history remains in the run logs. Use the link in each alert for any action; nothing here retries, prints, or changes status.</p>
       <AutoPrintNotificationList />
     </AutoPrintSection>
   );

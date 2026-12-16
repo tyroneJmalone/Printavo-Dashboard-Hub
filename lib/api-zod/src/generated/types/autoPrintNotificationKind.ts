@@ -14,4 +14,5 @@ export const AutoPrintNotificationKind = {
   manual_review: 'manual_review',
   acceptance_unknown: 'acceptance_unknown',
   run_failure: 'run_failure',
+  chipply_queue: 'chipply_queue',
 } as const;

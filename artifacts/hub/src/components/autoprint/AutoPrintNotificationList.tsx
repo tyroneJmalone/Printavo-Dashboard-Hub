@@ -9,12 +9,14 @@ const KIND_LABEL: Record<AutoPrintNotification["kind"], string> = {
   manual_review: "Manual review",
   acceptance_unknown: "Acceptance unknown",
   run_failure: "Run failure",
+  chipply_queue: "Chipply queue",
 };
 const KIND_STYLE: Record<AutoPrintNotification["kind"], string> = {
   failure: "bg-red-500/15 text-red-300 border-red-500/30",
   manual_review: "bg-amber-500/15 text-amber-300 border-amber-500/30",
   acceptance_unknown: "bg-orange-500/20 text-orange-200 border-orange-500/50",
   run_failure: "bg-red-500/15 text-red-300 border-red-500/30",
+  chipply_queue: "bg-amber-500/15 text-amber-300 border-amber-500/30",
 };
 
 type KindFilter = "all" | AutoPrintNotification["kind"];
@@ -44,14 +46,21 @@ function NotificationItem({ n, onNavigate }: { n: AutoPrintNotification; onNavig
           <span><strong>This may already be printed.</strong> Verify in PrintNode AND at the physical printer before any resend.</span>
         </div>
       )}
-      <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 rounded border border-slate-800 bg-slate-900/40 p-2 sm:grid-cols-2">
+      {n.kind !== "chipply_queue" && <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 rounded border border-slate-800 bg-slate-900/40 p-2 sm:grid-cols-2">
         <div><dt className="text-[10px] uppercase tracking-wide text-slate-500">At failure</dt><dd className="text-slate-300">{label(n.retryState)} · next attempt {t(n.nextAttemptAt)}</dd></div>
         <div><dt className="text-[10px] uppercase tracking-wide text-slate-500">Current</dt><dd className="text-slate-100">{label(n.currentState)} · next attempt {t(n.currentNextAttemptAt)}</dd></div>
-      </dl>
+      </dl>}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Link href={n.href} onClick={onNavigate} data-testid={`link-notification-${n.id}`} className="inline-flex items-center gap-1 text-sky-300 underline underline-offset-2">
-          {n.jobId ? "Open retry review" : "Open run history"} <ArrowUpRight size={12} />
-        </Link>
+        {n.kind === "chipply_queue" ? (
+          // Reopen on the default Stores tab even if another Chipply tab is mounted.
+          <a href={n.href} onClick={onNavigate} data-testid={`link-notification-${n.id}`} className="inline-flex items-center gap-1 text-sky-300 underline underline-offset-2">
+            Open Chipply Stores <ArrowUpRight size={12} />
+          </a>
+        ) : (
+          <Link href={n.href} onClick={onNavigate} data-testid={`link-notification-${n.id}`} className="inline-flex items-center gap-1 text-sky-300 underline underline-offset-2">
+            {n.jobId ? "Open retry review" : "Open run history"} <ArrowUpRight size={12} />
+          </Link>
+        )}
         {!n.read && (
           <button type="button" disabled={mark.isPending} data-testid={`button-mark-read-${n.id}`}
             onClick={() => { setErr(""); mark.mutate({ id: n.id }, { onError: (e) => setErr(apiErrorMessage(e, "Could not mark as read. Try again.")) }); }}
@@ -78,7 +87,7 @@ export function AutoPrintNotificationList({ compact = false, onNavigate }: { com
 
   return (
     <div className="space-y-2">
-      <p className="text-[11px] text-slate-500">In-app only, admins only (no email). Marking read hides your unread marker; it does not resolve the print problem.</p>
+      <p className="text-[11px] text-slate-500">In-app only, admins only (no email). Marking read hides your unread marker; it does not resolve the issue.</p>
       <p className="text-[11px] text-slate-500">Alerts begin after this version is published. Existing historical failures are not backfilled. Filters apply to the current page.</p>
       <div className="flex flex-wrap items-center gap-2">
         <select aria-label="Filter by type" data-testid="select-notification-kind" value={kind} onChange={(e) => setKind(e.target.value as KindFilter)} className={ctl}>
@@ -102,7 +111,7 @@ export function AutoPrintNotificationList({ compact = false, onNavigate }: { com
       )}
       {data && items.length === 0 && (
         <p className="rounded-lg border border-dashed border-slate-800 p-4 text-center text-[12px] text-slate-500">
-          {data.items.length === 0 ? "No AutoPrint notifications." : "No notifications on this page match the filters."}
+          {data.items.length === 0 ? "No Hub notifications." : "No notifications on this page match the filters."}
         </p>
       )}
       <div className={`space-y-2 ${compact ? "max-h-[60dvh] overflow-y-auto custom-scrollbar pr-1" : ""}`}>

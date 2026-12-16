@@ -21,10 +21,10 @@ import {
   type Job,
   type Store,
 } from "../lib/chipply/bulkFetch";
+import { bulkFetchKey as key, saveQueue } from "../lib/chipply/bulkFetchAlert";
 import { logger } from "../lib/logger";
 
 const live = process.env.REPLIT_DEPLOYMENT === "1";
-const key = `chipply_bulk_fetch_${live ? "production" : "development"}`;
 const path = "/finance/chipply-checks/bulk-fetch";
 // A file upload satisfies missing-only mode but is not a browser fetch. Keep
 // the two concepts distinct so a manual upload never invents a fetch time.
@@ -74,12 +74,7 @@ async function exclusive<T>(
     )
       return null;
     try {
-      return await fn(async (j) => {
-        await client.query(
-          `INSERT INTO app_settings(key,value) VALUES ($1,$2::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=now()`,
-          [key, JSON.stringify(j)],
-        );
-      });
+      return await fn((job) => saveQueue(client, job));
     } finally {
       await client
         .query("SELECT pg_advisory_unlock(hashtextextended($1,0))", [key])

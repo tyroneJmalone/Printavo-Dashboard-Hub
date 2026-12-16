@@ -15809,7 +15809,7 @@ export const ListAutoPrintNotificationsResponse = zod.object({
   "unread": zod.number(),
   "items": zod.array(zod.object({
   "id": zod.string(),
-  "kind": zod.enum(['failure', 'manual_review', 'acceptance_unknown', 'run_failure']),
+  "kind": zod.enum(['failure', 'manual_review', 'acceptance_unknown', 'run_failure', 'chipply_queue']),
   "title": zod.string(),
   "reason": zod.string(),
   "documentType": zod.string(),
