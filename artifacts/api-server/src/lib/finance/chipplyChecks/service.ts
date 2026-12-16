@@ -15,6 +15,7 @@ import {
 import {
   batchIdFor, batchLink, createPreviewMailer, renderBatchEmail, CHECK_BATCH_SUMMARY_RECIPIENT,
   type BatchConfirmation, type BatchConfirmationExcluded, type BatchConfirmationItem, type BatchItem, type BatchMailer, type CheckBatch,
+  type BatchReconcileOutcome, type BatchReconcileResult,
 } from "./batch";
 
 /**
@@ -1009,8 +1010,78 @@ export function createChecksService(deps: ChecksDeps) {
         return review;
       });
     },
+
+    /**
+     * Runs the same read-only per-store reconcile for every "unconfirmed" item
+     * of a finished batch and records the outcome on the batch. Never sends a
+     * vendor or check request, never re-sends the summary email.
+     */
+    async reconcileBatch(id: string, by: string): Promise<{ batch: CheckBatch; results: BatchReconcileResult[] }> {
+      const batch = await this.getBatch(id);
+      if (batch.state !== "complete") throw new ChecksError(409, "batch_running", "This batch is still running. Reconcile after it finishes.");
+      const targets = batch.items.filter(i => i.status === "unconfirmed");
+      if (!targets.length) throw new ChecksError(409, "nothing_unconfirmed", "This batch has no unconfirmed checks to reconcile.");
+      const results: BatchReconcileResult[] = [];
+      for (const item of targets) {
+        const update = await reconcileBatchItem(item, by);
+        // Re-read so a concurrent run's updates to other items are kept.
+        const fresh = (await deps.store.getBatch(id)) ?? batch;
+        const target = fresh.items.find(i => i.storeId === item.storeId);
+        if (target && target.status === "unconfirmed") Object.assign(target, update.item);
+        await deps.store.saveBatch(fresh);
+        results.push({ storeId: item.storeId, storeName: item.storeName, outcome: update.outcome, status: (target ?? item).status, detail: (target ?? item).detail });
+      }
+      return { batch: (await deps.store.getBatch(id)) ?? batch, results };
+    },
   };
   return svcRef;
+
+  /** Read-only reconcile of one batch item, mapped back to a batch status. */
+  async function reconcileBatchItem(item: BatchItem, by: string): Promise<{ outcome: BatchReconcileOutcome; item: Partial<BatchItem> }> {
+    const sys = environment === "production" ? "QuickBooks" : "the sandbox";
+    const stamp = (outcome: BatchReconcileOutcome, detail: string) => ({ at: ts(), by, outcome, detail });
+    const before = await deps.store.getReview(item.storeId);
+    if (!before) {
+      const detail = "No review record was found for this store, so nothing could be read. Nothing was re-sent.";
+      return { outcome: "error", item: { reconciliation: stamp("error", detail) } };
+    }
+    // The store's open request belongs to a different approval: never attribute it to this batch.
+    if (before.approvedHash !== item.approvedHash) {
+      const detail = "This store now has a different approval than this batch; open the store to reconcile it. Nothing was re-sent.";
+      return { outcome: "different_approval", item: { reconciliation: stamp("different_approval", detail) } };
+    }
+    let r: Review = before;
+    let error: string | null = null;
+    if (before.state === "uncertain") {
+      try { r = await svcRef.reconcile(item.storeId, by); }
+      catch (e) {
+        const after = await deps.store.getReview(item.storeId);
+        if (e instanceof ChecksError && e.code === "not_uncertain" && after) r = after;
+        else error = e instanceof ChecksError ? e.message : `Could not read ${sys}`;
+      }
+    }
+    if (error) {
+      const detail = `Reconcile could not finish: ${error}. Still unconfirmed; nothing was re-sent.`;
+      return { outcome: "error", item: { detail: `${item.detail} — ${detail}`, reconciliation: stamp("error", detail) } };
+    }
+    if (r.check) {
+      const detail = `Reconciled by reading ${sys}: check ${r.check.id} found, Print Later. Nothing was re-sent.`;
+      return { outcome: "check_found", item: { status: "queued", checkId: r.check.id, verifiedAmount: r.check.amount, vendorId: r.vendor?.id ?? item.vendorId ?? null,
+        detail, reconciliation: stamp("check_found", detail) } };
+    }
+    if (r.state === "uncertain") {
+      const last = [...(r.events ?? [])].reverse().find(ev => ev.action === "reconcile_unresolved");
+      const detail = `Reconcile read ${sys} but found no single exact match${last?.detail ? ` (${last.detail})` : ""}. Still unconfirmed; nothing was re-sent. Check ${sys} by hand before doing anything else.`;
+      return { outcome: "not_found", item: { detail, reconciliation: stamp("not_found", detail) } };
+    }
+    if (r.state === "vendor_created" && r.vendor) {
+      const detail = `Reconciled by reading ${sys}: the new vendor ${r.vendor.id} was found. The check was not created and was not sent; queue it from the store.`;
+      return { outcome: "vendor_found", item: { status: "held", vendorId: r.vendor.id, vendorCreated: r.vendor.createdByHub || item.vendorCreated, detail,
+        reconciliation: stamp("vendor_found", detail) } };
+    }
+    const detail = `No longer unconfirmed (store is now ${r.state}) and no check was found for this batch. Nothing was re-sent.`;
+    return { outcome: "resolved", item: { status: "held", detail, reconciliation: stamp("resolved", detail) } };
+  }
 
   async function createVendorImpl(storeId: string, expectedHash: string, by: string, auth: WriteAuth): Promise<Review> {
     return deps.store.withStoreLock(storeId, async () => {

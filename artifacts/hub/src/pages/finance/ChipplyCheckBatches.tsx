@@ -1,7 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
-import { Layers, Loader2, Mail } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useToast } from "@/hooks/use-toast";
+import { Layers, Loader2, Mail, SearchCheck } from "lucide-react";
 import { fmtMoney } from "../ChipplyStores";
+import { CHECKS_BASE, CHECKS_KEY } from "./chipplyCheckTypes";
 
 /**
  * Batch history: every one-click approval batch (and older approved-check
@@ -9,11 +13,13 @@ import { fmtMoney } from "../ChipplyStores";
  * New batches are started from the This week card (Approve & queue).
  */
 type Status = "queued" | "held" | "failed" | "unconfirmed";
+type ReconcileOutcome = "check_found" | "vendor_found" | "not_found" | "resolved" | "different_approval" | "error";
+type ReconcileResult = { storeId: string; storeName: string; outcome: ReconcileOutcome; status: Status; detail: string };
 export type Batch = {
   id: string; submittedAt: string; submittedBy: string; completedAt: string | null; state: "running" | "complete";
   kind?: "approved_checks" | "approve_and_queue";
   items: Array<{ storeId: string; storeName: string; eventId: string | null; amount: string | null; status: Status; checkId: string | null; verifiedAmount: string | null; detail: string;
-    vendorId?: string | null; vendorCreated?: boolean }>;
+    vendorId?: string | null; vendorCreated?: boolean; reconciliation?: { at: string; by: string; outcome: ReconcileOutcome; detail: string } }>;
   notification: null | { to: string; state: "claimed" | "previewed" | "sent" | "unconfirmed"; mode: "preview" | "live"; message: { to: string; subject: string; text: string } | null };
 };
 
@@ -55,9 +61,11 @@ export function ChipplyCheckBatches({ base, invalidateKey }: { base: string; inv
                   {i.checkId && <span className="text-xs text-slate-500">check {i.checkId}</span>}
                   {i.vendorCreated && <span className="text-xs text-sky-300">new vendor {i.vendorId ?? ""}</span>}
                   <span className="text-xs text-slate-500 w-full">{i.detail}</span>
+                  {i.reconciliation && <span className="text-[11px] text-slate-500 w-full">Batch reconcile by {i.reconciliation.by} · {when(i.reconciliation.at)}</span>}
                 </li>
               ))}
             </ul>
+            <ReconcileUnconfirmed batch={b} />
             {b.notification?.message && (
               <div className="mt-3 rounded border border-slate-800 bg-slate-950 p-2">
                 <p className="text-xs text-slate-400 flex items-center gap-1.5"><Mail size={12} />
@@ -69,6 +77,65 @@ export function ChipplyCheckBatches({ base, invalidateKey }: { base: string; inv
           </details>
         ))}
 
+    </div>
+  );
+}
+
+const OUTCOME: Record<ReconcileOutcome, { text: string; cls: string }> = {
+  check_found: { text: "Check found — queued", cls: "text-[#34d399]" },
+  vendor_found: { text: "Vendor found — check not sent", cls: "text-amber-300" },
+  resolved: { text: "Already resolved — no check", cls: "text-amber-300" },
+  not_found: { text: "Not found — still unconfirmed", cls: "text-red-300" },
+  different_approval: { text: "Different approval — open the store", cls: "text-red-300" },
+  error: { text: "Could not read — still unconfirmed", cls: "text-red-300" },
+};
+
+/**
+ * Runs the existing read-only per-store reconcile for every "unconfirmed"
+ * item in a finished batch. It only reads QuickBooks: nothing is re-sent and
+ * the summary email is not sent again. Shown only when the batch has such items.
+ */
+export function ReconcileUnconfirmed({ batch, onUpdated }: { batch: Batch; onUpdated?: (b: Batch) => void }) {
+  const cache = useQueryClient();
+  const { toast } = useToast();
+  const [results, setResults] = useState<ReconcileResult[] | null>(null);
+  const run = useMutation({
+    mutationFn: () => customFetch<{ batch: Batch; results: ReconcileResult[] }>(`${CHECKS_BASE}/batches/${encodeURIComponent(batch.id)}/reconcile`, { method: "POST" }),
+    onSuccess: (r) => {
+      setResults(r.results);
+      onUpdated?.(r.batch);
+      const found = r.results.filter(x => x.status !== "unconfirmed").length;
+      toast({ title: `Reconciled ${r.results.length} unconfirmed item${r.results.length === 1 ? "" : "s"}`, description: `${found} resolved by reading QuickBooks; ${r.results.length - found} still unconfirmed. Nothing was re-sent.` });
+    },
+    onError: (e) => toast({ title: "Reconcile not run", description: (e as { data?: { error?: string } })?.data?.error ?? (e instanceof Error ? e.message : "Request failed"), variant: "destructive" }),
+    onSettled: () => cache.invalidateQueries({ queryKey: CHECKS_KEY }),
+  });
+  const n = batch.items.filter(i => i.status === "unconfirmed").length;
+  if (!n && !results) return null;
+  return (
+    <div className="mt-3 rounded border border-red-500/20 bg-red-500/5 p-2 space-y-2" data-testid={`panel-batch-reconcile-${batch.id}`}>
+      {n > 0 && (
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <p className="text-xs text-slate-300 max-w-md">
+            {n} item{n === 1 ? "" : "s"} need{n === 1 ? "s" : ""} reconciliation. This only reads QuickBooks for each store; it never re-sends a vendor or check.
+          </p>
+          <Button size="sm" variant="outline" disabled={batch.state !== "complete" || run.isPending} onClick={() => run.mutate()} data-testid={`button-reconcile-batch-${batch.id}`}>
+            {run.isPending ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <SearchCheck size={14} className="mr-1.5" />}
+            Reconcile unconfirmed ({n})
+          </Button>
+        </div>
+      )}
+      {results && (
+        <ul className="space-y-1" data-testid={`list-reconcile-results-${batch.id}`}>
+          {results.map(r => (
+            <li key={r.storeId} className="text-xs" data-testid={`reconcile-result-${r.storeId}`}>
+              <span className={`font-semibold ${OUTCOME[r.outcome].cls}`}>{OUTCOME[r.outcome].text}</span>
+              <span className="text-slate-200"> · {r.storeName}</span>
+              <span className="block text-slate-500">{r.detail}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

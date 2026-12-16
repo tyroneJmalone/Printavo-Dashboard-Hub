@@ -210,6 +210,10 @@ export function createFinanceChipplyChecksRouter(
   router.get(`${base}/batches/:batchId`, requireCheckPermission(CHECK_BATCH_PERMISSION.view), async (req, res) => {
     try { res.json(await (await makeService()).getBatch(String(req.params.batchId ?? ""))); } catch (e) { fail(res, e); }
   });
+  // Read-only reconcile of every unconfirmed item in a finished batch. Never re-sends.
+  router.post(`${base}/batches/:batchId/reconcile`, requireCheckPermission(CHECK_ACTION_PERMISSION.reconcile), async (req, res) => {
+    try { res.json(await (await makeService()).reconcileBatch(String(req.params.batchId ?? ""), by(req))); } catch (e) { fail(res, e); }
+  });
   router.post(`${base}/batches`, requireCheckPermission(CHECK_BATCH_PERMISSION.submit), async (req, res) => {
     try { res.json(await (await makeService()).submitBatch(body(req), by(req))); } catch (e) { fail(res, e); }
   });

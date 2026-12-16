@@ -217,7 +217,7 @@ export function ThisWeekCard({ rows, isProd, loading, error, weeklyError, latest
           </div>
         )}
       </div>
-      {result && <BatchResults batch={result} onClose={() => setResult(null)} />}
+      {result && <BatchResults batch={result} onClose={() => setResult(null)} onUpdated={setResult} />}
       {latest?.notices.map(n => <p key={n} className="px-4 pt-2 text-xs text-amber-300 flex items-center gap-1.5"><AlertTriangle size={12} /> {n}</p>)}
       {loading ? (
         <div className="flex items-center justify-center py-12 text-slate-400 text-sm"><Loader2 size={18} className="animate-spin mr-2" /> Loading this week…</div>

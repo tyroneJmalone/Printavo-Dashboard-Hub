@@ -1011,6 +1011,94 @@ test("one-click approval: an already-approved draft continues from its approval;
   assert.equal(provider.creates.check, 2);
 });
 
+test("batch reconcile: read-only per-store reconcile of every unconfirmed item; nothing is ever re-sent", async () => {
+  const mailer = fakeMailer();
+  const cands = [cand("syn-1001"), storeLike("syn-2001", 1, "Eagles"), storeLike("syn-3001", 2, "Owls"), storeLike("syn-5001", 4, "Wolves")];
+  const { svc, provider, store } = setup({ candidates: cands, mailer });
+  const ids = cands.map(c => c.storeId);
+  const items = await Promise.all(ids.map(async storeId => ({ storeId, draftHash: await overviewHash(svc, storeId) })));
+  const conf = await svc.prepareBatchApproval({ items }, "admin");
+  // 1001: check created, response lost. 2001: check timed out, nothing created. 3001: vendor created, response lost.
+  const origCheck = provider.createCheck.bind(provider);
+  provider.createCheck = async (input, rid) => {
+    if (input.privateNote?.includes(paymentMarker("syn-1001"))) provider.failNextCheck = "uncertain_but_created";
+    if (input.privateNote?.includes(paymentMarker("syn-2001"))) provider.failNextCheck = "uncertain";
+    return origCheck(input, rid);
+  };
+  const origVendor = provider.createVendor.bind(provider);
+  const owls = cands[2].notes!.payeeName!;
+  provider.createVendor = async (input, rid) => {
+    const r = await origVendor(input, rid);
+    if (input.displayName === owls) throw new ProviderUncertainError("response lost (fixture)");
+    return r;
+  };
+  const b = await svc.executeBatchApproval({ requestId: RID(50), confirmationId: conf.id }, "admin");
+  const st0 = Object.fromEntries(b.items.map(i => [i.storeId, i.status]));
+  assert.deepEqual(st0, { "syn-1001": "unconfirmed", "syn-2001": "unconfirmed", "syn-3001": "unconfirmed", "syn-5001": "queued" });
+  const writes = () => ({ ...provider.creates });
+  const before = writes();
+  assert.equal(mailer.sent.length, 1);
+
+  // Refused while running; permission is the reconcile (approval) permission.
+  store.batches.get(b.id)!.state = "running";
+  await assert.rejects(svc.reconcileBatch(b.id, "admin"), /still running/);
+  store.batches.get(b.id)!.state = "complete";
+  assert.equal(CHECK_ACTION_PERMISSION.reconcile, "approval");
+
+  const { batch, results } = await svc.reconcileBatch(b.id, "admin");
+  assert.deepEqual(writes(), before, "reconcile never sends a vendor or check request");
+  assert.equal(mailer.sent.length, 1, "the summary email is never re-sent");
+  const out = Object.fromEntries(results.map(r => [r.storeId, r]));
+  assert.deepEqual(Object.keys(out).sort(), ["syn-1001", "syn-2001", "syn-3001"], "only unconfirmed items are reconciled");
+  assert.equal(out["syn-1001"].outcome, "check_found"); assert.equal(out["syn-1001"].status, "queued");
+  assert.equal(out["syn-2001"].outcome, "not_found"); assert.equal(out["syn-2001"].status, "unconfirmed");
+  assert.equal(out["syn-3001"].outcome, "vendor_found"); assert.equal(out["syn-3001"].status, "held");
+  const bi = Object.fromEntries(batch.items.map(i => [i.storeId, i]));
+  assert.ok(bi["syn-1001"].checkId); assert.equal(bi["syn-1001"].verifiedAmount, store.reviews.get("syn-1001")!.check!.amount);
+  assert.match(bi["syn-1001"].detail, /Nothing was re-sent/);
+  assert.equal(bi["syn-1001"].reconciliation?.by, "admin");
+  assert.match(bi["syn-3001"].detail, /check was not created and was not sent/); assert.equal(bi["syn-3001"].vendorCreated, true);
+  assert.equal(store.reviews.get("syn-1001")!.state, "check_created");
+  assert.equal(store.reviews.get("syn-3001")!.state, "vendor_created");
+  assert.equal(store.reviews.get("syn-2001")!.state, "uncertain", "not finding the check keeps the lock");
+  assert.equal(bi["syn-5001"].status, "queued"); assert.equal(bi["syn-5001"].reconciliation, undefined);
+  // Persisted on the batch (history view).
+  assert.equal((await svc.getBatch(b.id)).items.find(i => i.storeId === "syn-1001")!.status, "queued");
+
+  // The missing check later shows up in QuickBooks: a second run adopts it, still without writing.
+  const d = store.reviews.get("syn-2001")!.draft!;
+  provider.purchases.push({ id: "999", vendorId: "x", amount: d.amount, txnDate: "2026-12-04", privateNote: `memo ${paymentMarker("syn-2001")}`,
+    printStatus: "NeedToPrint", paymentType: "Check", bankAccountId: "35", remitTo: null });
+  const again = await svc.reconcileBatch(b.id, "admin");
+  assert.deepEqual(again.results.map(r => [r.storeId, r.outcome]), [["syn-2001", "check_found"]]);
+  assert.deepEqual(writes(), before);
+  await assert.rejects(svc.reconcileBatch(b.id, "admin"), /no unconfirmed checks/);
+  await assert.rejects(svc.reconcileBatch("nope", "admin"), /Invalid batch id/);
+});
+
+test("batch reconcile: a store already reconciled elsewhere, or re-approved, is reported without re-sending", async () => {
+  const { svc, provider, store } = setup({ candidates: twoStoreCandidates() });
+  const h = await overviewHash(svc, "syn-1001");
+  const conf = await svc.prepareBatchApproval({ items: [{ storeId: "syn-1001", draftHash: h }] }, "admin");
+  provider.failNextCheck = null;
+  const orig = provider.createCheck.bind(provider);
+  provider.createCheck = async (input, rid) => { provider.failNextCheck = "uncertain_but_created"; return orig(input, rid); };
+  const b = await svc.executeBatchApproval({ requestId: RID(60), confirmationId: conf.id }, "admin");
+  assert.equal(b.items[0].status, "unconfirmed");
+  // Reconciled from the store drawer first.
+  await svc.reconcile("syn-1001", "admin");
+  const checks = provider.creates.check;
+  const r = await svc.reconcileBatch(b.id, "admin");
+  assert.equal(r.results[0].outcome, "check_found"); assert.equal(r.batch.items[0].status, "queued");
+  assert.equal(provider.creates.check, checks);
+  // A batch item whose store now carries a different approval is never attributed to this batch.
+  const saved = store.batches.get(b.id)!;
+  saved.items[0].status = "unconfirmed"; saved.items[0].approvedHash = "f".repeat(64);
+  const other = await svc.reconcileBatch(b.id, "admin");
+  assert.equal(other.results[0].outcome, "different_approval"); assert.equal(other.results[0].status, "unconfirmed");
+  assert.equal(provider.creates.check, checks);
+});
+
 // ---------- possible existing vendors (admin chooses; never automatic) ----------
 import { nameInitials, vendorCandidates, containsWords } from "../src/lib/finance/chipplyChecks/engine";
 

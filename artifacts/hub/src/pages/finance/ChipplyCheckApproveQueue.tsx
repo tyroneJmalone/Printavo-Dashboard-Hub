@@ -10,7 +10,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Loader2, UserPlus } from "lucide-react";
 import { fmtMoney } from "../ChipplyStores";
 import { addressLines, CHECKS_BASE as base, CHECKS_KEY as KEY, when, type Address } from "./chipplyCheckTypes";
-import type { Batch } from "./ChipplyCheckBatches";
+import { ReconcileUnconfirmed, type Batch } from "./ChipplyCheckBatches";
 import type { WeekRow } from "./ChipplyChecksThisWeek";
 
 /**
@@ -159,7 +159,7 @@ export function ApproveAndQueue({ chosen, total, isProd, blockedReason, onDone }
 }
 
 /** Inline per-store outcome of the latest one-click batch. */
-export function BatchResults({ batch, onClose }: { batch: Batch; onClose: () => void }) {
+export function BatchResults({ batch, onClose, onUpdated }: { batch: Batch; onClose: () => void; onUpdated?: (b: Batch) => void }) {
   return (
     <div className="px-4 py-3 border-b border-slate-800 bg-slate-950/40" data-testid="panel-batch-results">
       <div className="flex items-center justify-between gap-2">
@@ -178,6 +178,7 @@ export function BatchResults({ batch, onClose }: { batch: Batch; onClose: () => 
           </li>
         ))}
       </ul>
+      <ReconcileUnconfirmed batch={batch} onUpdated={onUpdated} />
     </div>
   );
 }

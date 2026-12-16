@@ -30,7 +30,22 @@ export interface BatchItem {
   /** One-click approval batches: the vendor used for the check, and whether this batch created it. */
   vendorId?: string | null;
   vendorCreated?: boolean;
+  /** Latest read-only batch reconcile for an item that ended "unconfirmed". */
+  reconciliation?: BatchItemReconciliation;
 }
+
+/**
+ * Batch reconcile outcomes (read-only; nothing is ever re-sent):
+ *  - check_found: the marked check was read back → queued.
+ *  - vendor_found: the new vendor was read back; the check was never sent → held.
+ *  - not_found: no single exact match → still unconfirmed.
+ *  - resolved: no longer unconfirmed (reconciled elsewhere) and no check → held.
+ *  - different_approval: the store now has another approval → still unconfirmed here.
+ *  - error: the read could not finish → still unconfirmed.
+ */
+export type BatchReconcileOutcome = "check_found" | "vendor_found" | "not_found" | "resolved" | "different_approval" | "error";
+export interface BatchItemReconciliation { at: string; by: string; outcome: BatchReconcileOutcome; detail: string }
+export interface BatchReconcileResult { storeId: string; storeName: string; outcome: BatchReconcileOutcome; status: BatchItemStatus; detail: string }
 
 /**
  * One-click weekly approval: the exact values the admin confirms for each
