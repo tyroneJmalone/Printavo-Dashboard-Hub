@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:notifications": "playwright test --config tests/notifications/playwright.config.ts",
     "test:followup": "playwright test --config tests/followup/playwright.config.ts",
+    "test:chipply-approve": "playwright test --config tests/chipply-approve/playwright.config.ts",
     "test:chipply-checks": "playwright test --config tests/chipply-checks/playwright.config.ts"
   },
   "devDependencies": {
