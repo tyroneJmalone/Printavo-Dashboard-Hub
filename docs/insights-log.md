@@ -6,6 +6,11 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 16 — Find past QuickBooks payees after bulk store imports
+**Could payee lookup be a second batch step because the Account Summary is needed?** Yes. Proposed, not approved or built. Offer an admin-selected **Find past QuickBooks payees** step after imports, or run it by itself for selected stores with current reports. The Account Summary tells us whether Chipply already specifies a recipient; it isn't the search key. Check each store's report pair and Notes first, then verified prior Hub checks. Skip resolved or locked checks. Distinguish a missing report or a partial/conflicting instruction from a genuinely missing payee. Do not replace staged edits or existing choices.
+
+Read three years of QuickBooks checks and active vendors once per requested batch, then compare each eligible store's organization, store and related Printavo names separately. Show suggestions, supporting checks and addresses in one review list; separate no matches from failed searches. Recheck sources and vendor details when an admin picks a payee with a reason. Never auto-select even a single match. This is separate from approving or writing checks, works with QuickBooks writes off, and need not wait for the seven-day payout window.
+
 ### Dec 16 — Bulk report and close-email fetching from Chipply Stores
 **Can we select stores and queue Chipply reports and Missive close emails?** Yes, proposed, not built. Add checkboxes and Select all filtered results, confirm the count, then choose reports (Data Export + Account Summary), close emails, or both. Default to missing items only, with an explicit refresh option. Show separate results and last successful fetch times so a missed email doesn't hide a successful download.
 
