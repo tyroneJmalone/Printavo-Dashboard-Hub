@@ -6,6 +6,9 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 16 — Does bulk payee lookup stage drafts first?
+Not as a separate step. A successful search for an eligible missing payee saves a held review even with zero matches. Stores with complete instructions or verified prior checks skip that search and do not get staged by it. A failed lookup does not create a new review. Proposed, not approved: optional **Stage drafts** after report validation, before history lookup, with separate results and protection for existing edits, approvals and locked checks. Staging is not approval or payment.
+
 ### Dec 16 — Moose Pond Association payee not recognized
 Both Account Summary imports for Sales ID 652082 lack a recognized payee, and the Hub's separate store Notes are empty. The import saves extracted fields, not the original PDF or all Notes text. “No PROFIT CHECK note” means no recognized label, not proof there are no instructions. Compare the original wording and layout before changing matching or relying on a history suggestion.
 Tyler confirmed a standalone organization and mailing address here is a payee instruction. Added recognition for one-line PO box and street addresses with clear separators, tested through the draft. After publishing, download both reports again to parse the original instructions; previously saved versions are retained.
