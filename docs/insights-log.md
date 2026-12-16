@@ -6,6 +6,9 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 16 — Close email arrival versus Hub fetch time
+Admins can see recorded close emails on the store under **Chipply check cycle → Close emails**. The timestamp is delivery time (Eastern), not when the Hub fetched the email. The Hub records when it first processes each message, but re-fetching the same message does not update that record. A reliable “Last fetched” next to the button would require recording repeat fetches separately. Suggested only.
+
 ### Dec 15 — Chipply printed memo and batch trial
 - The QuickBooks field called PrivateNote prints on the check. The default memo for new individual and batch drafts is **Merch Fundraiser Proceeds - Nice Work!**. The tracking reference moves to the expense description; it may be visible on detailed vouchers. Duplicate and recovery checks read both locations. Review old or customized drafts before writing; existing QuickBooks checks are not changed.
 - Batch processing is off by default. Tyler can enable CHIPPLY_CHECKS_PRODUCTION_BATCHES with the value true in production and publish. This does not itself create checks. **Approve & queue** opens a review; **Approve & write** can create vendors and real Print Later checks. Review one first and cancel before the final action for a read-only trial.
