@@ -6,6 +6,9 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 16 — Why ASD Fall ’26 stayed on hold after a QuickBooks selection
+The saved Account Summary treated a street fragment as a payee. The selected vendor survived re-staging, but the incomplete note still blocked approval. A customer link helps identify the organization, not where to mail a check. Unlike a completely absent note, partial instructions require review. After confirming the destination, enter matching `Payee:` and `Mail to:` lines in the Hub store Notes and re-stage. A possible improvement, not approved: show the exact fragment beside the selected address for explicit confirmation rather than silently ignoring partial instructions.
+
 ### Dec 16 — Does bulk payee lookup stage drafts first?
 Not as a separate step. A successful search for an eligible missing payee saves a held review even with zero matches. Stores with complete instructions or verified prior checks skip that search and do not get staged by it. A failed lookup does not create a new review. Proposed, not approved: optional **Stage drafts** after report validation, before history lookup, with separate results and protection for existing edits, approvals and locked checks. Staging is not approval or payment.
 
