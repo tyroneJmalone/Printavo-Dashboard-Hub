@@ -937,7 +937,7 @@ export function createChecksService(deps: ChecksDeps) {
             const off: string[] = [];
             if (!chk) off.push(`check ${ids[0]} could not be read`);
             else {
-              if (!(chk.privateNote ?? "").includes(marker)) off.push("its private note does not carry this store's Hub marker");
+              if (!(chk.privateNote ?? "").includes(marker)) off.push("the check does not carry this store's Hub marker");
               if (chk.paymentType !== "Check") off.push(`payment type is "${chk.paymentType}"`);
               if (chk.printStatus !== "NeedToPrint") off.push(`print status is "${chk.printStatus ?? "none"}", not Print Later`);
               if (chk.totalAmt !== d.amount) off.push(`amount is ${chk.totalAmt}, approved ${d.amount}`);
@@ -1032,10 +1032,11 @@ export function createChecksService(deps: ChecksDeps) {
       let tid: string | null = null;
       try {
         const { id, intuitTid } = await provider.createCheck({ vendorId: plan.vendorId, bankAccountId, expenseAccountId, amount: d.amount, memo: d.memo,
-          remitTo: d.mailingAddress, privateNote: `${d.memo} ${paymentMarker(storeId)}` }, intent.requestId);
+          remitTo: d.mailingAddress, privateNote: paymentMarker(storeId) }, intent.requestId);
         tid = intuitTid ?? null;
         const chk = await provider.getCheck(id);
         const off = checkReadbackProblems(chk, { amount: d.amount, vendorId: plan.vendorId, bankAccountId, address: d.mailingAddress });
+        if (chk && !chk.privateNote?.includes(paymentMarker(storeId))) off.push("missing store tracking reference");
         if (off.length) {
           logWrite(review, "check", "unconfirmed", id, tid, by);
           await markUncertain(review, intent, by, `The created check (${id}) did not read back as approved: ${off.join("; ")}`);

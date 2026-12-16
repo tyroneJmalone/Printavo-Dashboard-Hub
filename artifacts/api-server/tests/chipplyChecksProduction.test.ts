@@ -329,7 +329,8 @@ test("full flow: second confirmation names company, payee, amount, accounts; rec
   const purchase = q.posts[1].body;
   assert.equal(purchase.AccountRef.value, "35");
   assert.equal(purchase.Line[0].AccountBasedExpenseLineDetail.AccountRef.value, "60");
-  assert.ok(purchase.PrivateNote.includes(paymentMarker(ROW.id)));
+  assert.equal(purchase.PrivateNote, "Merch Fundraiser Proceeds - Nice Work!");
+  assert.equal(purchase.Line[0].Description, paymentMarker(ROW.id));
   const log = store.reviews.get(ROW.id)!.writeLog!;
   assert.deepEqual(log.map(l => [l.stage, l.outcome, l.approvedBy, l.confirmedBy, l.companyName]),
     [["vendor", "created", "admin@x", "confirmer@x", "Fixture Printworks"], ["check", "created", "admin@x", "confirmer@x", "Fixture Printworks"]]);
@@ -626,6 +627,8 @@ test("one-click approval (live): off unless batches are switched on; the batch c
   assert.equal(b.items[0].vendorCreated, true);
   assert.equal(on.q.vendors.length, 1); assert.equal(on.q.purchases.length, 1);
   assert.equal(on.q.purchases[0].PrintStatus, "NeedToPrint");
+  assert.equal(on.q.purchases[0].PrivateNote, "Merch Fundraiser Proceeds - Nice Work!");
+  assert.equal(on.q.purchases[0].Line[0].Description, paymentMarker(ROW.id));
   const review = on.store.reviews.get(ROW.id)!;
   assert.deepEqual(review.writeLog!.map(w => [w.stage, w.outcome, w.confirmedBy]), [["vendor", "created", "admin@x"], ["check", "created", "admin@x"]]);
 });

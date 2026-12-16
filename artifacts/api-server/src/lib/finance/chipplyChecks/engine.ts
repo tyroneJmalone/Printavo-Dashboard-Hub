@@ -349,7 +349,7 @@ export function checkReadbackProblems(chk: import("./types").ProviderCheck | nul
 }
 
 /** Default printed memo on every fundraiser check (Tyler, Dec 2026). Staff can still edit it per draft. */
-export const DEFAULT_CHECK_MEMO = "Merch Sales Proceeds - Nice Work!";
+export const DEFAULT_CHECK_MEMO = "Merch Fundraiser Proceeds - Nice Work!";
 
 /**
  * Key-order-independent JSON. Stored reviews live in JSONB, which reorders object keys,

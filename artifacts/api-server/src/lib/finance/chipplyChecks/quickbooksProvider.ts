@@ -72,6 +72,14 @@ const amountOf = (v: unknown): number | null => {
   if (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim())) return Math.round(Number(v.trim()) * 100);
   return null;
 };
+// QBO prints Purchase.PrivateNote on the face of the check. New checks use the
+// accounting line for duplicate detection; continue finding legacy memo markers.
+function trackingNote(p: Json): string | null {
+  const memo = typeof p?.PrivateNote === "string" ? p.PrivateNote : null;
+  const refs = Array.isArray(p?.Line) ? p.Line.flatMap((l: Json) =>
+    typeof l?.Description === "string" && l.Description.startsWith("[hub-chipply-check:") ? [l.Description] : []) : [];
+  return refs.length ? [memo, ...refs].filter(Boolean).join(" ") : memo;
+}
 const UNVERIFIABLE = Symbol("unverifiable");
 /**
  * The payee of a Purchase. No payee at all is normal for card/cash expenses, but a check
@@ -82,7 +90,7 @@ function purchasePayee(p: Json): string | null | typeof UNVERIFIABLE {
   const ref = p?.EntityRef;
   if (ref === undefined || ref === null) {
     const type = p?.PaymentType;
-    const marked = typeof p?.PrivateNote === "string" && p.PrivateNote.includes("[hub-chipply-check:");
+    const marked = trackingNote(p)?.includes("[hub-chipply-check:") === true;
     return typeof type !== "string" || type === "Check" || marked ? UNVERIFIABLE : null;
   }
   return refId(ref?.value) ?? UNVERIFIABLE;
@@ -128,7 +136,7 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
     if (!id || amount === null || typeof p?.TxnDate !== "string") throw t.readError(502);
     const note = p.PrivateNote;
     if (note !== undefined && note !== null && typeof note !== "string") throw t.readError(502);
-    return { id, kind, amount: fromCents(amount), txnDate: p.TxnDate, privateNote: note ?? null };
+    return { id, kind, amount: fromCents(amount), txnDate: p.TxnDate, privateNote: trackingNote(p) };
   };
   const create = async (path: string, body: Json, requestId: string): Promise<{ body: Json; intuitTid: string | null }> => {
     const res = await t.request("POST", `${path}?requestid=${requestId}`, body);
@@ -220,7 +228,8 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
       for (const p of purchases) {
         const note = p?.PrivateNote;
         if (note !== undefined && note !== null && typeof note !== "string") throw t.readError(502);
-        if (!(note ?? "").includes(marker)) continue;
+        if (p.Line != null && (!Array.isArray(p.Line) || p.Line.some((l: Json) => !l || (l.Description != null && typeof l.Description !== "string")))) throw t.readError(502);
+        if (!trackingNote(p)?.includes(marker)) continue;
         out.push(paymentFrom(p, p.PaymentType === "Check" ? "check" : "other_purchase"));
       }
       return out;
@@ -234,8 +243,8 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
         AccountRef: { value: input.bankAccountId },
         EntityRef: { value: input.vendorId, type: "Vendor" },
         RemitToAddr: addrTo(input.remitTo),
-        PrivateNote: input.privateNote,
-        Line: [{ Amount: Number(fromCents(cents)), DetailType: "AccountBasedExpenseLineDetail", Description: input.memo,
+        PrivateNote: input.memo,
+        Line: [{ Amount: Number(fromCents(cents)), DetailType: "AccountBasedExpenseLineDetail", Description: input.privateNote,
           AccountBasedExpenseLineDetail: { AccountRef: { value: input.expenseAccountId } } }],
       }, requestId);
       const id = body?.Purchase?.Id;
@@ -250,7 +259,7 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
       if (!p) return null;
       const c: ProviderCheck = { id: String(p.Id), paymentType: p.PaymentType ?? "", printStatus: p.PrintStatus ?? null,
         totalAmt: fromCents(toCents(String(p.TotalAmt ?? "0")) ?? 0), vendorId: str(p.EntityRef?.value), bankAccountId: str(p.AccountRef?.value),
-        remitTo: addrFrom(p.RemitToAddr), remitText: addressTextOf(p.RemitToAddr), privateNote: p.PrivateNote ?? null };
+        remitTo: addrFrom(p.RemitToAddr), remitText: addressTextOf(p.RemitToAddr), privateNote: trackingNote(p) };
       return c;
     },
   };

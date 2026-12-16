@@ -51,7 +51,7 @@ function memoryStore(): ChecksStore & { reviews: Map<string, Review>; intents: M
 
 type Fake = ChecksProvider & {
   vendors: ProviderVendor[]; bills: Array<{ vendorId: string; id: string; balance: string }>;
-  purchases: Array<{ id: string; vendorId: string; amount: string; txnDate: string; privateNote: string | null; printStatus: string; paymentType: string; bankAccountId: string; remitTo: any }>;
+  purchases: Array<{ id: string; memo?: string; vendorId: string; amount: string; txnDate: string; privateNote: string | null; printStatus: string; paymentType: string; bankAccountId: string; remitTo: any }>;
   creates: { vendor: number; check: number }; failNextCheck: null | "uncertain" | "rejected" | "uncertain_but_created";
 };
 function fakeProvider(): Fake {
@@ -85,7 +85,7 @@ function fakeProvider(): Fake {
       if (mode === "rejected") throw new ProviderRejectedError("QuickBooks sandbox rejected the request (fixture)");
       if (mode === "uncertain") throw new ProviderUncertainError("timeout (fixture)");
       const id = String(next++);
-      p.purchases.push({ id, vendorId: input.vendorId, amount: input.amount, txnDate: "2026-12-04", privateNote: input.privateNote,
+      p.purchases.push({ id, memo: input.memo, vendorId: input.vendorId, amount: input.amount, txnDate: "2026-12-04", privateNote: input.privateNote,
         printStatus: "NeedToPrint", paymentType: "Check", bankAccountId: input.bankAccountId, remitTo: input.remitTo });
       if (mode === "uncertain_but_created") throw new ProviderUncertainError("response lost (fixture)");
       return { id };
@@ -425,7 +425,7 @@ test("every check-detail change needs an internal reason note, including memo an
   assert.equal(r.draft!.memo, "New memo");
   assert.equal(r.overrides!.memo!.noteId, r.notes![0].id);
   assert.equal(r.audit![0].noteId, r.notes![0].id);
-  assert.deepEqual(r.audit![0].changes[0], { field: "memo", action: "edited", before: "Merch Sales Proceeds - Nice Work!", after: "New memo" });
+  assert.deepEqual(r.audit![0].changes[0], { field: "memo", action: "edited", before: "Merch Fundraiser Proceeds - Nice Work!", after: "New memo" });
   await assert.rejects(svc.editDraft("syn-1001", { expectedRevision: 1, revert: ["memo"] }, "admin"), /internal reason note/, "restores need a note too");
   assert.equal((await svc.getReview("syn-1001")).draft!.memo, "New memo");
 });
@@ -485,7 +485,7 @@ test("every saved edit (including memo) clears approval; the old approval hash c
   await svc.createVendor("syn-1001", r.draftHash!, "admin");
   const c = await svc.createCheck("syn-1001", r.draftHash!, "admin");
   assert.equal(c.state, "check_created");
-  assert.ok(provider.purchases[0].privateNote!.startsWith("Changed memo"));
+  assert.ok(provider.purchases[0].memo === "Changed memo");
 });
 
 test("an unchanged save or saving the source value back is not an edit; reverting restores the source hash", async () => {
@@ -688,7 +688,7 @@ test("internal notes never reach the draft, memo, hash, QuickBooks payloads, int
   assert.ok(calls.length > 5, "provider calls were recorded");
   assert.ok(!JSON.stringify(calls).includes(MARK), "no QuickBooks request contains note text");
   assert.ok(provider.purchases.every(p => !String(p.privateNote).includes(MARK)));
-  assert.ok(provider.purchases[0].privateNote!.startsWith("Spring store payout"), "printed memo stays separately editable");
+  assert.ok(provider.purchases[0].memo === "Spring store payout", "printed memo stays separately editable");
   assert.ok(!JSON.stringify(done.events).includes(MARK), "event log has no note text");
   const intents = await Promise.all(["vendor", "check"].map(async st => store.getIntent(`${st}:syn-1001:${done.approvedHash!.slice(0, 24)}:0`)));
   assert.ok(intents.every(Boolean)); assert.ok(!JSON.stringify(intents).includes(MARK));
