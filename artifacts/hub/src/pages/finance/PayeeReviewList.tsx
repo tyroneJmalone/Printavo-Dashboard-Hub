@@ -35,13 +35,12 @@ export function PayeeReviewList({
   const list = candidates.filter(
     (c) =>
       c.review?.payeeLookup &&
-      !c.review.payeePick &&
       !c.review.vendor &&
       !c.review.check &&
       c.review.state === "held" &&
-      c.review.holds.some(
-        (h) => h.code === "missing_notes_no_verified_prior_check",
-      ),
+      (c.review.payeePick
+        ? c.sourceHolds.some(h => h.confirmationToken)
+        : c.review.holds.some(h => h.code === "missing_notes_no_verified_prior_check")),
   );
   const attention =
     job?.items.filter(
@@ -90,12 +89,12 @@ export function PayeeReviewList({
           suggestions = lookup.suggestions;
         const eligible =
           c.eligible &&
-          c.sourceHolds.some(
+          (review.payeePick ? c.sourceHolds.some(h => h.confirmationToken) : c.sourceHolds.some(
             (h) => h.code === "missing_notes_no_verified_prior_check",
-          ) &&
+          )) &&
           !c.sourceHolds.some(
             (h) =>
-              ![
+              !h.fragment && ![
                 "missing_notes_no_verified_prior_check",
                 "accounts_missing",
               ].includes(h.code),
@@ -105,7 +104,7 @@ export function PayeeReviewList({
             <summary className="cursor-pointer">
               <span className="font-semibold text-white">{c.storeName}</span> #
               {c.eventId} ·{" "}
-              {suggestions.length === 0
+              {review.payeePick ? "Confirm mailing address" : suggestions.length === 0
                 ? "No matches"
                 : suggestions.length === 1
                   ? suggestions[0].displayName
@@ -117,6 +116,7 @@ export function PayeeReviewList({
             <div className="mt-2 space-y-2">
               {eligible ? (
                 <PayeeLookupPanel
+                  sourceHolds={c.sourceHolds}
                   review={review}
                   qbLabel={isProd ? "QuickBooks" : "sandbox"}
                   canRead={canRead}

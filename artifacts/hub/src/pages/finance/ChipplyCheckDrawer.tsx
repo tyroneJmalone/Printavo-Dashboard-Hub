@@ -76,7 +76,7 @@ function DrawerBody({ row, isProd, canWrite, canRead, staging, onStage, onAction
         )}
       </div>
 
-      {review && <PayeeLookupPanel review={review} qbLabel={qbLabel} canRead={canRead} />}
+      {review && <PayeeLookupPanel sourceHolds={c?.sourceHolds} review={review} qbLabel={qbLabel} canRead={canRead} />}
 
       {row.entry && (
         <div className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-400 space-y-0.5" data-testid="panel-drawer-weekly">

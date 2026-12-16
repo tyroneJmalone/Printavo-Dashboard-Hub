@@ -6,6 +6,9 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 16 — Confirming a partial check address without retyping it
+Approved and prepared for publishing: when the Account Summary contains just a recognizable street fragment, an admin can compare it with the selected QuickBooks vendor in Chipply Checks. A matching street (including “W” for “West”) allows explicit confirmation, not automatic acceptance. A conflicting address, multiple instructions or an unverified vendor still requires review. The Hub records the confirmation separately from check approval and rechecks the vendor. Other holds still apply. For clear one-line organization and mailing instructions like Moose Pond’s, re-import the Account Summary to use the parser directly.
+
 ### Dec 16 — Why ASD Fall ’26 stayed on hold after a QuickBooks selection
 The saved Account Summary treated a street fragment as a payee. The selected vendor survived re-staging, but the incomplete note still blocked approval. A customer link helps identify the organization, not where to mail a check. Unlike a completely absent note, partial instructions require review. After confirming the destination, enter matching `Payee:` and `Mail to:` lines in the Hub store Notes and re-stage. A possible improvement, not approved: show the exact fragment beside the selected address for explicit confirmation rather than silently ignoring partial instructions.
 

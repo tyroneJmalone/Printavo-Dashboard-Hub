@@ -325,7 +325,7 @@ export function createChecksService(deps: ChecksDeps) {
       if (c.eventId !== salesId || c.chipplyStoreId !== storeId || c.pendingEmail || !c.hasAccountSummary || c.report?.status !== "finalized" || c.label !== "check_ready")
         return result("blocked", "Check reports and store readiness");
       const ev = await evaluateSource(c,all,saved?.overrides);
-      const issue = ev.holds.find(h=> !["missing_notes_no_verified_prior_check","accounts_missing"].includes(h.code));
+      const issue = ev.holds.find(h=> !h.fragment && !["missing_notes_no_verified_prior_check","accounts_missing"].includes(h.code));
       if (issue || c.partialInstructions || (c.notes?.payeeName && !completeAddress(c.notes.mailingAddress))) return result("blocked", issue?.message ?? "Incomplete payment instructions");
       if (c.notes?.payeeName || c.priorChecks.some(p=>p.verified) || ev.draft)
         return result("skipped",c.notes?.payeeName ? "Payee in store instructions" : "Verified prior check");
@@ -650,19 +650,28 @@ export function createChecksService(deps: ChecksDeps) {
         assertPayeeOpen(review);
         await assertNoPendingWrite(review, storeId, by);
         const choice = input.choice;
-        if (choice !== "pick" && choice !== "clear") throw new ChecksError(400, "bad_choice", "Pick a suggested payee or clear the pick");
+        if (choice !== "pick" && choice !== "clear" && choice !== "confirm_address") throw new ChecksError(400, "bad_choice", "Pick a suggested payee or clear the pick");
         const { c, all } = await loadCandidate(storeId);
         const at = ts();
         let pick: PayeePick | null = null;
         let reason: string | null = null;
-        if (choice === "pick") {
+        if (choice === "confirm_address") {
+          const saved = review.payeePick;
+          if (!saved || review.approvedHash || review.pendingConfirmation || review.vendorDecision || activeOverrides(review.overrides).length)
+            throw new ChecksError(409, "review_changed", "Check the selected payee and revert any draft edits before confirming.");
+          const current = await evaluateSource({ ...c, payeePick: saved }, all);
+          const hold = current.holds.find(h => h.confirmationToken);
+          if (!hold?.fragment || !hold.confirmationToken || hold.confirmationToken !== input.token)
+            throw new ChecksError(409, "source_changed", "The instructions or selected payee changed. Reload the store and compare them again.");
+          pick = { ...saved, addressConfirmation: { token: hold.confirmationToken, fragment: hold.fragment, by, at } };
+        } else if (choice === "pick") {
           if (review.payeePick) throw new ChecksError(409, "payee_already_picked", "A payee is already picked. Clear it first.");
           assertNoSourcePayee(c);
           if (review.payeeLookup?.bulkSalesId && (review.payeeLookup.bulkSalesId !== c.eventId || !c.hasAccountSummary ||
               c.pendingEmail || c.report?.status !== "finalized" || c.label !== "check_ready" ||
               !review.payeeLookup.suggestions.some(s => s.vendorId === input.vendorId)))
             throw new ChecksError(409, "source_changed", "Store or suggestions changed; review this store and search again.");
-          if (c.hasAccountSummary && (c.notes?.payeeName || c.partialInstructions || c.sourceHolds?.length))
+          if (c.hasAccountSummary && (c.notes?.payeeName || c.partialInstructions || c.sourceHolds?.some(h => !h.fragment)))
             throw new ChecksError(409,"source_changed","Check current report and payment instructions before picking a payee.");
           reason = cleanNote(input.reason);
           if (!reason) throw new ChecksError(400, "note_required", "Add a brief reason for picking this payee.");
@@ -674,13 +683,18 @@ export function createChecksService(deps: ChecksDeps) {
           pick = { vendorId: s.vendorId, displayName: s.displayName, printOnCheckName: s.printOnCheckName, mailingAddress: s.mailingAddress,
             lastCheck: last, reason, by, at };
           review.payeeLookup = { at, by, ...fresh };
+          if (c.sourceHolds?.some(h => h.fragment) && !buildDraft({ ...c, payeePick: pick }, deps.source.describe().accounts).holds.some(h => h.confirmationToken))
+            throw new ChecksError(409, "address_conflict", "The QuickBooks address does not match the incomplete Account Summary. Verify the store Notes first.");
         } else if (!review.payeePick) {
           throw new ChecksError(409, "no_payee_pick", "No payee is picked for this store.");
         }
         const provider = deps.access.sandbox.connected ? await deps.access.provider().catch(() => null) : null;
         const previous = review.payeePick ?? null;
-        review.payeePick = pick;
         const ev = await readOnlyEvaluate({ ...c, payeePick: pick }, all, review.overrides, review.vendorDecision);
+        if (choice === "confirm_address" && (ev.findings?.vendorPlan.kind !== "reuse" || ev.findings.vendorPlan.vendorId !== pick?.vendorId ||
+            ev.holds.some(h => h.code === "profit_check_note_problem" || h.code.includes("vendor"))))
+          throw new ChecksError(409, "vendor_changed", "Could not verify this exact QuickBooks vendor and address. Re-stage and review before confirming.");
+        review.payeePick = pick;
         const wasApproved = !!review.approvedHash;
         review.draft = ev.draft; review.draftHash = ev.hash; review.holds = ev.holds; review.sourceDraft = ev.sourceDraft;
         review.vendorPlan = ev.findings?.vendorPlan ?? { kind: "unavailable", reason: provider ? "QuickBooks could not be read" : `QuickBooks ${environment === "production" ? "" : "sandbox "}is not connected` };
@@ -691,7 +705,9 @@ export function createChecksService(deps: ChecksDeps) {
           const notes = review.notes ?? [];
           if (notes.length < MAX_NOTES) review.notes = [...notes, { id: `note-${notes.length + 1}-${at}`, at, by, text: `Payee picked from QuickBooks check history: ${reason}`, auditId: null, correctsNoteId: null }];
         }
-        event(review, by, pick ? "payee_picked" : "payee_pick_cleared", pick
+        if (pick?.addressConfirmation) event(review, by, "payee_address_confirmed",
+          `Compared “${pick.addressConfirmation.fragment}” with QuickBooks vendor ${pick.vendorId} (${pick.printOnCheckName}), ${pick.mailingAddress.line1}, ${pick.mailingAddress.city}, ${pick.mailingAddress.state} ${pick.mailingAddress.postalCode}`);
+        else event(review, by, pick ? "payee_picked" : "payee_pick_cleared", pick
           ? `QuickBooks vendor “${pick.displayName}” (${pick.vendorId}); prints “${pick.printOnCheckName}”${pick.lastCheck ? `; last check ${pick.lastCheck.id} on ${pick.lastCheck.date}` : ""}${wasApproved ? "; approval cleared" : ""}`
           : `Removed “${previous?.displayName ?? ""}”${wasApproved ? "; approval cleared" : ""}`);
         await deps.store.saveReview(review);
@@ -1330,7 +1346,7 @@ export interface BatchInput { requestId?: unknown; items?: unknown }
 export interface BatchApprovalInput { requestId?: unknown; items?: unknown; confirmationId?: unknown }
 
 const MAX_NOTES = 500;
-export interface PayeeChoiceInput { choice?: unknown; vendorId?: unknown; reason?: unknown }
+export interface PayeeChoiceInput { token?: unknown; choice?: unknown; vendorId?: unknown; reason?: unknown }
 export interface VendorChoiceInput { choice?: unknown; vendorId?: unknown; reason?: unknown; expectedHash?: unknown }
 const MAX_AUDIT = 500;
 /** Internal notes keep line breaks; 3–1000 characters. Error messages never echo note text. */

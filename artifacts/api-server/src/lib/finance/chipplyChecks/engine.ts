@@ -63,7 +63,26 @@ export function buildDraft(c: ChipplyCheckCandidate, accounts: SourceDescription
   let amountCents: number | null = null;
   let feeCents = 0;
   const r = c.report;
-  for (const h of c.sourceHolds ?? []) holds.push(h);
+  let addressConfirmationToken: string | undefined;
+  for (const h of c.sourceHolds ?? []) {
+    const picked = c.payeePick;
+    if (h.code === "profit_check_note_problem" && h.fragment && picked && !c.notes && !c.partialInstructions &&
+        !c.pendingEmail && !c.priorChecks.some(p => p.verified) && completeAddress(picked.mailingAddress)) {
+      const street = squash(picked.mailingAddress.line1).toLowerCase();
+      const fragment = squash(h.fragment).toLowerCase();
+      // Accept exact street lines or a final abbreviated direction/suffix, not arbitrary prefixes.
+      const expanded = fragment.replace(/ (w|e|s|n|st|rd|ave|dr|ln)\.?$/, (_, word: string) =>
+        " " + ({ w:"west", e:"east", s:"south", n:"north", st:"street", rd:"road", ave:"avenue", dr:"drive", ln:"lane" } as Record<string,string>)[word]);
+      if (street === fragment || street === expanded) {
+        const { addressConfirmation, ...identity } = picked;
+        const token = createHash("sha256").update(canonicalJson([c.storeId,c.eventId,c.organizationName,c.report,h.fragment,identity])).digest("hex");
+        if (addressConfirmation?.token === token) { addressConfirmationToken = token; continue; }
+        holds.push({ ...h, confirmationToken: token, message: `Account Summary lists only “${h.fragment}”. Compare it with the selected QuickBooks address in Chipply Checks before confirming.` });
+        continue;
+      }
+    }
+    holds.push(h);
+  }
   if (!r) holds.push(hold("report_missing", "No Chipply report is attached. Upload the store's Data Export and its Account Summary PDF on the store page."));
   // Tyler (2026-12-11): "Complete" on the store means ready to run; no Complete date is needed.
   // A source hold already explains why completion could not be confirmed; don't add a vaguer one.
@@ -142,6 +161,7 @@ export function buildDraft(c: ChipplyCheckCandidate, accounts: SourceDescription
       postalCode: squash(payee.mailingAddress.postalCode),
     },
     payeeSource: payee.source,
+    ...(addressConfirmationToken ? { addressConfirmationToken } : {}),
     bankAccountName: squash(accounts.bankAccountName), expenseAccountName: squash(accounts.expenseAccountName),
     memo: DEFAULT_CHECK_MEMO,
     sourceLinks: c.sourceLinks,
@@ -517,6 +537,10 @@ export function applyOverrides(source: PayoutDraft, overrides: Overrides | null 
 export function overrideHolds(source: PayoutDraft, overrides: Overrides | null | undefined): Hold[] {
   const holds: Hold[] = [];
   for (const o of activeOverrides(overrides)) {
+    if (source.addressConfirmationToken && PAYEE_FIELDS.includes(o.field)) {
+      holds.push(hold("confirmed_payee_edited", "Revert payee and address edits to use the confirmed QuickBooks details, or correct the store instructions and re-stage."));
+      break;
+    }
     const now = (source as unknown as Record<string, unknown>)[o.field];
     // A source that now says exactly what staff typed confirms the edit; only a disagreeing change needs review.
     if (!sameFieldValue(o.field, o.sourceValue, now) && !sameFieldValue(o.field, o.value, now)) {

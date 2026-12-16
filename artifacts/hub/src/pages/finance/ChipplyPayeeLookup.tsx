@@ -15,7 +15,7 @@ const errText = (e: unknown) => (e as { data?: { error?: string } })?.data?.erro
  * for organizations paid before, then pick one with a reason. The check then pays that
  * existing vendor exactly as QuickBooks has it. Nothing in QuickBooks changes here.
  */
-export function PayeeLookupPanel({ review, qbLabel, canRead }: { review: Review; qbLabel: string; canRead: boolean }) {
+export function PayeeLookupPanel({ review, qbLabel, canRead, sourceHolds }: { sourceHolds?: Review["holds"]; review: Review; qbLabel: string; canRead: boolean }) {
   const cache = useQueryClient();
   const { toast } = useToast();
   const [picking, setPicking] = useState<string | null>(null);
@@ -33,15 +33,17 @@ export function PayeeLookupPanel({ review, qbLabel, canRead }: { review: Review;
     onError: (e) => toast({ title: "Lookup failed", description: errText(e), variant: "destructive" }),
   });
   const choose = useMutation({
-    mutationFn: (body: { choice: "pick"; vendorId: string; reason: string } | { choice: "clear" }) => post("payee_choice", body),
+    mutationFn: (body: { choice: "pick"; vendorId: string; reason: string } | { choice: "clear" } | { choice: "confirm_address"; token: string }) => post("payee_choice", body),
     onSuccess: (_r, body) => {
-      toast({ title: body.choice === "pick" ? "Payee picked" : "Payee pick removed", description: `Approval is needed again. Nothing was changed in ${qbLabel}.` });
+      toast({ title: body.choice === "confirm_address" ? "Payee and address confirmed" : body.choice === "pick" ? "Payee picked" : "Payee pick removed", description: `Approval is needed again. Nothing was changed in ${qbLabel}.` });
       setPicking(null); setReason(""); cache.invalidateQueries({ queryKey: CHECKS_KEY }); cache.invalidateQueries({queryKey: ["chipply-store-check-holds"]});
     },
     onError: (e) => { toast({ title: "Payee not saved", description: errText(e), variant: "destructive" }); cache.invalidateQueries({ queryKey: CHECKS_KEY }); },
   });
 
   const pick = review.payeePick ?? null;
+  const incomplete = (sourceHolds ?? review.holds).find(h => h.code === "profit_check_note_problem");
+  const token = incomplete?.confirmationToken;
   const needsPayee = review.holds.some(h => h.code === "missing_notes_no_verified_prior_check");
   if (!pick && !needsPayee) return null;
   const locked = !!review.vendor || !!review.check || ["vendor_created", "check_created", "uncertain"].includes(review.state);
@@ -52,17 +54,30 @@ export function PayeeLookupPanel({ review, qbLabel, canRead }: { review: Review;
       <div>
         <p className="text-xs font-semibold text-sky-300 flex items-center gap-1.5"><History size={13} /> Payee from {qbLabel} check history</p>
         <p className="text-xs text-slate-400 mt-0.5">
-          {pick ? `Chipply lists no payee, so an admin picked an organization this company has paid by check before. The check pays that ${qbLabel} vendor exactly as it is on file.`
+          {incomplete ? "The Account Summary has incomplete instructions. A QuickBooks match alone does not clear this hold." : pick ? `Chipply lists no payee, so an admin picked an organization this company has paid by check before. The check pays that ${qbLabel} vendor exactly as it is on file.`
             : `Chipply lists no payee for this store. Search ${qbLabel} checks from the last 3 years for an organization paid before, then pick the right one. The search only reads ${qbLabel}.`}
         </p>
       </div>
 
+      {incomplete?.fragment && <div className="rounded-md border border-amber-400/30 bg-amber-400/5 p-3 text-sm text-amber-100">
+        <p className="text-xs font-semibold text-amber-300">Account Summary · incomplete address</p>
+        <p className="mt-1">“{incomplete.fragment}”</p>
+        {pick && !token && <p className="mt-1 text-xs">Cannot confirm against this selection. Verify the instructions in store Notes and re-stage.</p>}
+      </div>}
       {pick && (
         <div className="rounded-md border border-[#34d399]/40 bg-[#34d399]/5 px-3 py-2 text-sm space-y-1" data-testid="text-payee-pick">
           <p><span className="font-semibold text-white">{pick.displayName}</span> — check prints “{pick.printOnCheckName}”</p>
           <div className="text-xs text-slate-300">{addressLines(pick.mailingAddress).join(", ")}</div>
           {pick.lastCheck && <p className="text-xs text-slate-400">Last check {pick.lastCheck.id} · {fmtDate(pick.lastCheck.date)} · {fmtMoney(pick.lastCheck.amount)}</p>}
           <p className="text-xs text-slate-400">Reason: {pick.reason} · {pick.by} · {when(pick.at)}</p>
+          {pick.addressConfirmation && !incomplete && <p className="text-xs text-emerald-300">Confirmed against “{pick.addressConfirmation.fragment}” by {pick.addressConfirmation.by} · {when(pick.addressConfirmation.at)}</p>}
+          {token && canRead && !locked && <div className="space-y-2 pt-2">
+            <p className="text-xs text-slate-300">Confirm only if the printed name and full mailing address above are correct. This does not approve or write a check.</p>
+            <Button size="sm" className="h-auto whitespace-normal bg-emerald-700 py-2 text-white hover:bg-emerald-600" disabled={choose.isPending}
+              onClick={() => choose.mutate({ choice: "confirm_address", token })} data-testid="button-confirm-payee-address">
+              Confirm QuickBooks Payee &amp; Address
+            </Button>
+          </div>}
           {canRead && !locked && (
             <Button size="sm" variant="ghost" disabled={choose.isPending} onClick={() => choose.mutate({ choice: "clear" })}
               className="text-slate-400 hover:text-white h-7 px-2" data-testid="button-clear-payee-pick">
