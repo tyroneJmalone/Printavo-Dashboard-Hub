@@ -6,6 +6,9 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 17 — Allegro’s name-only payee hold
+The December 16 weekly warning predates the December 17 report import. Both reports show $447. The saved Account Summary identified “Allegro Dance” without an address; QuickBooks suggested “Allegro Dance Academy.” Replaying those saved details against the unpublished reader still blocked the pick. Complete verified Hub Notes cleared the source holds in simulation. The original PDF was not retained, so a fresh parse could differ. A future name-only comparison should require explicit administrator confirmation, not infer identity from a partial name.
+
 ### Dec 17 — Thorntons Ferry’s actual line breaks
 The first line is PTTF, followed by a blank line and the school mailing block. For this layout the draft uses PTTF as the printed payee and keeps the full school name above the street. This differs from the earlier flattened single-line example. A conflicting abbreviation requires review.
 
