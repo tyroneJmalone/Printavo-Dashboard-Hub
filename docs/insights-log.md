@@ -6,6 +6,9 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 17 — Why re-staging Thorntons Ferry didn't find the new notes
+The saved Account Summary was from December 14 Eastern, before the latest re-stage. Re-staging reads stored reports, not live Chipply Notes. Refresh the reports after editing Chipply. The Hub store's separate Notes were blank and currently require the full labels `Check payee:` and `Mail check to:`. The shorter labels suggested by the hold message are not recognized.
+
 ### Dec 17 — Why PTTF was found but not selectable
 The latest Thorntons Ferry School search ranked PTTF first and returned a $2,475 check dated October 27, 2025. The saved history has transaction IDs, not printed check numbers, so it cannot verify #1427. No vendor mailing address came back, which hides “Use this payee.” Verify the vendor address in QuickBooks and search again. A prior year's check is payee evidence, not payment of the 2026 fundraiser.
 
