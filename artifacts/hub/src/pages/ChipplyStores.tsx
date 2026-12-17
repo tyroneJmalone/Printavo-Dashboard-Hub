@@ -845,6 +845,12 @@ export default function ChipplyStores() {
       ),
     [detectedQuery.data, filters.query],
   );
+  const detectedList = useListSort(filteredDetected, [
+    { label: "Store name (from invoices)", value: r => r.nameGuess },
+    { label: "Event #", value: r => r.eventId },
+    { label: "Invoices", value: r => r.invoiceCount, right: true },
+    { label: "Customer", value: r => r.customerCompany },
+  ]);
   function setFilter(k: keyof StoreFilters, v: string) {
     setFilters((f) => ({ ...f, [k]: v }));
   }
@@ -1004,6 +1010,8 @@ export default function ChipplyStores() {
                 <X size={14} className="mr-1" /> Clear filters
               </Button>
             </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {tab === "stores" ? list.controls : detectedList.controls}
             <p className="text-xs text-slate-400" data-testid="text-filter-count">
               {tab === "stores"
                 ? filterOn
@@ -1013,6 +1021,7 @@ export default function ChipplyStores() {
                   ? `${filteredDetected.length} of ${detected.length} detected batches match. Detected batches have no closed date, so only the name search applies here.`
                   : "Detected batches have no closed date — only the name search applies here."}
             </p>
+            </div>
           </div>
         )}
 
@@ -1042,7 +1051,6 @@ export default function ChipplyStores() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <div className="sticky left-0 w-fit">{list.mobile}</div>
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-800 text-left text-xs text-slate-400">
@@ -1133,15 +1141,12 @@ export default function ChipplyStores() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-800 text-left text-xs text-slate-400">
-                      <th className="px-4 py-2.5 font-semibold">Store name (from invoices)</th>
-                      <th className="px-4 py-2.5 font-semibold">Event #</th>
-                      <th className="px-4 py-2.5 font-semibold text-right">Invoices</th>
-                      <th className="px-4 py-2.5 font-semibold">Customer</th>
+                      {detectedList.headers}
                       <th className="px-4 py-2.5" />
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredDetected.map((d) => (
+                    {detectedList.sorted.map((d) => (
                       <tr
                         key={d.eventId}
                         className="border-b border-slate-800/60 last:border-0 hover:bg-slate-800/40"

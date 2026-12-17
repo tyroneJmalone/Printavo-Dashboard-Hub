@@ -33,15 +33,16 @@ export function useListSort<T>(rows: T[], columns: Column<T>[]) {
       </button>
     </th>;
   });
-  const mobile = <div className="md:hidden flex items-center gap-2 p-3 text-xs text-slate-300">
+  const controls = <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
     <label className="flex items-center gap-2">Sort by
       <select value={sort.index} onChange={e => setSort({index: Number(e.target.value), desc: false})}
-        className="bg-slate-950 border border-slate-700 rounded-md p-2">
+        className="max-w-[12rem] bg-slate-950 border border-slate-700 rounded-md p-2">
         <option value={-1}>Default order</option>
         {columns.map(({label}, i) => <option key={label} value={i}>{label}</option>)}
       </select>
     </label>
-    {sort.index >= 0 && <button type="button" onClick={() => toggle(sort.index)} aria-label={`Sort ${sort.desc ? 'ascending' : 'descending'}`} className="p-2 rounded-md border border-slate-700"><Arrow size={16}/></button>}
+    {columns[sort.index] && <button type="button" onClick={() => toggle(sort.index)} aria-label={`Sort ${sort.desc ? 'ascending' : 'descending'}`} className="inline-flex items-center gap-1 p-2 rounded-md border border-slate-700 hover:border-emerald-500"><Arrow size={16}/><span className="hidden sm:inline">{sort.desc ? "Descending" : "Ascending"}</span></button>}
   </div>;
-  return { sorted: sort.index < 0 ? rows : sortList(rows, columns[sort.index], sort.desc), headers, mobile };
+  const mobile = <div className="md:hidden p-3">{controls}</div>;
+  return { sorted: columns[sort.index] ? sortList(rows, columns[sort.index], sort.desc) : rows, headers, mobile, controls };
 }
