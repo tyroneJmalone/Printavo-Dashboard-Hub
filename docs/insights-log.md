@@ -6,6 +6,13 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 17 — Keeping This Week focused on unpaid stores (proposal)
+Tyler confirmed ASD Fall ’26 was already paid. The September 30 check for $841.50 came seven days after close. The Hub still sees an open review because it did not issue that check. Hiding a row for one run would not settle it or prevent another check.
+
+Proposed: add **Resolve** in the store drawer. For **Already paid in QuickBooks**, show checks relative to the closing date, recheck the selected transaction, and retain its ID, reference, date, vendor, amount, comparison, lookup time and admin confirmation. A matching amount is a suggestion, not proof. Flag previously linked checks. For **Resolved manually**, require a reason and note (paid elsewhere, duplicate store, no payout due); do not imply QuickBooks verification. Use a dated snooze for unfinished work, never for uncertain writes.
+
+Keep resolutions searchable in History and on the store. Exclude resolved payouts from active lists, reminders and all payment paths. Reopened stores or changed amounts/payees should return for review with prior payment evidence, not become payable again automatically. Record who reopened a resolution and why. No resolution or payment change made in this discussion.
+
 ### Dec 17 — ASD confirmation blocked by a second vendor selection
 The history pick and the existing-vendor choice point to the same QuickBooks vendor. The confirmation rejects any saved vendor choice, even a matching one, and misleadingly mentions draft edits. There were no edits. Separately, a previous check matched the amount exactly seven days after closing, outside the rolling 30-day payment check. Verify the prior payment against the fundraiser before proceeding. This is evidence of a possible duplicate, not proof.
 
