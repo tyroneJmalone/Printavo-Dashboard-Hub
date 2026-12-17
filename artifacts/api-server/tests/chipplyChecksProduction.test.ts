@@ -902,8 +902,9 @@ test('Allegro: name without address needs a verified history pick and a separate
   const prev=await prodService({rows:[row]});
   const {svc,q}=prev;
   q.includeActiveList=true;
-  const vendor={Id:'15',Active:true,DisplayName:'Allegro Dance Academy',PrintOnCheckName:'Allegro Dance Academy',BillAddr:{Line1:'51 James Way',City:'Hudson',CountrySubDivisionCode:'NH',PostalCode:'03051'}};
-  q.vendors.push(vendor,{...vendor,Id:'16',PrintOnCheckName:'Allegro Dancewear'});
+  // Literal name query misses the double space; the ID must still verify on confirmation.
+  const vendor={Id:'15',Active:true,DisplayName:'Allegro  Dance Academy',PrintOnCheckName:'Allegro Dance Academy',BillAddr:{Line1:'51 James Way',City:'Hudson',CountrySubDivisionCode:'NH',PostalCode:'03051'}};
+  q.vendors.push(vendor,{...vendor,Id:'16',DisplayName:'Allegro Dancewear',PrintOnCheckName:'Allegro Dancewear'});
   for(const id of ['15','16']) q.purchases.push({Id:'34'+id,PaymentType:'Check',EntityRef:{value:id},TotalAmt:25,TxnDate:'2025-12-01'});
   await svc.stage(row.id,'admin');
   await svc.lookupPayees(row.id,'admin');
@@ -914,6 +915,9 @@ test('Allegro: name without address needs a verified history pick and a separate
   await assert.rejects(svc.choosePayee(row.id,{...choice,vendorId:'16'},'admin'),{code:'name_conflict'});
   await assert.rejects(svc.choosePayee(row.id,{...choice,reason:''},'admin'),{code:'note_required'});
   const held=await svc.choosePayee(row.id,choice,'admin');
+  assert.equal(held.vendorPlan.kind,'reuse',JSON.stringify(held.holds));
+  assert.equal(held.vendorPlan.vendorId,'15');
+  assert.ok(held.holds.some(h=>h.code==='existing_recorded_payout'));
   assert.equal(held.state,'held');
   const token=held.holds.find(h=>h.nameOnly)?.confirmationToken;
   assert.ok(token);
@@ -921,6 +925,15 @@ test('Allegro: name without address needs a verified history pick and a separate
   row.account_summary=withNote('PROFIT CHECK: Allegro Music');
   await assert.rejects(svc.choosePayee(row.id,confirm,'admin'),{code:'source_changed'});
   row.account_summary=withNote('PROFIT CHECK: Allegro Dance');
+  vendor.Active=false;
+  await assert.rejects(svc.choosePayee(row.id,confirm,'admin'),{code:'vendor_changed'});
+  vendor.Active=true;
+  vendor.PrintOnCheckName='Another organization';
+  await assert.rejects(svc.choosePayee(row.id,confirm,'admin'),{code:'vendor_changed'});
+  vendor.PrintOnCheckName='Allegro Dance Academy';
+  q.vendors.push({...vendor,Id:'17',DisplayName:'Allegro Dance Academy'});
+  await assert.rejects(svc.choosePayee(row.id,confirm,'admin'),{code:'vendor_changed'});
+  q.vendors.pop();
   vendor.BillAddr.City='Concord';
   await assert.rejects(svc.choosePayee(row.id,confirm,'admin'),{code:'vendor_changed'});
   vendor.BillAddr.City='Hudson';

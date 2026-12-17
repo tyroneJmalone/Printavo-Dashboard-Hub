@@ -451,6 +451,17 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
   };
 
   const vendors = (await provider.findVendorsByDisplayName(draft.payeeName)).filter(v => v.active);
+  // Drafts collapse whitespace; a literal DisplayName query can miss the selected
+  // vendor. Never substitute a same-address vendor or override a conflicting hit.
+  if (!vendors.length && draft.payeeSource === "qb_check_history" && opts.pickedVendorId) {
+    const picked = await provider.getVendor(opts.pickedVendorId);
+    if (!picked?.active || picked.id !== opts.pickedVendorId || !sameText(picked.displayName, draft.payeeName)) {
+      out.holds.push(hold("payee_pick_vendor_changed", "The selected QuickBooks vendor is missing, inactive, or renamed. Review the payee and search again."));
+      out.vendorPlan = { kind: "unavailable", reason: "Picked vendor changed" };
+      return out;
+    }
+    vendors.push(picked); // Same printed-name, address, bill and duplicate checks below.
+  }
   const addressAcceptance = opts.vendorDecision?.kind === "accept_draft_address" ? opts.vendorDecision : null;
   const decision = vendors.length === 0 && !addressAcceptance ? opts.vendorDecision ?? null : null;
   const fits = !!decision && decisionFits(decision, draft);

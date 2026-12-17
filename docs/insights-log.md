@@ -6,6 +6,9 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 17 — Allegro vendor verification after selection
+QuickBooks history supplied a vendor ID, but confirmation searched again by exact name. Extra spacing reproduced both the “possible existing vendor” and “vendor changed” warnings. When that search returns no active match, the Hub now reads the selected ID directly and checks its active status, name, printed name and address. Conflicting results, open bills and recent payments still block approval. Tested with simulated data, not a live check.
+
 ### Dec 17 — Allegro name-only confirmation prepared for publishing
 An administrator can compare a name-only instruction such as “Allegro Dance” with a compatible previous vendor, save a reason and separately confirm the printed name and address. A shared word alone does not authorize payment. A changed source, conflicting name or changed vendor still requires review. The drawer now distinguishes the previous weekly evaluation from current draft holds; this does not rerun the weekly cycle or clear payment safeguards.
 
