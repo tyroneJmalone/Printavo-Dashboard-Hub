@@ -6,6 +6,9 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 17 — ASD confirmation blocked by a second vendor selection
+The history pick and the existing-vendor choice point to the same QuickBooks vendor. The confirmation rejects any saved vendor choice, even a matching one, and misleadingly mentions draft edits. There were no edits. Separately, a previous check matched the amount exactly seven days after closing, outside the rolling 30-day payment check. Verify the prior payment against the fundraiser before proceeding. This is evidence of a possible duplicate, not proof.
+
 ### Dec 16 — Confirming a partial check address without retyping it
 Approved and prepared for publishing: when the Account Summary contains just a recognizable street fragment, an admin can compare it with the selected QuickBooks vendor in Chipply Checks. A matching street (including “W” for “West”) allows explicit confirmation, not automatic acceptance. A conflicting address, multiple instructions or an unverified vendor still requires review. The Hub records the confirmation separately from check approval and rechecks the vendor. Other holds still apply. For clear one-line organization and mailing instructions like Moose Pond’s, re-import the Account Summary to use the parser directly.
 
