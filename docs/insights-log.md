@@ -6,6 +6,9 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 17 — Why PTTF was found but not selectable
+The latest Thorntons Ferry School search ranked PTTF first and returned a $2,475 check dated October 27, 2025. The saved history has transaction IDs, not printed check numbers, so it cannot verify #1427. No vendor mailing address came back, which hides “Use this payee.” Verify the vendor address in QuickBooks and search again. A prior year's check is payee evidence, not payment of the 2026 fundraiser.
+
 ### Dec 17 — Keeping This Week focused on unpaid stores (proposal)
 Tyler confirmed ASD Fall ’26 was already paid. The September 30 check for $841.50 came seven days after close. The Hub still sees an open review because it did not issue that check. Hiding a row for one run would not settle it or prevent another check.
 
