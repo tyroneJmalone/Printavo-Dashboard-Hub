@@ -200,12 +200,18 @@ export function candidateFromStore(row: HubStoreRow, prior: ChipplyCheckCandidat
     !as?.profitCheck.payeeName && !as?.profitCheck.mailTo && !as?.profitCheck.addressLines?.length &&
     !n.payee && !n.mailTo && !n.printOn && !prior.some(p => p.verified);
   if (asProblem && !absentNote && !(n.payee && parseMailTo(n.mailTo))) {
-    // Only a single street-like fragment can be reconciled against a picked vendor.
+    // Never infer a name from a note containing other address lines.
     const fragment = as?.profitCheck.payeeName?.trim();
     const streetOnly = asProblem === "The PROFIT CHECK address is missing or not in a street, city, ST ZIP form." &&
       !as?.profitCheck.addressLines?.length && !as?.profitCheck.mailTo && fragment &&
       /^(?:\d{1,7} [A-Za-z][A-Za-z .'-]{2,80}|PO Box \d+)$/i.test(fragment);
-    sourceHolds.push({ code: "profit_check_note_problem", ...(streetOnly ? { fragment } : {}), message: `Account Summary: ${asProblem} Add "Payee:" and "Mail to:" lines to the store Notes, or fix the note in Chipply and upload the Account Summary again.` });
+    const nameOnly = !streetOnly && asProblem === "The PROFIT CHECK address is missing or not in a street, city, ST ZIP form." &&
+      !as?.profitCheck.addressLines?.length && !as?.profitCheck.mailTo && fragment &&
+      /^[A-Z][A-Za-z &.'’-]{2,99}$/.test(fragment) && !/\b(?:check|pay|payable|mail|send|instead|or|not|hold|to|pending|address|ship)\b/i.test(fragment);
+    if (nameOnly) {
+      sourceHolds.push({ code: "profit_check_note_problem", nameOnly: true, fragment,
+        message: `The Account Summary names “${fragment}” without a mailing address. Compare a matching past QuickBooks payee and confirm its printed name and address, or complete the store Notes.` });
+    } else sourceHolds.push({ code: "profit_check_note_problem", ...(streetOnly ? { fragment } : {}), message: `Account Summary: ${asProblem} Add "Payee:" and "Mail to:" lines to the store Notes, or fix the note in Chipply and upload the Account Summary again.` });
   }
   if (n.payee && asPayee && !sameText(n.payee, asPayee)) {
     sourceHolds.push({ code: "payee_sources_disagree", message: "The payee in the Hub Notes differs from the Account Summary's PROFIT CHECK note. Fix one, or delete the Notes line to use the Account Summary." });

@@ -90,6 +90,7 @@ export interface PayeeSuggestion {
  * existing vendor exactly as QuickBooks has it; the Hub never creates a vendor from a pick.
  */
 export interface PayeePick {
+  pendingName?: string;
   addressConfirmation?: { token: string; fragment: string; by: string; at: string };
   vendorId: string; displayName: string; printOnCheckName: string; mailingAddress: Address;
   lastCheck: PastCheck | null; reason: string; by: string; at: string;
@@ -110,6 +111,8 @@ export interface CandidateSource {
 }
 
 export interface Hold {
+  nameOnly?: boolean;
+  compatibleVendorIds?: string[];
   fragment?: string;
   confirmationToken?: string;
   code: string;

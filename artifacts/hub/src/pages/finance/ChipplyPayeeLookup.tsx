@@ -54,13 +54,13 @@ export function PayeeLookupPanel({ review, qbLabel, canRead, sourceHolds }: { so
       <div>
         <p className="text-xs font-semibold text-sky-300 flex items-center gap-1.5"><History size={13} /> Payee from {qbLabel} check history</p>
         <p className="text-xs text-slate-400 mt-0.5">
-          {incomplete ? "The Account Summary has incomplete instructions. A QuickBooks match alone does not clear this hold." : pick ? `Chipply lists no payee, so an admin picked an organization this company has paid by check before. The check pays that ${qbLabel} vendor exactly as it is on file.`
+          {incomplete ? "Compare the Account Summary with QuickBooks. Save a match with a reason, then confirm the printed name and mailing address." : pick ? `An admin selected this existing ${qbLabel} vendor from past checks. Check approval is separate.`
             : `Chipply lists no payee for this store. Search ${qbLabel} checks from the last 3 years for an organization paid before, then pick the right one. The search only reads ${qbLabel}.`}
         </p>
       </div>
 
       {incomplete?.fragment && <div className="rounded-md border border-amber-400/30 bg-amber-400/5 p-3 text-sm text-amber-100">
-        <p className="text-xs font-semibold text-amber-300">Account Summary · incomplete address</p>
+        <p className="text-xs font-semibold text-amber-300">Account Summary · {incomplete.nameOnly ? "payee listed without an address" : "incomplete address"}</p>
         <p className="mt-1">“{incomplete.fragment}”</p>
         {pick && !token && <p className="mt-1 text-xs">Cannot confirm against this selection. Verify the instructions in store Notes and re-stage.</p>}
       </div>}
@@ -103,7 +103,9 @@ export function PayeeLookupPanel({ review, qbLabel, canRead, sourceHolds }: { so
             <p className="text-xs text-slate-400" data-testid="text-payee-none">No vendor paid by check has a name like this store's organization, store name or Printavo names. Add “Payee:” and “Mail to:” lines to the store Notes instead.</p>
           )}
 
-          {found?.suggestions.map(s => (
+          {found?.suggestions.map(s => {
+            const mismatch = incomplete?.nameOnly && !incomplete.compatibleVendorIds?.includes(s.vendorId);
+            return (
             <div key={s.vendorId} className="rounded-md border border-slate-700 bg-slate-900 px-3 py-2" data-testid={`card-payee-suggestion-${s.vendorId}`}>
               <div className="flex items-start justify-between gap-2 flex-wrap">
                 <div className="min-w-0">
@@ -112,33 +114,34 @@ export function PayeeLookupPanel({ review, qbLabel, canRead, sourceHolds }: { so
                   <p className="text-xs text-slate-300">Check would print: <span className="font-semibold">“{s.printOnCheckName}”</span></p>
                   <p className="text-xs text-slate-500">{s.addressText || "No address on file"}</p>
                 </div>
-                {canRead && !locked && s.addressComplete && picking !== s.vendorId && (
+                {canRead && !locked && !mismatch && s.addressComplete && picking !== s.vendorId && (
                   <Button size="sm" variant="outline" onClick={() => { setPicking(s.vendorId); setReason(""); }}
                     className="border-slate-600 text-slate-200 hover:bg-slate-800" data-testid={`button-pick-payee-${s.vendorId}`}>
                     <UserCheck size={13} className="mr-1.5" /> Use this payee
                   </Button>
                 )}
               </div>
+              {mismatch && <p className="text-xs text-amber-300">The vendor or printed name doesn’t match “{incomplete.fragment}”. Verify the store Notes before selecting a payee.</p>}
               {!s.addressComplete && <p className="text-xs text-amber-300 mt-1">No complete mailing address in {qbLabel}, so it can't be picked. Fix the vendor's address there and search again.</p>}
               <p className="text-xs text-slate-400 mt-1.5">
                 {s.checkCount} check{s.checkCount === 1 ? "" : "s"} · {s.recentChecks.map(c => `${fmtDate(c.date)} ${fmtMoney(c.amount)}${c.hubCheck ? " (Hub)" : ""}`).join(" · ")}
               </p>
               <ul className="mt-1 text-xs text-slate-300 list-disc pl-4 space-y-0.5">{s.reasons.map(r => <li key={r}>{r}</li>)}</ul>
-              {picking === s.vendorId && (
+              {!mismatch && picking === s.vendorId && (
                 <div className="space-y-2 pt-2" data-testid="form-payee-pick">
                   <Textarea value={reason} onChange={e => setReason(e.target.value)} rows={2} maxLength={1000}
                     placeholder={`Why is “${s.displayName}” this store's payee? (required)`} className="bg-slate-950 border-slate-700 text-sm" data-testid="input-payee-pick-reason" />
                   <div className="flex gap-2">
                     <Button size="sm" disabled={reason.trim().length < 3 || choose.isPending} onClick={() => choose.mutate({ choice: "pick", vendorId: s.vendorId, reason })}
                       className="bg-[#059669] hover:bg-[#047857] text-white" data-testid="button-save-payee-pick">
-                      {choose.isPending && <Loader2 size={13} className="mr-1.5 animate-spin" />} Save payee
+                      {choose.isPending && <Loader2 size={13} className="mr-1.5 animate-spin" />} {incomplete?.nameOnly ? "Save for confirmation" : "Save payee"}
                     </Button>
                     <Button size="sm" variant="ghost" onClick={() => { setPicking(null); setReason(""); }} className="text-slate-400">Cancel</Button>
                   </div>
                 </div>
               )}
             </div>
-          ))}
+          );})}
         </>
       )}
     </div>

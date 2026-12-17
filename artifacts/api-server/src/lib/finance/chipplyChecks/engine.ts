@@ -64,6 +64,9 @@ export function buildDraft(c: ChipplyCheckCandidate, accounts: SourceDescription
   let feeCents = 0;
   const r = c.report;
   let addressConfirmationToken: string | undefined;
+  if (c.payeePick?.pendingName && !c.sourceHolds?.some(h => h.nameOnly && h.fragment === c.payeePick?.pendingName)) {
+    holds.push(hold("payee_instructions_changed", "The Account Summary instructions changed after this selection. Clear the pick and review the updated payee."));
+  }
   for (const h of c.sourceHolds ?? []) {
     const picked = c.payeePick;
     if (h.code === "profit_check_note_problem" && h.fragment && picked && !c.notes && !c.partialInstructions &&
@@ -73,11 +76,12 @@ export function buildDraft(c: ChipplyCheckCandidate, accounts: SourceDescription
       // Accept exact street lines or a final abbreviated direction/suffix, not arbitrary prefixes.
       const expanded = fragment.replace(/ (w|e|s|n|st|rd|ave|dr|ln)\.?$/, (_, word: string) =>
         " " + ({ w:"west", e:"east", s:"south", n:"north", st:"street", rd:"road", ave:"avenue", dr:"drive", ln:"lane" } as Record<string,string>)[word]);
-      if (street === fragment || street === expanded) {
+      if ((!picked.pendingName || (h.nameOnly && h.fragment === picked.pendingName)) &&
+          (h.nameOnly ? compatiblePayeeName(fragment, picked) : street === fragment || street === expanded)) {
         const { addressConfirmation, ...identity } = picked;
         const token = createHash("sha256").update(canonicalJson([c.storeId,c.eventId,c.organizationName,c.report,h.fragment,identity])).digest("hex");
         if (addressConfirmation?.token === token) { addressConfirmationToken = token; continue; }
-        holds.push({ ...h, confirmationToken: token, message: `Account Summary lists only “${h.fragment}”. Compare it with the selected QuickBooks address in Chipply Checks before confirming.` });
+        holds.push({ ...h, confirmationToken: token, message: `Account Summary lists only “${h.fragment}”. Compare the QuickBooks printed name and mailing address before confirming.` });
         continue;
       }
     }
@@ -289,6 +293,17 @@ const COMMON_NAME_WORDS = new Set([
   "new", "nh", "ma", "me", "vt", "fc", "sc", "united", "city", "town", "county", "st", "saint", "north", "south", "east", "west",
 ]);
 const distinctive = (w: string) => w.length >= 3 && !COMMON_NAME_WORDS.has(w) && !/^\d+$/.test(w);
+
+// A name fragment can invite a comparison, never authorize a payment.
+// Require whole leading words in BOTH the vendor and printed names.
+export function compatiblePayeeName(fragment: string, vendor: Pick<PayeeSuggestion, "displayName" | "printOnCheckName">) {
+  const name = squash(fragment).toLowerCase();
+  if (!words(name).some(distinctive)) return false;
+  return [vendor.displayName, vendor.printOnCheckName].every(value => {
+    const full = squash(value).toLowerCase();
+    return full === name || (name.split(" ").length >= 2 && full.startsWith(name + " "));
+  });
+}
 
 /**
  * Rank vendors paid by check before against this store's names (organization, store, Printavo

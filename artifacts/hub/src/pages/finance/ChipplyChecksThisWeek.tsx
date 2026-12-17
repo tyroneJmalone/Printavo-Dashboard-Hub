@@ -63,7 +63,8 @@ export function makeRow(c: Candidate | null, entry: Entry | null, bucket: Bucket
     if (r) reasons.push(...r.holds.map(h => h.message));
     else if (c) reasons.push(...c.sourceHolds.map(h => h.message));
     if (bucket === "notMoved") reasons.push(WRITE_IN_PROGRESS);
-    reasons.push(...(entry?.reasons ?? []));
+    if (!c) reasons.push(...(entry?.reasons ?? []));
+    else if (!reasons.length && bucket === "held") reasons.push("Held at the last weekly evaluation. Review the current draft and weekly status.");
   } else if (!r && c && !c.eligible && !entry) {
     // Only reachable from the diagnostic candidate list; such stores never appear in This week.
     status = "attention";

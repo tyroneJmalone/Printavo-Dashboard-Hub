@@ -6,6 +6,9 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 17 — Allegro name-only confirmation prepared for publishing
+An administrator can compare a name-only instruction such as “Allegro Dance” with a compatible previous vendor, save a reason and separately confirm the printed name and address. A shared word alone does not authorize payment. A changed source, conflicting name or changed vendor still requires review. The drawer now distinguishes the previous weekly evaluation from current draft holds; this does not rerun the weekly cycle or clear payment safeguards.
+
 ### Dec 17 — Allegro’s name-only payee hold
 The December 16 weekly warning predates the December 17 report import. Both reports show $447. The saved Account Summary identified “Allegro Dance” without an address; QuickBooks suggested “Allegro Dance Academy.” Replaying those saved details against the unpublished reader still blocked the pick. Complete verified Hub Notes cleared the source holds in simulation. The original PDF was not retained, so a fresh parse could differ. A future name-only comparison should require explicit administrator confirmation, not infer identity from a partial name.
 

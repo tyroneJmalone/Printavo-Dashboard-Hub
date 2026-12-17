@@ -84,7 +84,11 @@ function DrawerBody({ row, isProd, canWrite, canRead, staging, onStage, onAction
         <div className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-400 space-y-0.5" data-testid="panel-drawer-weekly">
           <p>Closed {day(row.entry.closedAt)}{row.entry.reopened ? " · reopened" : ""}{row.entry.closeEmails ? ` · ${row.entry.closeEmails} close email(s)` : ""}</p>
           {row.status === "waiting" && <p>Final on {day(row.finalOn)}{row.entry.restartReason ? ` · Restarted: ${row.entry.restartReason}` : ""}</p>}
-          {!!row.entry.reasons?.length && <ul className="list-disc pl-4 text-amber-200/90">{row.entry.reasons.map(r => <li key={r}>{r}</li>)}</ul>}
+          {!!row.entry.reasons?.length && <details className="text-slate-400">
+            <summary className="cursor-pointer">Previous weekly evaluation · {row.entry.reasons.length} historical notes</summary>
+            <p className="mt-1">These notes reflect the last weekly run. Reports and drafts may have changed since then.</p>
+            <ul className="list-disc pl-4">{row.entry.reasons.map(r => <li key={r}>{r}</li>)}</ul>
+          </details>}
         </div>
       )}
 

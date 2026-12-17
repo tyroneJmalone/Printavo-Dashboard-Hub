@@ -3,6 +3,8 @@ import type { AuditEntry, DraftOverride, EditableField, InternalNote } from "./C
 /** Shared shapes and helpers for Finance → Chipply Checks (page, This week view and store drawer). */
 export type Address = { line1: string; line2?: string | null; city: string; state: string; postalCode: string };
 export type Hold = {
+  nameOnly?: boolean;
+  compatibleVendorIds?: string[];
   fragment?: string; confirmationToken?: string;
   code: string; message: string;
   /** vendor_mismatch only: the exact-name vendor's details. */

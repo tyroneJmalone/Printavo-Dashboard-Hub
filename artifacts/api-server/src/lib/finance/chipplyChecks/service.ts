@@ -1,7 +1,7 @@
 import { result } from "../../chipply/bulkFetch";
 import { createHash, randomBytes } from "node:crypto";
 import {
-  activeOverrides, applyOverrides, buildDraft, completeAddress, draftHash, duplicateHolds, FIELD_LABEL, fromCents, overrideHolds,
+  compatiblePayeeName, activeOverrides, applyOverrides, buildDraft, completeAddress, draftHash, duplicateHolds, FIELD_LABEL, fromCents, overrideHolds,
   decisionFits, payeeLookupSince, providerFindings, rankPayeeSuggestions, sameAddress, sameFieldValue, sameText, toCents, vendorMatches,
   markerLookbackSince, canonicalJson, checkReadbackProblems,
 } from "./engine";
@@ -351,6 +351,13 @@ export function createChecksService(deps: ChecksDeps) {
       const hubById = new Map(found.map(h => [h.id, h]));
       const rows = await Promise.all(candidates.map(async c => {
         const ev = await evaluateSource(c, candidates);
+        const lookup = byStore.get(c.storeId)?.payeeLookup;
+        for (const hold of ev.holds) {
+          if (hold.nameOnly && hold.fragment) {
+            const fragment = hold.fragment;
+            hold.compatibleVendorIds = (lookup?.suggestions ?? []).filter(s => compatiblePayeeName(fragment, s)).map(s => s.vendorId);
+          }
+        }
         return {
           storeId: c.storeId, eventId: c.eventId, storeName: c.storeName, organizationName: c.organizationName,
           closedAt: c.closedAt, label: c.label, labeledBy: c.labeledBy,
@@ -686,9 +693,13 @@ export function createChecksService(deps: ChecksDeps) {
           const last = s.recentChecks[0] ?? null;
           pick = { vendorId: s.vendorId, displayName: s.displayName, printOnCheckName: s.printOnCheckName, mailingAddress: s.mailingAddress,
             lastCheck: last, reason, by, at };
-          review.payeeLookup = { at, by, ...fresh };
+          const named = c.sourceHolds?.find(h => h.nameOnly);
+          if (named?.fragment) pick.pendingName = named.fragment;
+          if (named?.fragment && !compatiblePayeeName(named.fragment, pick))
+            throw new ChecksError(409, "name_conflict", "The QuickBooks vendor or printed name does not match the Account Summary. Verify the store Notes first.");
           if (c.sourceHolds?.some(h => h.fragment) && !buildDraft({ ...c, payeePick: pick }, deps.source.describe().accounts).holds.some(h => h.confirmationToken))
             throw new ChecksError(409, "address_conflict", "The QuickBooks address does not match the incomplete Account Summary. Verify the store Notes first.");
+          review.payeeLookup = { at, by, ...fresh };
         } else if (!review.payeePick) {
           throw new ChecksError(409, "no_payee_pick", "No payee is picked for this store.");
         }
