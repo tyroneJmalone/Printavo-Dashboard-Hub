@@ -1,3 +1,5 @@
+import { companyKey, linkConflict, parseCheckAddress, sourceEvidence, suggestionEvidence } from "./checkOnly";
+import { partialAddressFits, checkOnlyDestinationMatches } from "./engine";
 import { result } from "../../chipply/bulkFetch";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -115,6 +117,10 @@ export function createChecksService(deps: ChecksDeps) {
     // The admin's payee pick lives on the review; an explicit one on the candidate wins (unsaved choice).
     const payeePick = c.payeePick !== undefined ? c.payeePick : reviews.find(r => r.storeId === c.storeId)?.payeePick ?? null;
     const { draft: sourceDraft, holds } = buildDraft({ ...c, payeePick }, deps.source.describe().accounts);
+    if (payeePick?.checkOnly) {
+      if (sourceEvidence(c) !== payeePick.checkOnly.evidence) holds.push({code:"instructions_changed",message:"Store instructions or payout details changed. Undo the check-only address and review the source again."});
+      if (sourceDraft) sourceDraft.addressConfirmationToken = payeePick.checkOnly.revision;
+    }
     holds.push(...duplicateHolds(c, all, reviews));
     if (!sourceDraft) {
       if (activeOverrides(overrides).length) holds.push({ code: "override_without_source", message: "The source no longer produces a draft, so the saved edits cannot be applied." });
@@ -132,8 +138,12 @@ export function createChecksService(deps: ChecksDeps) {
     vendorDecision?: Review["vendorDecision"]) {
     const base = await evaluateSource(c, all, overrides);
     if (!base.draft) return { ...base, findings: null };
+    const pick = base.payeePick;
+    if (pick && linkConflict(vendorDecision,pick)) base.holds.push({code:"vendor_link_conflict",message:"The existing vendor choice conflicts with this payee, printed name or address. Undo the conflicting choice first."});
+    if (pick?.checkOnly && (!provider || await companyKey(provider) !== pick.checkOnly.companyKey))
+      base.holds.push({code:"company_changed",message:"Reconnect the original QuickBooks company before using this check-only address."});
     const findings = await providerFindings(base.draft, provider, { ownPaymentMarker: paymentMarker(c.storeId), pinnedAccounts: policy.pinnedAccounts?.() ?? null,
-      vendorDecision: vendorDecision ?? null, relatedNames: c.relatedNames ?? [], now: now(), pickedVendorId: base.payeePick?.vendorId ?? null });
+      checkOnlyPick: pick?.checkOnly ? pick : undefined, vendorDecision: vendorDecision ?? null, relatedNames: c.relatedNames ?? [], now: now(), pickedVendorId: base.payeePick?.vendorId ?? null });
     return { ...base, holds: [...base.holds, ...findings.holds], findings };
   }
 
@@ -170,13 +180,16 @@ export function createChecksService(deps: ChecksDeps) {
   }
   async function readHistory() {
     const p = await readProvider();
+    const key = await companyKey(p);
     const since = payeeLookupSince(now());
     const [payees, vendors] = await Promise.all([p.findCheckPayeesSince!(since), p.listActiveVendors!()]);
-    return {since,payees,vendors};
+    return {since,payees,vendors,key};
   }
   async function readPayeeSuggestions(c: ChipplyCheckCandidate, history = readHistory()) {
-    const {since,payees,vendors}=await history;
-    return { since, vendorsScanned: payees.length, suggestions: rankPayeeSuggestions(c, payees, vendors) };
+    const {since,payees,vendors,key}=await history;
+    const suggestions = rankPayeeSuggestions(c, payees, vendors);
+    for (const s of suggestions) if (!s.addressComplete) s.evidence = suggestionEvidence(c,s,key);
+    return { since, vendorsScanned: payees.length, suggestions, key };
   }
   function assertPayeeOpen(review: Review) {
     if (review.check || review.state === "check_created") throw new ChecksError(409, "posted", "A check already exists for this draft.");
@@ -479,6 +492,8 @@ export function createChecksService(deps: ChecksDeps) {
         if (!source) throw new ChecksError(409, "no_source_draft", "The source does not produce a draft, so there is nothing to edit.");
 
         const parsed = parseChanges(input, source);
+        if (review.payeePick?.checkOnly && parsed.changes.some(([field])=>["payeeName","printOnCheckName","mailingAddress"].includes(field)))
+          throw new ChecksError(409,"check_only_locked","Use Edit check-only address or undo the pick before changing the payee.");
         const overrides: NonNullable<Review["overrides"]> = { ...(review.overrides ?? {}) };
         const effectiveBefore = applyOverrides(source, overrides) as unknown as Record<string, unknown>;
         const at = ts();
@@ -583,6 +598,7 @@ export function createChecksService(deps: ChecksDeps) {
         await assertNoPendingWrite(review, storeId, by);
         if (!review.draftHash || input.expectedHash !== review.draftHash) throw new ChecksError(409, "approval_mismatch", "The draft on screen is out of date; reload it");
         const choice = input.choice;
+        if (review.payeePick?.checkOnly && choice !== "clear") throw new ChecksError(409,"check_only_locked","Undo the check-only address before selecting another vendor.");
         if (choice !== "link" && choice !== "create_new" && choice !== "clear" && choice !== "accept_draft_address") throw new ChecksError(400, "bad_choice", "Choose an existing vendor, a new vendor, accept the draft address, or clear the choice");
         const reason = choice === "clear" ? null : cleanNote(input.reason);
         if (choice !== "clear" && !reason) throw new ChecksError(400, "note_required", "Add a brief reason for this vendor choice.");
@@ -661,22 +677,32 @@ export function createChecksService(deps: ChecksDeps) {
         assertPayeeOpen(review);
         await assertNoPendingWrite(review, storeId, by);
         const choice = input.choice;
-        if (choice !== "pick" && choice !== "clear" && choice !== "confirm_address") throw new ChecksError(400, "bad_choice", "Pick a suggested payee or clear the pick");
+        if (choice !== "check_only" && choice !== "pick" && choice !== "clear" && choice !== "confirm_address") throw new ChecksError(400, "bad_choice", "Pick a suggested payee or clear the pick");
         const { c, all } = await loadCandidate(storeId);
         const at = ts();
         let pick: PayeePick | null = null;
         let reason: string | null = null;
+        const old = review.payeePick;
+        if (old?.checkOnly && (choice === "check_only" || choice === "clear") && input.revision !== old.checkOnly.revision)
+          throw new ChecksError(409,"review_changed","This address has changed. Reload and review it again.");
+        if (choice === "clear" && old?.checkOnly) {
+          reason = cleanNote(input.reason);
+          if (!reason) throw new ChecksError(400,"note_required","Explain why the check-only address is being removed.");
+        }
         if (choice === "confirm_address") {
           const saved = review.payeePick;
-          if (!saved || review.approvedHash || review.pendingConfirmation || review.vendorDecision || activeOverrides(review.overrides).length)
+          if (!saved || saved.checkOnly || review.approvedHash || review.pendingConfirmation || activeOverrides(review.overrides).length)
             throw new ChecksError(409, "review_changed", "Check the selected payee and revert any draft edits before confirming.");
           const current = await evaluateSource({ ...c, payeePick: saved }, all);
           const hold = current.holds.find(h => h.confirmationToken);
           if (!hold?.fragment || !hold.confirmationToken || hold.confirmationToken !== input.token)
             throw new ChecksError(409, "source_changed", "The instructions or selected payee changed. Reload the store and compare them again.");
           pick = { ...saved, addressConfirmation: { token: hold.confirmationToken, fragment: hold.fragment, by, at } };
-        } else if (choice === "pick") {
-          if (review.payeePick) throw new ChecksError(409, "payee_already_picked", "A payee is already picked. Clear it first.");
+        } else if (choice === "pick" || choice === "check_only") {
+          const manual = choice === "check_only";
+          if (manual && (input.revision && !old || activeOverrides(review.overrides).some(o=>["payeeName","printOnCheckName","mailingAddress"].includes(o.field))))
+            throw new ChecksError(409,"review_changed","Reload the payee and revert any payee or address edits first.");
+          if (old && !(manual && old.checkOnly && old.vendorId === input.vendorId)) throw new ChecksError(409, "payee_already_picked", "A payee is already picked. Clear it first.");
           assertNoSourcePayee(c);
           if (review.payeeLookup?.bulkSalesId && (review.payeeLookup.bulkSalesId !== c.eventId || !c.hasAccountSummary ||
               c.pendingEmail || c.report?.status !== "finalized" || c.label !== "check_ready" ||
@@ -689,16 +715,35 @@ export function createChecksService(deps: ChecksDeps) {
           const fresh = await readPayeeSuggestions(c);
           const s = fresh.suggestions.find(x => x.vendorId === input.vendorId);
           if (!s) throw new ChecksError(409, "payee_not_suggested", "That vendor is no longer a suggested payee. Look up past payees again.");
-          if (!s.addressComplete || !s.mailingAddress) throw new ChecksError(409, "payee_address_incomplete", `“${s.displayName}” has no complete mailing address in QuickBooks. Fix the vendor's address there, or add the payee to the store Notes.`);
+          const address = manual ? parseCheckAddress(input.address) : s.mailingAddress;
+          if (manual) {
+            if (!address) throw new ChecksError(400,"bad_address","Enter a street number and street or PO box, city, US state and ZIP.");
+            const seen = review.payeeLookup?.suggestions.find(x=>x.vendorId===s.vendorId);
+            if (!s.evidence || s.evidence !== input.token || seen?.evidence !== s.evidence ||
+                (old?.checkOnly && (old.checkOnly.evidence !== sourceEvidence(c) || old.checkOnly.companyKey !== fresh.key)) ||
+                c.pendingEmail || c.partialInstructions || c.notes || c.label!=="check_ready" || c.report?.status!=="finalized" || c.sourceHolds?.some(h=>!h.fragment))
+              throw new ChecksError(409,"source_changed","The instructions, company or vendor changed. Review the reports and search again.");
+            if (!s.printOnCheckName.trim() || !s.displayName.trim() || !partialAddressFits(address,s))
+              throw new ChecksError(409,"address_conflict","The destination conflicts with the vendor’s partial address or the printed name is missing. Verify the QuickBooks record.");
+          }
+          if (!address || (!manual && !s.addressComplete)) throw new ChecksError(409,"payee_address_incomplete","This vendor has no complete mailing address. Enter an address for this check and verify it first.");
           const last = s.recentChecks[0] ?? null;
-          pick = { vendorId: s.vendorId, displayName: s.displayName, printOnCheckName: s.printOnCheckName, mailingAddress: s.mailingAddress,
+          pick = { vendorId: s.vendorId, displayName: s.displayName, printOnCheckName: s.printOnCheckName, mailingAddress: address,
             lastCheck: last, reason, by, at };
+          if (manual) pick.checkOnly = {companyKey:fresh.key, evidence:sourceEvidence(c),revision:randomBytes(16).toString("hex"),
+            vendorSnapshot:canonicalJson({billAddr:s.mailingAddress,addressText:s.addressText}),partial:s.addressText};
+          if (old?.checkOnly && (old.checkOnly.vendorSnapshot !== pick.checkOnly?.vendorSnapshot || !sameText(old.displayName,pick.displayName) || !sameText(old.printOnCheckName,pick.printOnCheckName)))
+            throw new ChecksError(409,"vendor_changed","The vendor details changed. Undo this selection and search again.");
           const named = c.sourceHolds?.find(h => h.nameOnly);
           if (named?.fragment) pick.pendingName = named.fragment;
           if (named?.fragment && !compatiblePayeeName(named.fragment, pick))
             throw new ChecksError(409, "name_conflict", "The QuickBooks vendor or printed name does not match the Account Summary. Verify the store Notes first.");
           if (c.sourceHolds?.some(h => h.fragment) && !buildDraft({ ...c, payeePick: pick }, deps.source.describe().accounts).holds.some(h => h.confirmationToken))
             throw new ChecksError(409, "address_conflict", "The QuickBooks address does not match the incomplete Account Summary. Verify the store Notes first.");
+          if (manual) {
+            const h = buildDraft({...c,payeePick:pick},deps.source.describe().accounts).holds.find(h=>h.confirmationToken);
+            if (h?.fragment && h.confirmationToken) pick.addressConfirmation={fragment:h.fragment,token:h.confirmationToken,at,by};
+          }
           review.payeeLookup = { at, by, ...fresh };
         } else if (!review.payeePick) {
           throw new ChecksError(409, "no_payee_pick", "No payee is picked for this store.");
@@ -706,6 +751,9 @@ export function createChecksService(deps: ChecksDeps) {
         const provider = deps.access.sandbox.connected ? await deps.access.provider().catch(() => null) : null;
         const previous = review.payeePick ?? null;
         const ev = await readOnlyEvaluate({ ...c, payeePick: pick }, all, review.overrides, review.vendorDecision);
+        if (pick && linkConflict(review.vendorDecision,pick)) throw new ChecksError(409,"vendor_link_conflict","The existing vendor choice conflicts with this vendor, printed name or address. Undo that choice before confirming.");
+        if (choice === "check_only" && (ev.findings?.vendorPlan.kind!=="reuse" || ev.findings.vendorPlan.vendorId!==pick?.vendorId || ev.holds.some(h=>["company_changed","instructions_changed","profit_check_note_problem"].includes(h.code))))
+          throw new ChecksError(409,"vendor_changed",ev.holds.find(h=>h.code.includes("vendor")||h.code==="company_changed")?.message ?? "Could not verify the exact vendor. Review the store and search again.");
         if (choice === "confirm_address" && (ev.findings?.vendorPlan.kind !== "reuse" || ev.findings.vendorPlan.vendorId !== pick?.vendorId ||
             ev.holds.some(h => h.code === "profit_check_note_problem" || h.code.includes("vendor"))))
           throw new ChecksError(409, "vendor_changed", "Could not verify this exact QuickBooks vendor and address. Re-stage and review before confirming.");
@@ -716,11 +764,19 @@ export function createChecksService(deps: ChecksDeps) {
         if (ev.findings) { review.vendorCandidates = ev.findings.vendorCandidates; review.vendorNearMisses = ev.findings.vendorNearMisses; review.sandboxCompany = ev.findings.companyName; }
         review.approvedAt = null; review.approvedBy = null; review.approvedHash = null; review.pendingConfirmation = null;
         review.state = ev.holds.length ? "held" : "draft";
-        if (reason) {
+        if (pick?.checkOnly || previous?.checkOnly) {
+          if ((review.audit?.length??0)>=MAX_AUDIT || (review.notes?.length??0)>=MAX_NOTES) throw new ChecksError(409,"audit_full","Cannot save another audit entry.");
+          const id = `address-${randomBytes(12).toString("hex")}`, noteId=`note-${id}`;
+          const operation = !pick ? "removed" : previous ? "edited" : "confirmed";
+          review.editRevision=(review.editRevision??0)+1;
+          review.audit=[...(review.audit??[]),{id,by,at,noteId,clearedApproval:wasApproved,changes:[{field:"mailingAddress",action:pick?"edited":"reverted",before:previous?.mailingAddress??"Not confirmed",after:pick?.mailingAddress??"Removed"}]}];
+          review.notes=[...(review.notes??[]),{id:noteId,at,by,auditId:id,correctsNoteId:null,text:`Check-only address ${operation} for ${(pick??previous)!.printOnCheckName} (vendor ${(pick??previous)!.vendorId}): ${reason}`}];
+          event(review,by,`check_only_address_${operation}`);
+        } else if (reason) {
           const notes = review.notes ?? [];
           if (notes.length < MAX_NOTES) review.notes = [...notes, { id: `note-${notes.length + 1}-${at}`, at, by, text: `Payee picked from QuickBooks check history: ${reason}`, auditId: null, correctsNoteId: null }];
         }
-        if (pick?.addressConfirmation) event(review, by, "payee_address_confirmed",
+        if (pick?.addressConfirmation && !pick.checkOnly) event(review, by, "payee_address_confirmed",
           `Compared “${pick.addressConfirmation.fragment}” with QuickBooks vendor ${pick.vendorId} (${pick.printOnCheckName}), ${pick.mailingAddress.line1}, ${pick.mailingAddress.city}, ${pick.mailingAddress.state} ${pick.mailingAddress.postalCode}`);
         else event(review, by, pick ? "payee_picked" : "payee_pick_cleared", pick
           ? `QuickBooks vendor “${pick.displayName}” (${pick.vendorId}); prints “${pick.printOnCheckName}”${pick.lastCheck ? `; last check ${pick.lastCheck.id} on ${pick.lastCheck.date}` : ""}${wasApproved ? "; approval cleared" : ""}`
@@ -1021,6 +1077,10 @@ export function createChecksService(deps: ChecksDeps) {
               if (chk.paymentType !== "Check") off.push(`payment type is "${chk.paymentType}"`);
               if (chk.printStatus !== "NeedToPrint") off.push(`print status is "${chk.printStatus ?? "none"}", not Print Later`);
               if (chk.totalAmt !== d.amount) off.push(`amount is ${chk.totalAmt}, approved ${d.amount}`);
+              if (review.payeePick?.checkOnly) {
+                if (await companyKey(provider)!==review.payeePick.checkOnly.companyKey) off.push("QuickBooks company changed");
+                if (!checkOnlyDestinationMatches(d,chk)) off.push("check-only address missing or different");
+              }
               const wantVendor = review.vendor?.id ?? (review.vendorPlan.kind === "reuse" ? review.vendorPlan.vendorId : null);
               if (wantVendor && chk.vendorId !== wantVendor) off.push(`payee vendor is ${chk.vendorId ?? "none"}, approved ${wantVendor}`);
             }
@@ -1186,6 +1246,7 @@ export function createChecksService(deps: ChecksDeps) {
         tid = intuitTid ?? null;
         const chk = await provider.getCheck(id);
         const off = checkReadbackProblems(chk, { amount: d.amount, vendorId: plan.vendorId, bankAccountId, address: d.mailingAddress });
+        if (review.payeePick?.checkOnly && chk && !checkOnlyDestinationMatches(d,chk)) off.push("check-only address missing or different");
         if (chk && !chk.privateNote?.includes(paymentMarker(storeId))) off.push("missing store tracking reference");
         if (off.length) {
           logWrite(review, "check", "unconfirmed", id, tid, by);
@@ -1361,7 +1422,7 @@ export interface BatchInput { requestId?: unknown; items?: unknown }
 export interface BatchApprovalInput { requestId?: unknown; items?: unknown; confirmationId?: unknown }
 
 const MAX_NOTES = 500;
-export interface PayeeChoiceInput { token?: unknown; choice?: unknown; vendorId?: unknown; reason?: unknown }
+export interface PayeeChoiceInput { address?: unknown; revision?: unknown; token?: unknown; choice?: unknown; vendorId?: unknown; reason?: unknown }
 export interface VendorChoiceInput { choice?: unknown; vendorId?: unknown; reason?: unknown; expectedHash?: unknown }
 const MAX_AUDIT = 500;
 /** Internal notes keep line breaks; 3–1000 characters. Error messages never echo note text. */

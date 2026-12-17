@@ -81,6 +81,7 @@ export interface PastCheck { id: string; date: string; amount: string; hubCheck:
 export interface CheckPayee { vendorId: string; checks: PastCheck[] }
 /** A QuickBooks vendor paid by check before that may be this store's organization. */
 export interface PayeeSuggestion {
+  evidence?: string;
   vendorId: string; displayName: string; companyName: string | null; printOnCheckName: string;
   mailingAddress: Address | null; addressText: string | null; addressComplete: boolean;
   checkCount: number; recentChecks: PastCheck[]; score: number; reasons: string[];
@@ -90,6 +91,7 @@ export interface PayeeSuggestion {
  * existing vendor exactly as QuickBooks has it; the Hub never creates a vendor from a pick.
  */
 export interface PayeePick {
+  checkOnly?: { companyKey: string; evidence: string; vendorSnapshot: string; revision: string; partial: string | null };
   pendingName?: string;
   addressConfirmation?: { token: string; fragment: string; by: string; at: string };
   vendorId: string; displayName: string; printOnCheckName: string; mailingAddress: Address;
@@ -291,6 +293,7 @@ export interface CreateResult { id: string; intuitTid?: string | null }
 export interface ChecksProvider {
   readonly mode: ChecksEnvironment;
   /** Throws unless a sandbox company is connected; returns its name for display. */
+  companyKey?(): Promise<string>;
   companyName(): Promise<string>;
   findVendorsByDisplayName(name: string): Promise<ProviderVendor[]>;
   /** Every active vendor (reads only), for possible-match suggestions. Optional: absent = no suggestions. */

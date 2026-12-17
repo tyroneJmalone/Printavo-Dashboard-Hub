@@ -119,7 +119,7 @@ function DrawerBody({ row, isProd, canWrite, canRead, staging, onStage, onAction
             onRevert={(f, note) => revert.mutate({ revert: [f], note })} />
 
           {review.draft && editing && canEdit ? (
-            <DraftEditForm key={`${review.storeId}:${review.editRevision ?? 0}`} draft={review.draft} storeId={review.storeId}
+            <DraftEditForm checkOnly={!!review.payeePick?.checkOnly} key={`${review.storeId}:${review.editRevision ?? 0}`} draft={review.draft} storeId={review.storeId}
               revision={review.editRevision ?? 0} invalidateKey={CHECKS_KEY} onClose={() => setEditing(false)} />
           ) : canEdit && (
             <div className="flex items-center gap-3 flex-wrap">
@@ -208,7 +208,7 @@ function DraftDetails({ d, review }: { d: Draft; review: Review }) {
           {field("Printed on check", review.vendorPlan.kind === "reuse" && review.vendorPlan.printsAs && review.vendorPlan.printsAs !== d.printOnCheckName
             ? <><span className="font-semibold">{review.vendorPlan.printsAs}</span><div className="text-xs text-slate-500">From the existing vendor (draft says “{d.printOnCheckName}”)</div></>
             : d.printOnCheckName)}
-          {field("Mailing address", <>{addressLines(d.mailingAddress).map((l, i) => <div key={i}>{l}</div>)}</>)}
+          {field(review.payeePick?.checkOnly ? "Mailing address · check only" : "Mailing address", <>{addressLines(d.mailingAddress).map((l, i) => <div key={i}>{l}</div>)}</>)}
           {field("Payee source", d.payeeSource === "chipply_notes" ? "Chipply notes" : d.payeeSource === "staff_override" ? "Edited by staff"
             : d.payeeSource === "qb_check_history" ? "Picked by an admin from QuickBooks check history" : "Verified prior check")}
           {field("Printed memo", d.memo)}

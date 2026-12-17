@@ -28,7 +28,7 @@
  *
  * Tokens and provider responses are never logged or returned to the browser.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod/v4";
 import { isAllowedAccountingRequest, openSecret, QB_SCOPE, safeEqual, sealSecret, sha256, type PendingState } from "./sandbox";
 import type { ConnectionStore } from "./sandboxStore";
@@ -364,7 +364,14 @@ export function createProductionService(deps: ProductionDeps) {
      * reconcile by reading, never by resending. Every response's intuit_tid is returned.
      */
     checksAccounting(opts: { writesEnabled: boolean }) {
+      let pinnedRealm: string | undefined;
       return {
+        async companyKey() {
+          const current = await store.read();
+          if (!current || (pinnedRealm && pinnedRealm !== current.realmId)) throw new QuickBooksProductionError("read_failed", "QuickBooks company changed");
+          pinnedRealm = current.realmId;
+          return createHash("sha256").update(`production:${pinnedRealm}`).digest("hex");
+        },
         async request(method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; body: unknown; intuitTid: string | null }> {
           requireEnabled();
           if (!isAllowedProductionChecksRequest(method, path, body, opts.writesEnabled)) {
@@ -372,6 +379,7 @@ export function createProductionService(deps: ProductionDeps) {
           }
           const go = async (force: boolean) => {
             const { token, realmId } = await accessToken(force);
+            if (pinnedRealm && pinnedRealm !== realmId) throw new QuickBooksProductionError("read_failed", "QuickBooks company changed");
             const sep = path.includes("?") ? "&" : "?";
             const url = `${QB_PRODUCTION_API_BASE}/v3/company/${encodeURIComponent(realmId)}${path}${sep}minorversion=${MINOR_VERSION}`;
             return deps.fetch(url, { method, redirect: "error", signal: AbortSignal.timeout(HTTP_TIMEOUT_MS), headers: {

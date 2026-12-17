@@ -33,7 +33,7 @@ const FIELDS: EditableField[] = ["payeeName", "printOnCheckName", "mailingAddres
 
 const when = (iso: string) => new Date(iso).toLocaleString("en-US", { timeZone: "America/New_York" });
 export const showValue = (f: EditableField, v: string | EditAddress) =>
-  f === "mailingAddress" ? [(v as EditAddress).line1, (v as EditAddress).line2, `${(v as EditAddress).city}, ${(v as EditAddress).state} ${(v as EditAddress).postalCode}`].filter(Boolean).join(" · ")
+  f === "mailingAddress" && typeof v !== "string" ? [(v as EditAddress).line1, (v as EditAddress).line2, `${(v as EditAddress).city}, ${(v as EditAddress).state} ${(v as EditAddress).postalCode}`].filter(Boolean).join(" · ")
     : f === "amount" ? fmtMoney(v as string) : (v as string);
 
 const norm = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
@@ -195,8 +195,8 @@ export function useDraftEdit(storeId: string, revision: number, invalidateKey: r
 }
 
 /** Inline editor shown in the review panel. Sends only the fields that changed. */
-export function DraftEditForm({ draft, storeId, revision, invalidateKey, onClose }: {
-  draft: EditableDraft; storeId: string; revision: number; invalidateKey: readonly unknown[]; onClose: () => void;
+export function DraftEditForm({ draft, storeId, revision, invalidateKey, onClose, checkOnly }: {
+  checkOnly?: boolean; draft: EditableDraft; storeId: string; revision: number; invalidateKey: readonly unknown[]; onClose: () => void;
 }) {
   const [payeeName, setPayee] = useState(draft.payeeName);
   const [printOnCheckName, setPrinted] = useState(draft.printOnCheckName);
@@ -230,6 +230,7 @@ export function DraftEditForm({ draft, storeId, revision, invalidateKey, onClose
       </div>
       <p className="text-xs text-slate-400">Changes apply to this draft only. Saving changed check details (memo included) clears any approval and re-runs vendor, duplicate, open-bill and payment checks.</p>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {checkOnly ? <p className="text-xs text-sky-300 sm:col-span-2">Use Edit check-only address above to change the destination. Undo the pick to change the payee.</p> : <>
         <label className="space-y-1"><span className={label}>Payee</span>
           <Input value={payeeName} onChange={e => setPayee(e.target.value)} maxLength={100} className={`${inputCls} ${mark("payeeName")}`} data-testid="input-edit-payee" /></label>
         <label className="space-y-1"><span className={label}>Printed on check</span>
@@ -243,6 +244,7 @@ export function DraftEditForm({ draft, storeId, revision, invalidateKey, onClose
           <label className="space-y-1"><span className={label}>State</span><Input value={addr.state} onChange={setA("state")} maxLength={2} className={`${inputCls} uppercase ${mark("mailingAddress")}`} data-testid="input-edit-state" /></label>
           <label className="space-y-1"><span className={label}>ZIP</span><Input value={addr.postalCode} onChange={setA("postalCode")} maxLength={10} className={`${inputCls} ${mark("mailingAddress")}`} data-testid="input-edit-zip" /></label>
         </div>
+        </>}
         <label className="space-y-1"><span className={label}>Check amount</span>
           <Input value={amount} onChange={e => setAmount(e.target.value)} inputMode="decimal" className={`${inputCls} ${mark("amount")}`} data-testid="input-edit-amount" />
           {amountError && <span className="text-xs text-red-300">{amountError}</span>}</label>

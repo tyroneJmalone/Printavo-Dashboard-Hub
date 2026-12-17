@@ -12,7 +12,7 @@ import {
 } from "../src/lib/quickbooks/production";
 import { QB_TOKEN_URL, QB_REVOKE_URL, type PendingState } from "../src/lib/quickbooks/sandbox";
 import { QB_PRODUCTION_DISCOVERY_URL, resetDiscoveryCacheForTests } from "../src/lib/quickbooks/production";
-import { candidateFromStore, parseCheckNotes, parseMailTo, type HubStoreRow } from "../src/lib/finance/chipplyChecks/hubSource";
+import { priorChecksFor, candidateFromStore, parseCheckNotes, parseMailTo, type HubStoreRow } from "../src/lib/finance/chipplyChecks/hubSource";
 import { buildDraft } from "../src/lib/finance/chipplyChecks/engine";
 import { createChecksService, paymentMarker, type ProviderAccess } from "../src/lib/finance/chipplyChecks/service";
 import { productionBatchesEnabled, productionCeiling, productionWritesSwitch, type ProductionCheckSettings, type SettingsStore } from "../src/lib/finance/chipplyChecks/productionSettings";
@@ -91,7 +91,7 @@ const json = (body: unknown, status = 200, tid = "fixture-tid-1") =>
 /** In-memory live company reached through production.ts. */
 function fakeQbo() {
   const q = {
-    includeActiveList: false, vendors: [] as any[], purchases: [] as any[], posts: [] as Array<{ url: string; body: any }>, calls: [] as string[],
+    wrongDestination: false, includeActiveList: false, vendors: [] as any[], purchases: [] as any[], posts: [] as Array<{ url: string; body: any }>, calls: [] as string[],
     accounts: [
       { Id: "35", Name: "Checking", AccountType: "Bank", Classification: "Asset", Active: true, CurrentBalance: 999 },
       { Id: "60", Name: "Miscellaneous", AccountType: "Expense", Classification: "Expense", Active: true },
@@ -141,7 +141,7 @@ function fakeQbo() {
     const vm = /^\/vendor\/(\d+)$/.exec(path);
     if (vm) { const v = q.vendors.find(x => x.Id === vm[1]); return v ? json({ Vendor: v }) : json({}, 404); }
     const pm = /^\/purchase\/(\d+)$/.exec(path);
-    if (pm) { const p = q.purchases.find(x => x.Id === pm[1]); return p ? json({ Purchase: p }) : json({}, 404); }
+    if (pm) { const p = q.purchases.find(x => x.Id === pm[1]); if (p && q.wrongDestination) return json({Purchase:{...p,RemitToAddr:{...p.RemitToAddr,PostalCode:"90210"}}}); return p ? json({ Purchase: p }) : json({}, 404); }
     return json({}, 404);
   };
   const f = ((url: string, init: RequestInit) => Promise.resolve(handler(url, init))) as unknown as typeof fetch;
@@ -954,4 +954,113 @@ test('Allegro: name without address needs a verified history pick and a separate
   row.account_summary=withNote('PROFIT CHECK: Allegro Dance\n12 Different Road');
   assert.ok((await after.svc.stage(row.id,'admin')).holds.some(h=>h.code==='profit_check_note_problem'&&!h.confirmationToken));
   assert.equal(q.posts.length,0);
+});
+
+const schoolAddress = {line1:'134 Camp Sargent Road',line2:'Thorntons Ferry School PTO',city:'Merrimack',state:'NH',postalCode:'03054'};
+async function schoolHistory(){
+  const row={...AS_ROW,organization_name:'PTTF',store_name:'PTTF Thorntons Ferry School',account_summary:withNote('')};
+  const env={...WRITES_ENV,CHIPPLY_CHECKS_PRODUCTION_BATCHES:'true'};
+  const fixture=await prodService({rows:[row],env});
+  const {svc,q}=fixture;
+  q.includeActiveList=true;
+  q.vendors.push({Id:'42',Active:true,DisplayName:'PTTF',PrintOnCheckName:'PTTF',BillAddr:{City:'Merrimack',CountrySubDivisionCode:'NH'}});
+  q.purchases.push({Id:'1427',PaymentType:'Check',EntityRef:{value:'42'},TotalAmt:20,TxnDate:'2025-10-22'});
+  await svc.stage(row.id,'admin');
+  const found=await svc.lookupPayees(row.id,'admin');
+  const token=found.payeeLookup!.suggestions[0].evidence;
+  assert.ok(token);
+  const input={choice:'check_only',token,address:schoolAddress,reason:'Verified with school',vendorId:'42'};
+  return {...fixture,row,input,id:row.id};
+}
+test('PTTF: invalid and conflicting destinations never save; edits and undo each revoke approval',async()=>{
+  const {svc,q,id,input,row,store}=await schoolHistory();
+  for(const address of [undefined,{}, {...schoolAddress,line1:'PTTF'}, {...schoolAddress,state:'XX'}, {...schoolAddress,postalCode:'0305'}])
+    await assert.rejects(svc.choosePayee(id,{...input,address},'admin'),{code:'bad_address'});
+  await assert.rejects(svc.choosePayee(id,{...input,reason:''},'admin'),{code:'note_required'});
+  await assert.rejects(svc.choosePayee(id,{...input,address:{...schoolAddress,city:'Other'}},'admin'),{code:'address_conflict'});
+  await assert.rejects(svc.choosePayee(id,{...input,token:'old'},'admin'),{code:'source_changed'});
+  assert.equal(store.reviews.get(id)?.payeePick,null);
+  const held=await svc.choosePayee(id,input,'admin');
+  assert.deepEqual(held.holds.map(h=>h.code),['existing_recorded_payout']);
+  const revision=held.payeePick!.checkOnly!.revision;
+  q.purchases.length=0;
+  const ready=await toApproved(svc,id);
+  q.purchases.push({Id:'1427',PaymentType:'Check',EntityRef:{value:'42'},TotalAmt:20,TxnDate:'2025-10-22'});
+  const edited=await svc.choosePayee(id,{...input,revision,address:{...schoolAddress,line1:'PO Box 12'}},'reviewer');
+  assert.equal(edited.approvedHash,null);assert.notEqual(edited.draftHash,ready.approvedHash);
+  assert.equal(edited.audit!.at(-1)?.clearedApproval,true);
+  await assert.rejects(svc.choosePayee(id,{...input,revision},'admin'),{code:'review_changed'});
+  q.purchases.length=0;
+  await toApproved(svc,id);
+  const removed=await svc.choosePayee(row.id,{choice:'clear',reason:'Wrong school',revision:edited.payeePick!.checkOnly!.revision},'reviewer');
+  assert.equal(removed.payeePick,null);assert.equal(removed.approvedHash,null);assert.equal(removed.audit!.length,3);assert.equal(removed.notes!.length,3);assert.equal(q.posts.length,0);
+});
+test('PTTF: same vendor link works, conflicting link, changed name, address, source or company holds',async()=>{
+  const {svc,q,id,input,row,store}=await schoolHistory();
+  const review=store.reviews.get(id)!;
+  const link={kind:'link' as const,vendorId:'43',displayName:'PTTF',printOnCheckName:'PTTF',payeeName:'PTTF',mailingAddress:schoolAddress,reason:'verified',by:'admin',at:NOW.toISOString()};
+  review.vendorDecision=link;
+  await assert.rejects(svc.choosePayee(id,input,'admin'),{code:'vendor_link_conflict'});
+  link.vendorId='42';await svc.choosePayee(id,input,'admin');q.purchases.length=0;
+  const approved=await toApproved(svc,id);
+  q.vendors[0].PrintOnCheckName='Wrong name';
+  await assert.rejects(svc.confirmWrite(id,'check',approved.approvedHash!,'admin'));
+  q.vendors[0].PrintOnCheckName='PTTF';q.vendors[0].BillAddr.City='Other';
+  assert.ok((await svc.stage(id,'admin')).holds.some(h=>h.code==='vendor_changed'));
+  q.vendors[0].BillAddr.City='Merrimack';
+  row.account_summary=withNote('PROFIT CHECK: 9 Townsend W');
+  assert.ok((await svc.stage(id,'admin')).holds.some(h=>h.code==='instructions_changed'));
+  row.account_summary=withNote('');store.reviews.get(id)!.payeePick!.checkOnly!.companyKey='other';
+  assert.ok((await svc.stage(id,'admin')).holds.some(h=>h.code==='company_changed'));
+  assert.equal(q.posts.length,0);
+});
+for(const batch of [false,true])test(`PTTF: ${batch?'batch':'single'} check sends only the confirmed destination and original vendor ID`,async()=>{
+  const f=await schoolHistory();const {id,row,input,q}=f;
+  const original=structuredClone(q.vendors);
+  const selection=await f.svc.choosePayee(id,input,'admin');
+  assert.equal(selection.approvedHash,null);assert.equal(q.posts.length,0);
+  q.purchases.length=0;
+  const {svc}=await restarted(f,[row]);
+  const staged=await svc.stage(id,'admin');assert.deepEqual(staged.holds,[]);assert.equal(staged.draftHash,selection.draftHash);
+  if(batch){
+    const conf=await svc.prepareBatchApproval({items:[{storeId:id,draftHash:staged.draftHash}]},'admin');
+    const queued=await svc.executeBatchApproval({requestId:'test-check-only-batch-1234',confirmationId:conf.id},'admin');
+    assert.equal(queued.items[0].status,'queued',JSON.stringify(queued.items));
+  }else{
+    const ap=await svc.approve(id,staged.draftHash!,'admin');
+    const {confirmation}=await svc.confirmWrite(id,'check',ap.approvedHash!,'admin');
+    const posted=await svc.createCheck(id,ap.approvedHash!,'admin',confirmation.id);assert.equal(posted.state,'check_created');
+  }
+  const later={...row,id:"future-store"};assert.deepEqual(priorChecksFor(later,[later,row],[await svc.getReview(id)]),[]);
+  assert.equal(q.posts.length,1);assert.deepEqual(q.vendors,original);assert.equal(q.posts[0].body.EntityRef.value,'42');
+  assert.equal(q.posts[0].body.RemitToAddr.Line2,schoolAddress.line2);assert.equal(q.posts[0].body.RemitToAddr.PostalCode,'03054');
+  assert.ok(!JSON.stringify(q.posts).includes(input.reason));
+});
+
+test('PTTF: a different returned address stays uncertain through reconcile, never resend',async()=>{
+  const {svc,q,id,input}=await schoolHistory();
+  await svc.choosePayee(id,input,'admin');q.purchases.length=0;
+  const ready=await toApproved(svc,id);
+  const {confirmation}=await svc.confirmWrite(id,'check',ready.approvedHash!,'admin');
+  q.wrongDestination=true;
+  await assert.rejects(svc.createCheck(id,ready.approvedHash!,'admin',confirmation.id),{code:'readback_mismatch'});
+  assert.equal((await svc.reconcile(id,'admin')).state,'uncertain');
+  await assert.rejects(svc.createCheck(id,ready.approvedHash!,'admin',confirmation.id));
+  assert.equal(q.posts.length,1);
+});
+test('ASD: matching pre-existing link does not block complete-address confirmation; duplicate still holds',async()=>{
+  const name='Academy of Science and Design';
+  const row={...AS_ROW,store_name:'ASD Fall',organization_name:name,account_summary:withNote('PROFIT CHECK: 9 Townsend W')};
+  const {q,svc,store}=await prodService({rows:[row]});
+  q.includeActiveList=true;
+  q.vendors.push({Id:'15',Active:true,DisplayName:name,PrintOnCheckName:name,BillAddr:{Line1:'9 Townsend West',City:'Nashua',CountrySubDivisionCode:'NH',PostalCode:'03063'}});
+  q.purchases.push({Id:'34',PaymentType:'Check',EntityRef:{value:'15'},TotalAmt:25,TxnDate:'2026-12-01'});
+  await svc.stage(row.id,'admin');await svc.lookupPayees(row.id,'admin');
+  const held=await svc.choosePayee(row.id,{choice:'pick',vendorId:'15',reason:'Verified by staff'},'admin');
+  const token=held.holds.find(h=>h.fragment)?.confirmationToken;
+  const link={kind:'link' as const,vendorId:'16',displayName:name,printOnCheckName:name,payeeName:name,mailingAddress:held.payeePick!.mailingAddress,reason:'verified',at:NOW.toISOString(),by:'admin'};
+  store.reviews.get(row.id)!.vendorDecision=link;
+  await assert.rejects(svc.choosePayee(row.id,{choice:'confirm_address',token},'admin'),{code:'vendor_link_conflict'});
+  link.vendorId='15';const confirmed=await svc.choosePayee(row.id,{choice:'confirm_address',token},'admin');
+  assert.deepEqual(confirmed.holds.map(h=>h.code),['existing_recorded_payout']);assert.equal(confirmed.vendorDecision?.kind,'link');assert.equal(q.posts.length,0);
 });

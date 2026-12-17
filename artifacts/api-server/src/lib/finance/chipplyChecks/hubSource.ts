@@ -257,7 +257,7 @@ export function candidateFromStore(row: HubStoreRow, prior: ChipplyCheckCandidat
 export function priorChecksFor(row: HubStoreRow, rows: HubStoreRow[], reviews: Review[]): ChipplyCheckCandidate["priorChecks"] {
   if (!row.pv_customer_id) return [];
   const sameCustomer = new Set(rows.filter(r => r.id !== row.id && r.pv_customer_id === row.pv_customer_id).map(r => r.id));
-  return reviews.filter(r => sameCustomer.has(r.storeId) && r.check && r.draft).map(r => ({
+  return reviews.filter(r => sameCustomer.has(r.storeId) && r.check && r.draft && !r.payeePick?.checkOnly && r.vendorDecision?.kind !== "accept_draft_address").map(r => ({
     payeeName: r.draft!.payeeName, printOnCheckName: r.draft!.printOnCheckName, mailingAddress: r.draft!.mailingAddress,
     verified: true, date: r.check!.verifiedAt.slice(0, 10), reference: `QuickBooks check ${r.check!.id}`,
   }));

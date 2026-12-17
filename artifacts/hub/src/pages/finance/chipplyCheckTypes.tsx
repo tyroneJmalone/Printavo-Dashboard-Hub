@@ -34,10 +34,11 @@ export type Review = {
 export type PastCheck = { id: string; date: string; amount: string; hubCheck: boolean };
 /** A QuickBooks vendor paid by check before that may be this organization (suggestion only). */
 export type PayeeSuggestion = {
+  evidence?: string;
   vendorId: string; displayName: string; companyName: string | null; printOnCheckName: string; mailingAddress: Address | null;
   addressText: string | null; addressComplete: boolean; checkCount: number; recentChecks: PastCheck[]; score: number; reasons: string[];
 };
-export type PayeePick = { addressConfirmation?: { token: string; fragment: string; by: string; at: string }; vendorId: string; displayName: string; printOnCheckName: string; mailingAddress: Address; lastCheck: PastCheck | null; reason: string; by: string; at: string };
+export type PayeePick = { checkOnly?: { revision: string; partial: string | null };  addressConfirmation?: { token: string; fragment: string; by: string; at: string }; vendorId: string; displayName: string; printOnCheckName: string; mailingAddress: Address; lastCheck: PastCheck | null; reason: string; by: string; at: string };
 /** An active vendor at the payee's mailing address whose name differs (suggestion only). */
 export type VendorCandidate = { id: string; displayName: string; companyName: string | null; printOnCheckName: string; billAddr: Address; addressText?: string; reasons: string[] };
 /** Name points at the payee but the address differs: shown for information, never selectable. */

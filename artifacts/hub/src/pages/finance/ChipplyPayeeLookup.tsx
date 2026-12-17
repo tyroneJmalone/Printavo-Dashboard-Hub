@@ -1,3 +1,5 @@
+import { WEEKLY_KEY } from "./ChipplyCheckWeeklyCycle";
+import { CheckOnlyAddress, type AddressChoice } from "./CheckOnlyAddress";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
@@ -33,10 +35,11 @@ export function PayeeLookupPanel({ review, qbLabel, canRead, sourceHolds }: { so
     onError: (e) => toast({ title: "Lookup failed", description: errText(e), variant: "destructive" }),
   });
   const choose = useMutation({
-    mutationFn: (body: { choice: "pick"; vendorId: string; reason: string } | { choice: "clear" } | { choice: "confirm_address"; token: string }) => post("payee_choice", body),
+    mutationFn: (body: AddressChoice | { choice: "pick"; vendorId: string; reason: string } | { choice: "clear" } | { choice: "confirm_address"; token: string }) => post("payee_choice", body),
     onSuccess: (_r, body) => {
-      toast({ title: body.choice === "confirm_address" ? "Payee and address confirmed" : body.choice === "pick" ? "Payee picked" : "Payee pick removed", description: `Approval is needed again. Nothing was changed in ${qbLabel}.` });
+      toast({ title: body.choice === "check_only" || body.choice === "confirm_address" ? "Payee and address confirmed" : body.choice === "pick" ? "Payee picked" : "Payee pick removed", description: `Approval is needed again. Nothing was changed in ${qbLabel}.` });
       setPicking(null); setReason(""); cache.invalidateQueries({ queryKey: CHECKS_KEY }); cache.invalidateQueries({queryKey: ["chipply-store-check-holds"]});
+      cache.invalidateQueries({queryKey: WEEKLY_KEY});
     },
     onError: (e) => { toast({ title: "Payee not saved", description: errText(e), variant: "destructive" }); cache.invalidateQueries({ queryKey: CHECKS_KEY }); },
   });
@@ -71,14 +74,19 @@ export function PayeeLookupPanel({ review, qbLabel, canRead, sourceHolds }: { so
           {pick.lastCheck && <p className="text-xs text-slate-400">Last check {pick.lastCheck.id} · {fmtDate(pick.lastCheck.date)} · {fmtMoney(pick.lastCheck.amount)}</p>}
           <p className="text-xs text-slate-400">Reason: {pick.reason} · {pick.by} · {when(pick.at)}</p>
           {pick.addressConfirmation && !incomplete && <p className="text-xs text-emerald-300">Confirmed against “{pick.addressConfirmation.fragment}” by {pick.addressConfirmation.by} · {when(pick.addressConfirmation.at)}</p>}
-          {token && canRead && !locked && <div className="space-y-2 pt-2">
+          {pick.checkOnly && <>
+            <p className="font-semibold text-sky-300">Check-only address · QuickBooks vendor unchanged</p>
+            <p className="text-xs">Vendor address: {pick.checkOnly.partial || "None on file"}</p>
+            {canRead && !locked && <CheckOnlyAddress key={pick.checkOnly.revision} pick={pick} suggestion={found?.suggestions.find(s=>s.vendorId===pick.vendorId)} busy={choose.isPending} save={choose.mutate}/>}
+          </>}
+          {!pick.checkOnly && token && canRead && !locked && <div className="space-y-2 pt-2">
             <p className="text-xs text-slate-300">Confirm only if the printed name and full mailing address above are correct. This does not approve or write a check.</p>
             <Button size="sm" className="h-auto whitespace-normal bg-emerald-700 py-2 text-white hover:bg-emerald-600" disabled={choose.isPending}
               onClick={() => choose.mutate({ choice: "confirm_address", token })} data-testid="button-confirm-payee-address">
               Confirm QuickBooks Payee &amp; Address
             </Button>
           </div>}
-          {canRead && !locked && (
+          {!pick.checkOnly && canRead && !locked && (
             <Button size="sm" variant="ghost" disabled={choose.isPending} onClick={() => choose.mutate({ choice: "clear" })}
               className="text-slate-400 hover:text-white h-7 px-2" data-testid="button-clear-payee-pick">
               <Undo2 size={13} className="mr-1" /> Undo pick
@@ -122,7 +130,8 @@ export function PayeeLookupPanel({ review, qbLabel, canRead, sourceHolds }: { so
                 )}
               </div>
               {mismatch && <p className="text-xs text-amber-300">The vendor or printed name doesn’t match “{incomplete.fragment}”. Verify the store Notes before selecting a payee.</p>}
-              {!s.addressComplete && <p className="text-xs text-amber-300 mt-1">No complete mailing address in {qbLabel}, so it can't be picked. Fix the vendor's address there and search again.</p>}
+              {!s.addressComplete && <p className="text-xs text-amber-300 mt-1">{qbLabel} has no complete mailing address. Verify the destination before using this vendor.</p>}
+              {!s.addressComplete && canRead && !locked && !mismatch && <CheckOnlyAddress key={s.evidence} suggestion={s} busy={choose.isPending || lookup.isPending} save={choose.mutate}/>}
               <p className="text-xs text-slate-400 mt-1.5">
                 {s.checkCount} check{s.checkCount === 1 ? "" : "s"} · {s.recentChecks.map(c => `${fmtDate(c.date)} ${fmtMoney(c.amount)}${c.hubCheck ? " (Hub)" : ""}`).join(" · ")}
               </p>

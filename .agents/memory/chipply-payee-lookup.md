@@ -11,3 +11,4 @@ description: Rules for the admin-triggered payee suggestion when Chipply lists n
 - Common words (school, club, boosters, soccer, PTO…) cannot produce a suggestion on their own.
 **Why:** Tyler (2026-12-14) asked for a button that suggests previous check payees for selection; review is not approval, and sources must never be silently overridden.
 **How to apply:** any new payee source must slot into this order and be part of the draft/weekly fingerprint.
+- A verified check-only destination belongs to one payout, never the vendor or the next store. **Why:** history can identify an existing payee without proving where to mail future checks. Keep these addresses out of prior-check defaults and retain exact vendor and company binding on edits and submission.

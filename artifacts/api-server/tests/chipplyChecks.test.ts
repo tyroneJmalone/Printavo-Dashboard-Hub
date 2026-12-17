@@ -1069,6 +1069,9 @@ test("batch reconcile: read-only per-store reconcile of every unconfirmed item; 
   const d = store.reviews.get("syn-2001")!.draft!;
   provider.purchases.push({ id: "999", vendorId: "x", amount: d.amount, txnDate: "2026-12-04", privateNote: `memo ${paymentMarker("syn-2001")}`,
     printStatus: "NeedToPrint", paymentType: "Check", bankAccountId: "35", remitTo: null });
+  const wrongVendor = await svc.reconcileBatch(b.id,"admin");
+  assert.equal(wrongVendor.results[0].status,"unconfirmed","wrong vendor cannot be adopted");
+  provider.purchases.at(-1)!.vendorId = store.reviews.get("syn-2001")!.vendor!.id;
   const again = await svc.reconcileBatch(b.id, "admin");
   assert.deepEqual(again.results.map(r => [r.storeId, r.outcome]), [["syn-2001", "check_found"]]);
   assert.deepEqual(writes(), before);

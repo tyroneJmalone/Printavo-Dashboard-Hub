@@ -6,6 +6,9 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 17 — Check-only addresses for prior QuickBooks vendors
+For an existing payee with an incomplete address, staff can verify a one-check destination and record their evidence. This is separate from approval. The Hub keeps the original QuickBooks vendor ID and checks the company, instructions and vendor again before submission. A changed address on the returned check needs review, not another send. Future stores cannot inherit this address. Prepared and tested with simulated records only.
+
 ### Dec 17 — Allegro vendor verification after selection
 QuickBooks history supplied a vendor ID, but confirmation searched again by exact name. Extra spacing reproduced both the “possible existing vendor” and “vendor changed” warnings. When that search returns no active match, the Hub now reads the selected ID directly and checks its active status, name, printed name and address. Conflicting results, open bills and recent payments still block approval. Tested with simulated data, not a live check.
 

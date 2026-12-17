@@ -221,6 +221,27 @@ const ADDR_WORDS: Record<string, string> = {
 const addrNorm = (s: string) => words(s.replace(/\bp\.?\s*o\.?\s*box\b/gi, "po box").replace(/\bpost office box\b/gi, "po box"))
   .map(w => ADDR_WORDS[w] ?? w).join(" ").replace(/\bnew hampshire\b/g, "nh");
 const hasPhrase = (hay: string, needle: string) => !!needle && ` ${hay} `.includes(` ${needle} `);
+export function partialAddressFits(addr: Address, s: PayeeSuggestion) {
+  const partial = s.mailingAddress;
+  if (partial) {
+    for (const k of ["city","state","postalCode"] as const) {
+      if (partial[k] && addrNorm(partial[k]) !== addrNorm(addr[k])) return false;
+    }
+  }
+  const allowed = [addr.line1,addr.line2,addr.city,addr.state,addr.postalCode,s.displayName,s.printOnCheckName,s.companyName].filter(Boolean).map(x=>addrNorm(x!));
+  const lines = [partial?.line1,partial?.line2,...(s.addressText??"").split(",")];
+  return lines.every(line => !line?.trim() || allowed.includes(addrNorm(line)) || addrNorm(line)===addrNorm(`${addr.state} ${addr.postalCode}`));
+}
+// A check-only destination must not acquire a different apartment, attention
+// line or ZIP extension on readback. Allow QuickBooks to prepend the payee.
+export function checkOnlyDestinationMatches(d: PayoutDraft, chk: import("./types").ProviderCheck) {
+  const raw = chk.remitText || (chk.remitTo && formatAddress(chk.remitTo));
+  if (!raw) return false;
+  const destination = formatAddress(d.mailingAddress);
+  return [destination, `${d.printOnCheckName}, ${destination}`, `${d.payeeName}, ${destination}`]
+    .some(candidate => addrNorm(candidate) === addrNorm(raw));
+}
+
 /**
  * Same mailing address, tolerant of how QuickBooks stores it: the name on line 1,
  * "Drive" vs "Dr", punctuation, ZIP+4. Street, city, state and 5-digit ZIP must all be present.
@@ -416,7 +437,7 @@ export function vendorMatches(v: ProviderVendor, d: PayoutDraft): boolean {
 /** Provider lookups: vendor reuse/creation, accounts, open bills and recorded payouts. Reads only. */
 export async function providerFindings(draft: PayoutDraft, provider: ChecksProvider | null,
   opts: { ownPaymentMarker?: string; pinnedAccounts?: { bankAccountId: string; expenseAccountId: string } | null;
-    vendorDecision?: VendorDecision | null; relatedNames?: Array<{ label: string; value: string }>; now?: Date; pickedVendorId?: string | null } = {}): Promise<ProviderFindings> {
+    checkOnlyPick?: import("./types").PayeePick; vendorDecision?: VendorDecision | null; relatedNames?: Array<{ label: string; value: string }>; now?: Date; pickedVendorId?: string | null } = {}): Promise<ProviderFindings> {
   const where = provider?.mode === "production" ? "QuickBooks company" : "sandbox company";
   const out: ProviderFindings = { vendorPlan: { kind: "unavailable", reason: provider ? "" : "QuickBooks is not connected" }, vendorCandidates: [], vendorNearMisses: [], bankAccountId: null, expenseAccountId: null, companyName: null, holds: [] };
   if (!provider) return out;
@@ -451,6 +472,24 @@ export async function providerFindings(draft: PayoutDraft, provider: ChecksProvi
   };
 
   const vendors = (await provider.findVendorsByDisplayName(draft.payeeName)).filter(v => v.active);
+  const manual = opts.checkOnlyPick;
+  if (manual?.checkOnly) {
+    const v = await provider.getVendor(manual.vendorId);
+    const problem = !v?.active || v.id !== manual.vendorId ? "The selected vendor is inactive or unavailable."
+      : vendors.some(other => other.id !== v.id) || vendors.length > 1 ? "Another vendor matches the selected name."
+      : !sameText(v.displayName, manual.displayName) || !sameText(v.printOnCheckName ?? v.displayName, manual.printOnCheckName) ? "The vendor or printed name changed."
+      : vendorAddressSnapshot(v) !== manual.checkOnly.vendorSnapshot || completeAddress(v.billAddr) ? "The QuickBooks address changed."
+      : draft.payeeSource !== "qb_check_history" || !sameAddress(manual.mailingAddress,draft.mailingAddress) ||
+        !sameText(draft.payeeName,manual.displayName) || !sameText(draft.printOnCheckName,manual.printOnCheckName) ? "The draft no longer matches the confirmed payee and address." : null;
+    if (problem) {
+      out.vendorPlan = {kind:"unavailable",reason:problem};
+      out.holds.push(hold("vendor_changed", `${problem} Undo the check-only address and review the payee again.`));
+    } else {
+      out.vendorPlan = {kind:"reuse",vendorId:manual.vendorId,displayName:manual.displayName};
+      await reuseChecks(manual.vendorId);
+    }
+    return out;
+  }
   // Drafts collapse whitespace; a literal DisplayName query can miss the selected
   // vendor. Never substitute a same-address vendor or override a conflicting hit.
   if (!vendors.length && draft.payeeSource === "qb_check_history" && opts.pickedVendorId) {

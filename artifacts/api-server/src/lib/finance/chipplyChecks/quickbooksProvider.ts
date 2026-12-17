@@ -55,6 +55,7 @@ export interface ChecksTransport {
   mode: ChecksProvider["mode"];
   request(method: "GET" | "POST", path: string, body?: unknown): Promise<{ status: number; body: unknown; intuitTid?: string | null }>;
   readError(status: number): Error;
+  companyKey?(): Promise<string>;
   companyName(): Promise<string>;
 }
 
@@ -152,6 +153,7 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
 
   return {
     mode: t.mode,
+    companyKey: t.companyKey,
     companyName: () => t.companyName(),
     async findVendorsByDisplayName(name) {
       return (rows(await query(`select * from Vendor where DisplayName = '${q(name)}'`), "Vendor")).map(vendorFrom);
