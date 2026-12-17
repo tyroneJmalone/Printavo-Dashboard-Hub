@@ -50,7 +50,22 @@ export function createChipplyReportFetchRouter(svc: () => Svc = () => chipplyAut
   });
   // Starts the download in the background (it takes a few minutes); the page polls the GET above.
   router.post(`${base}/stores/:storeId/run`, requireAdmin, async (req, res) => {
-    try { res.status(202).json({ run: await svc().startStore(String(req.params.storeId), adminId(req)) }); } catch (e) { fail(res, e, "store_run"); }
+    try {
+      const storeId = String(req.params.storeId), by = adminId(req);
+      if (body(req).restage === true) {
+        const salesId = body(req).salesId;
+        if (process.env.REPLIT_DEPLOYMENT !== "1" || typeof salesId !== "string" || !/^\d{5,7}$/.test(salesId)) {
+          res.status(400).json({error:"Refresh requires a published Hub store with a Sales ID."}); return;
+        }
+        const run = await svc().startStore(storeId, by, {salesId, stage: async id => {
+          const {defaultChecksService} = await import("./financeChipplyChecks");
+          const checks = await defaultChecksService();
+          return (await checks.stage(storeId, by, id)).holds.length;
+        }});
+        res.status(202).json({run}); return;
+      }
+      res.status(202).json({ run: await svc().startStore(storeId, by) });
+    } catch (e) { fail(res, e, "store_run"); }
   });
   return router;
 }

@@ -50,6 +50,8 @@ export type Confirmation = {
     linkedVendor?: { id: string; displayName: string; printsAs: string } };
 };
 export type Candidate = {
+  fetchedAt?: string | null;
+  summarySavedAt?: string | null;
   storeId: string; eventId: string | null; storeName: string; organizationName: string; closedAt: string | null;
   label: string | null; amount: string | null; payeeName: string | null; eligible: boolean; sourceHolds: Hold[]; review: Review | null;
   /** Source draft hash (no staff edits); used to approve unstaged stores in one click. */

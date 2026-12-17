@@ -1,3 +1,4 @@
+import { readPayeeNotes } from "./payeeNotes";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -56,27 +57,6 @@ function usDate(v: string | undefined): string | null {
   return m ? `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}` : null;
 }
 
-// A standalone US mailing address in Account Summary Notes is a payee
-// instruction. Require an explicit boundary between street and city; never
-// split free text by guessing where a street or organization name ends.
-function singleLinePayee(line: string): AccountSummary["profitCheck"] | null {
-  const address = /\bP\.?\s*O\.?\s*Box\b|\b\d{1,7}\s+[^,]+,\s*[^,]+,\s*[A-Z]{2}\s+\d{5}/i;
-  if (!address.test(line)) return null;
-  const invalid = (problem: string) => ({ payeeName: null, addressLines: [], mailTo: null, problem });
-  const match = /^(.+?)\s+(P\.?\s*O\.?\s*Box\s+\d+|\d{1,7}\s+[\w .'-]+)\s*[.,]\s+([A-Za-z][A-Za-z .'’-]*),\s*([a-z]{2})\s+(\d{5}(?:-\d{4})?)\.?$/i.exec(line);
-  if (!match) return invalid("Check the one-line payee and mailing address in the Account Summary Notes.");
-  const name = match[1].replace(/,$/, "").trim();
-  const city = match[3].trim();
-  if (!/^[A-Z0-9][\p{L}\d &.,'’()/-]*$/u.test(name) || !/[A-Za-z]/.test(name) ||
-      /\b(ship|shipping|deliver|delivery|pickup|send|mail|payable|pay|check|instead|ignore|do not|address|or)\b/i.test(name) ||
-      address.test(name) || /\bP\.?\s*O\.?\s*Box\b/i.test(city)) {
-    return invalid("The Account Summary mailing instructions need review before choosing a payee.");
-  }
-  const street = match[2].replace(/^P\.?\s*O\.?\s*Box\s+/i, "PO Box ");
-  const addressLines = [street, `${city}, ${match[4].toUpperCase()} ${match[5]}`];
-  return { payeeName: name, addressLines, mailTo: addressLines.join(", "), problem: null };
-}
-
 export function parseAccountSummaryText(text: string): AccountSummary {
   const lines = text.replace(/\f/g, "\n").split(/\r?\n/).map(l => l.replace(/\s+/g, " ").trim());
   const titleAt = lines.findIndex(l => /^Full Store Account Summary$/i.test(l));
@@ -104,7 +84,7 @@ export function parseAccountSummaryText(text: string): AccountSummary {
   let notesStart = -1, notesEnd = -1;
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
-    if (/^Notes:$/i.test(l)) { notesStart = i + 1; section = null; continue; }
+    if (/^Notes:/i.test(l)) { lines[i] = l.replace(/^Notes:\s*/i, ""); notesStart = i; section = null; continue; }
     const s = SECTIONS.find(x => x.toLowerCase() === l.toLowerCase());
     if (s) { if (notesStart >= 0 && notesEnd < 0) notesEnd = i; section = s; continue; }
     if (!section || !l || MONEY.test(l)) continue;
@@ -147,10 +127,9 @@ export function parseAccountSummaryText(text: string): AccountSummary {
   const markers = notes.map((l, i) => (MARKER.test(l) ? i : -1)).filter(i => i >= 0);
   const profitCheck: AccountSummary["profitCheck"] = { payeeName: null, addressLines: [], mailTo: null, problem: null };
   if (markers.length === 0) {
-    const candidates = notes.map(singleLinePayee).filter(x => x !== null);
-    if (!candidates.length) profitCheck.problem = "No PROFIT CHECK note on the Account Summary.";
-    else if (candidates.length > 1) profitCheck.problem = "Multiple mailing instructions in Account Summary Notes. Confirm the payee before proceeding.";
-    else Object.assign(profitCheck, candidates[0]);
+    const found = readPayeeNotes(notes);
+    if (found) Object.assign(profitCheck, found);
+    else profitCheck.problem = "No PROFIT CHECK note on the Account Summary.";
   }
   else if (markers.length > 1) profitCheck.problem = "More than one PROFIT CHECK note on the Account Summary.";
   else {
@@ -158,19 +137,24 @@ export function parseAccountSummaryText(text: string): AccountSummary {
     const after: string[] = [];
     for (const l of notes.slice(markers[0] + 1)) {
       if (!l) { if (after.length) break; continue; }
-      if (/^[A-Z][A-Z /&-]{1,30}:/.test(l)) break; // next labeled note line
+      if (/^[A-Z][A-Z /&-]{1,30}:/.test(l) && !/^(?:CHECK PAYEE|PAYEE|MAIL (?:CHECK )?TO):/.test(l)) break; // next labeled note line
       after.push(l);
     }
     const block = rest ? [rest, ...after] : after;
-    profitCheck.payeeName = block[0] ?? null;
-    profitCheck.addressLines = block.slice(1, 4);
-    const joined = profitCheck.addressLines.join(", ").replace(/\s*,\s*/g, ", ");
-    if (!profitCheck.payeeName) profitCheck.problem = "The PROFIT CHECK note has no payee.";
-    // Fail closed on a payee that still looks like part of a label rather than a name.
-    else if (/:\s*$/.test(profitCheck.payeeName) || /^[a-z]/.test(profitCheck.payeeName) || /\b(made|payable)\s+to\b/i.test(profitCheck.payeeName))
-      profitCheck.problem = `The PROFIT CHECK payee "${profitCheck.payeeName}" looks like part of a label, not a name. Check the note wording.`;
-    else if (!/,\s*[A-Za-z]{2}\s+\d{5}(?:-\d{4})?$/.test(joined)) profitCheck.problem = "The PROFIT CHECK address is missing or not in a street, city, ST ZIP form.";
-    else profitCheck.mailTo = joined;
+    const alternate = readPayeeNotes(block);
+    if (alternate?.mailTo || block.some(line => /^(?:check payee|payee|mail (?:check )?to):/i.test(line))) {
+      Object.assign(profitCheck, alternate ?? { problem: "Incomplete PROFIT CHECK instructions." });
+    } else {
+      profitCheck.payeeName = block[0] ?? null;
+      profitCheck.addressLines = block.slice(1, 4);
+      const joined = profitCheck.addressLines.join(", ").replace(/\s*,\s*/g, ", ");
+      if (!profitCheck.payeeName) profitCheck.problem = "The PROFIT CHECK note has no payee.";
+      // Fail closed on a payee that still looks like part of a label rather than a name.
+      else if (/:\s*$/.test(profitCheck.payeeName) || /^[a-z]/.test(profitCheck.payeeName) || /\b(made|payable)\s+to\b/i.test(profitCheck.payeeName))
+        profitCheck.problem = `The PROFIT CHECK payee "${profitCheck.payeeName}" looks like part of a label, not a name. Check the note wording.`;
+      else if (!/,\s*[A-Za-z]{2}\s+\d{5}(?:-\d{4})?$/.test(joined)) profitCheck.problem = "The PROFIT CHECK address is missing or not in a street, city, ST ZIP form.";
+      else profitCheck.mailTo = joined;
+    }
   }
 
   const printed = lines.find(l => /^Printed on /i.test(l));

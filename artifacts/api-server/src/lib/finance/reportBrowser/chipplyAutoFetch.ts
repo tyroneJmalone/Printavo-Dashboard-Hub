@@ -37,6 +37,7 @@ const RUN_HISTORY = 60;
 const EVENT_HISTORY = 40;
 
 export interface AutoFetchRun {
+  restage?: "pending" | "staged" | "held" | "skipped";
   id: string;
   storeId: string; salesId: string; storeName: string;
   trigger: "button" | "weekly" | "close_email";
@@ -307,7 +308,7 @@ export function createChipplyAutoFetch(deps: AutoFetchDeps) {
     });
   }
 
-  async function execute(run: AutoFetchRun, contextId: string): Promise<AutoFetchRun> {
+  async function execute(run: AutoFetchRun, contextId: string, stage?: (salesId: string) => Promise<number>): Promise<AutoFetchRun> {
     const finish = async (state: AutoFetchRun["state"], message: string) => {
       run.state = state; run.message = message; run.finishedAt = now().toISOString();
       await saveRun(run); emit(state);
@@ -342,6 +343,16 @@ export function createChipplyAutoFetch(deps: AutoFetchDeps) {
         catch (e) { return finish("failed", `The Data Export could not be imported: ${(e as Error).message} Nothing was imported.`); }
         try { await deps.importSummary(run.storeId, dl.accountSummary.data, pdfName, actor); run.imported.accountSummary = pdfName; }
         catch (e) { return finish("failed", `The Data Export was imported, but the Account Summary could not be: ${(e as Error).message}`); }
+        if (stage) {
+          try {
+            const count = await stage(run.salesId);
+            run.restage = count ? "held" : "staged";
+            return finish("imported", `Both reports refreshed. ${count ? `Draft staged with ${count} hold(s). Review below.` : "Draft staged for review."}`);
+          } catch {
+            run.restage = "skipped";
+            return finish("imported", "Both reports refreshed but staging did not complete. Review eligibility, existing approvals and holds before trying again.");
+          }
+        }
         return finish("imported", `Imported both reports (${data.summary.orderCount} orders, Fundraising ${usd(summary.fundraisingCents)}).`);
       });
       if (held === null) return finish("stopped", "Another Chipply download was running in a second Hub process. Nothing was started.");
@@ -360,9 +371,9 @@ export function createChipplyAutoFetch(deps: AutoFetchDeps) {
   }
 
   /** Store-page button: starts the run in the background and returns the running row. */
-  async function startStore(storeId: string, adminId: string) {
-    const { run, contextId } = await begin(storeId, adminId, "button");
-    const p = execute(run, contextId).finally(() => { active = null; });
+  async function startStore(storeId: string, adminId: string, refresh?: {salesId: string; stage: (salesId: string) => Promise<number>}) {
+    const { run, contextId } = await begin(storeId, adminId, "button", refresh?.salesId);
+    const p = execute(run, contextId, refresh?.stage).finally(() => { active = null; });
     active = p;
     return run;
   }

@@ -357,6 +357,8 @@ export function createChecksService(deps: ChecksDeps) {
           amount: ev.draft?.amount ?? null, payeeName: ev.draft?.payeeName ?? null,
           /** Hash of the source draft shown here (no staff edits), used by one-click batch approval. */
           draftHash: ev.hash,
+          fetchedAt: c.fetchedAt ?? null,
+          summarySavedAt: c.summarySavedAt ?? null,
           eligible: c.label === "check_ready", sourceHolds: ev.holds, review: byStore.get(c.storeId) ?? null,
           hubStore: c.chipplyStoreId ? (hubById.get(c.chipplyStoreId) ?? null) : null,
           hubStoreStatus: !c.chipplyStoreId ? "no_stable_key" as const : hubById.has(c.chipplyStoreId) ? "linked" as const : "key_not_found" as const,
@@ -428,7 +430,7 @@ export function createChecksService(deps: ChecksDeps) {
     },
 
     /** Draft → review. Reads only; sandbox lookups run when a sandbox company is connected. */
-    async stage(storeId: string, by: string) {
+    async stage(storeId: string, by: string, refreshedSalesId?: string) {
       return deps.store.withStoreLock(storeId, async () => {
         const existing = await deps.store.getReview(storeId);
         await assertNoPendingWrite(existing, storeId, by);
@@ -436,6 +438,8 @@ export function createChecksService(deps: ChecksDeps) {
           throw new ChecksError(409, "already_in_sandbox", `This store already has ${where} activity; it cannot be re-staged`);
         }
         const { c, all } = await loadCandidate(storeId);
+        if (refreshedSalesId && (existing?.approvedHash || existing?.pendingConfirmation || existing?.vendor || existing?.check || c.eventId !== refreshedSalesId || !c.hasAccountSummary || c.pendingEmail))
+          throw new ChecksError(409, "refresh_changed", "Review changed or needs attention. Inspect the reports before re-staging.");
         if (c.label !== "check_ready") throw new ChecksError(409, "not_eligible", "Only stores marked ready for a check can be staged (Account Summary uploaded, or “Check status: ready” for older SalesReport stores)");
         // Staff edits are kept across re-staging; they are re-checked against the fresh source.
         const overrides = existing?.overrides ?? {};

@@ -839,3 +839,60 @@ test('single street fragment requires explicit address confirmation bound to the
   await assert.rejects(after.svc.choosePayee(row.id,confirm,'admin'),{code:'source_changed'});
   assert.equal(q.posts.length,0);
 });
+
+test('check notes accept aliases and bounded multiline addresses without dropping conflicts',()=>{
+  for(const note of ['Payee: PTTF\nMail to: 10 Main St, Merrimack, NH 03054','Check payee: PTTF\nMail check to: 10 Main St, Merrimack, NH 03054','PTTF\n10 Main St\nMerrimack NH 03054','PTTF 10 Main St, Merrimack, NH 03054']){
+    const parsed=withNote(note);
+    for(const row of [{...AS_ROW,account_summary:parsed},{...AS_ROW,account_summary:withNote(''),notes:note}]) {
+      const ev=buildDraft(candidateFromStore(row,[]),ACCTS);
+      assert.deepEqual(ev.holds,[],note+JSON.stringify(ev.holds));assert.equal(ev.draft?.payeeName,'PTTF');assert.equal(ev.draft?.mailingAddress.city,'Merrimack');
+    }
+  }
+  for(const notes of ['Payee: X\nCheck payee: Y','Mail to: incomplete','Ship to: School PO Box 123, Concord, NH 03301\nPayee: Wrong']) assert.ok(candidateFromStore({...AS_ROW,notes},[]).sourceHolds?.length);
+});
+
+test('Thorntons Ferry: punctuation-free Notes reach a held-for-review or eligible draft without guessing a vendor', async()=>{
+  const text='PTTF  Thorntons Ferry School PTO 134 Camp Sargent Road Merrimack NH 03054';
+  for(const note of [text,text.replace('Road Merrimack','Road\nMerrimack'),text.replace('PTO 134','PTO\n134')]) {
+    for(const row of [{...AS_ROW,account_summary:withNote(note)},{...AS_ROW,account_summary:withNote(''),notes:note}]) {
+      const {draft,holds}=buildDraft(candidateFromStore(row,[]),ACCTS);
+      assert.deepEqual(holds,[],note+JSON.stringify(holds));
+      assert.equal(draft?.payeeName,'PTTF Thorntons Ferry School PTO');
+      assert.deepEqual(draft?.mailingAddress,{line1:'134 Camp Sargent Road',line2:null,city:'Merrimack',state:'NH',postalCode:'03054'});
+    }
+  }
+  const row={...AS_ROW,account_summary:withNote(text)};
+  const {svc,q}=await prodService({rows:[row]});
+  await assert.rejects(svc.stage(row.id,'admin','777777'),{code:'refresh_changed'});
+  const staged=await svc.stage(row.id,'admin','123456');
+  assert.equal(staged.draft?.mailingAddress.city,'Merrimack');
+  assert.equal(staged.approvedHash,null);
+  assert.equal(q.posts.length,0);
+  for(const bad of ['Shipping:\n'+text,'Ship to '+text,text+'\nOther PTO 1 Main St Concord NH 03301',text.replace('Road','')]) assert.ok(withNote(bad).profitCheck.problem,bad);
+});
+
+test('refresh cannot replace a draft approved while reports were downloading', async()=>{
+  const {svc,q}=await prodService({rows:[AS_ROW]});
+  const approved=await toApproved(svc,AS_ROW.id);
+  await assert.rejects(svc.stage(AS_ROW.id,'admin','123456'),{code:'refresh_changed'});
+  assert.equal((await svc.getReview(AS_ROW.id)).approvedHash,approved.approvedHash);
+  assert.equal(q.posts.length,0);
+});
+
+test('PTTF on its own line stays the payee above the school mailing block', () => {
+  const note = 'PTTF\n\nThorntons Ferry School PTO\n134 Camp Sargent Road\nMerrimack NH 03054';
+  for (const text of [note, note.replace('\n\n','\n')]) {
+    const summary = withNote(text);
+    assert.equal(summary.profitCheck.payeeName, 'PTTF');
+    for (const row of [{...AS_ROW, account_summary:summary}, {...AS_ROW, account_summary:withNote(''), notes:text}]) {
+      const {draft,holds}=buildDraft(candidateFromStore(row,[]),ACCTS);
+      assert.deepEqual(holds,[]);
+      assert.equal(draft?.payeeName,'PTTF');
+      assert.equal(draft?.printOnCheckName,'PTTF');
+      assert.deepEqual(draft?.mailingAddress,{line1:'Thorntons Ferry School PTO',line2:'134 Camp Sargent Road',city:'Merrimack',state:'NH',postalCode:'03054'});
+    }
+  }
+  assert.ok(withNote(note.replace('PTTF','PTXX')).profitCheck.problem);
+  assert.ok(withNote('Shipping:\n'+note).profitCheck.problem);
+  assert.ok(withNote(note+'\nOther PTO 1 Main St Concord NH 03301').profitCheck.problem);
+});

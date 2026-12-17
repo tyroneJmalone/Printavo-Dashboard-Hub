@@ -6,6 +6,14 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 17 — Thorntons Ferry’s actual line breaks
+The first line is PTTF, followed by a blank line and the school mailing block. For this layout the draft uses PTTF as the printed payee and keeps the full school name above the street. This differs from the earlier flattened single-line example. A conflicting abbreviation requires review.
+
+### Dec 17 — Thorntons Ferry refresh and punctuation-free payee instructions
+The 1:20 PM Eastern download did succeed. The old reader missed the supplied text because there were no commas separating the street, town and state. The improved reader identifies a clear street ending, retains the entire organization name and accepts short or long Notes labels. Discovering that name does not establish that the shorter QuickBooks name is the intended printed payee. Review the vendor before approval.
+
+The check drawer now distinguishes the last saved summary from the last successful download. Refresh & Re-stage downloads and cross-checks both reports before staging; Re-stage alone uses saved data. A failed or partial download does not trigger staging. Previously saved summaries need a fresh import to use the new reader.
+
 ### Dec 17 — Why re-staging Thorntons Ferry didn't find the new notes
 The saved Account Summary was from December 14 Eastern, before the latest re-stage. Re-staging reads stored reports, not live Chipply Notes. Refresh the reports after editing Chipply. The Hub store's separate Notes were blank and currently require the full labels `Check payee:` and `Mail check to:`. The shorter labels suggested by the hold message are not recognized.
 

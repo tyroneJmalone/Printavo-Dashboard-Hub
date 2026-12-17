@@ -1,3 +1,4 @@
+import { ReportRefresh } from "./ReportRefresh";
 import { useState } from "react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
@@ -76,6 +77,7 @@ function DrawerBody({ row, isProd, canWrite, canRead, staging, onStage, onAction
         )}
       </div>
 
+      {isProd && c && <ReportRefresh key={c.storeId} candidate={c} staging={staging} />}
       {review && <PayeeLookupPanel sourceHolds={c?.sourceHolds} review={review} qbLabel={qbLabel} canRead={canRead} />}
 
       {row.entry && (

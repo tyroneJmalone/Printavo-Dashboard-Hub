@@ -31,6 +31,8 @@ export interface ChipplyCheckCandidate {
    * names. Synthetic fixture rows always carry null.
    */
   chipplyStoreId: string | null;
+  fetchedAt?: string | null;
+  summarySavedAt?: string | null;
   hasAccountSummary?: boolean;
   partialInstructions?: boolean;
   pendingEmail?: boolean;

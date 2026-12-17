@@ -1,5 +1,6 @@
 import { pool } from "@workspace/db";
 import { fromCents, sameAddress, sameText, toCents } from "./engine";
+import { normalizeMailLine, readPayeeNotes } from "../../chipply/payeeNotes";
 import type { AccountSummary } from "../../chipply/accountSummary";
 import type { Address, CandidateSource, Hold, ChipplyCheckCandidate, Review, SourceDescription } from "./types";
 
@@ -47,6 +48,8 @@ export interface HubStoreRow {
   pv_customer_id: string | null;
   notes: string | null;
   /** Newest uploaded Chipply Account Summary (parsed), if any. */
+  fetched_at?: string | null;
+  summary_saved_at?: Date | null;
   account_summary?: AccountSummary | null;
   /** Current Data Export snapshot: its Sales Order and extended Fundraising total in cents. */
   de_sales_order?: string | null;
@@ -70,19 +73,27 @@ const LABELS = {
 type Key = keyof typeof LABELS;
 
 /** Labeled notes lines. A label given twice with different values is treated as missing. */
-export function parseCheckNotes(notes: string | null | undefined): Partial<Record<Key, string>> {
+export function parseCheckNotes(notes: string | null | undefined, issues: string[] = []): Partial<Record<Key, string>> {
   const out: Partial<Record<Key, string>> = {};
   const conflict = new Set<Key>();
   for (const raw of (notes ?? "").split(/\r?\n/)) {
     const m = /^\s*([A-Za-z ]+?)\s*:\s*(.+?)\s*$/.exec(raw);
     if (!m) continue;
-    const label = m[1].replace(/\s+/g, " ").toLowerCase();
+    const label = m[1].replace(/\s+/g, " ").toLowerCase().replace(/^payee$/, "check payee").replace(/^mail to$/, "mail check to");
     const key = (Object.keys(LABELS) as Key[]).find(k => LABELS[k] === label);
     if (!key) continue;
-    const value = m[2].replace(/\s+/g, " ");
+    const rawValue = m[2].replace(/\s+/g, " ");
+    const value = key === "mailTo" ? normalizeMailLine(rawValue) : rawValue;
     if (out[key] !== undefined && out[key] !== value) conflict.add(key);
     out[key] = value;
   }
+  const standalone = readPayeeNotes((notes ?? "").split(/\r?\n/), true);
+  if (standalone?.problem) issues.push(standalone.problem);
+  if (standalone?.mailTo && standalone.payeeName) {
+    if ((out.payee && !sameText(out.payee, standalone.payeeName)) || (out.mailTo && !sameAddress(parseMailTo(out.mailTo), parseMailTo(standalone.mailTo)))) issues.push("Labeled and standalone instructions disagree.");
+    else { out.payee = standalone.payeeName; out.mailTo = standalone.mailTo; }
+  }
+  if (conflict.size) issues.push("Conflicting Notes labels: " + [...conflict].map(k => LABELS[k]).join(", "));
   for (const k of conflict) delete out[k];
   return out;
 }
@@ -123,8 +134,10 @@ const isoDate = (v: string | Date | null | undefined) =>
 const money = (v: string | null) => (v == null ? null : (toCents(String(v)) === null ? null : String(v)));
 
 export function candidateFromStore(row: HubStoreRow, prior: ChipplyCheckCandidate["priorChecks"]): ChipplyCheckCandidate {
-  const n = parseCheckNotes(row.notes);
-  const sourceHolds: Hold[] = [];
+  const issues: string[] = [];
+  const n = parseCheckNotes(row.notes, issues);
+  if (n.mailTo && !parseMailTo(n.mailTo)) issues.push("Use Mail to: street, city, ST ZIP.");
+  const sourceHolds: Hold[] = issues.map(message => ({code:"store_notes_problem", message: `Store Notes: ${message}`}));
   const as = row.account_summary ?? null;
   // Older SalesReport stores: "Report finalized: Complete" (or a dated entry) from Notes.
   const isDate = !as && !!n.finalized && /^\d{4}-\d{2}-\d{2}$/.test(n.finalized);
@@ -214,6 +227,8 @@ export function candidateFromStore(row: HubStoreRow, prior: ChipplyCheckCandidat
     labeledBy: null,
     chipplyStoreId: row.id,
     hasAccountSummary: !!as,
+    fetchedAt: row.fetched_at ?? null,
+    summarySavedAt: row.summary_saved_at?.toISOString() ?? null,
     pendingEmail: !!row.pending_email,
     partialInstructions: !payee && (!!(n.mailTo || n.printOn || as?.profitCheck.mailTo) ||
       /^\s*(?:check\s+payee|payee|print\s+on\s+check|mail\s+(?:check\s+)?to)\s*:/im.test(row.notes ?? "")),
@@ -252,6 +267,8 @@ export function createHubChipplySource(deps: {
             fundraising::text AS fundraising, org_fee::text AS org_fee, cc_processing_fee::text AS cc_processing_fee,
             order_total::text AS order_total, pv_customer_id, notes,
             EXISTS(SELECT FROM chipply_store_pending_updates u WHERE u.store_id=chipply_stores.id AND u.status='pending') AS pending_email,
+            (SELECT value->>'at' FROM app_settings WHERE key='chipply_report_success:'||chipply_stores.id::text||':'||chipply_stores.event_id) AS fetched_at,
+            (SELECT max(a.created_at) FROM chipply_account_summaries a WHERE a.store_id=chipply_stores.id) AS summary_saved_at,
             (SELECT a.parsed FROM chipply_account_summaries a WHERE a.store_id = chipply_stores.id
               ORDER BY a.created_at DESC, a.id DESC LIMIT 1) AS account_summary,
             (SELECT d.payload->>'salesOrder' FROM chipply_data_current c JOIN chipply_data_snapshots d ON d.id = c.snapshot_id

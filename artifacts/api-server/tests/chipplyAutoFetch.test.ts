@@ -448,3 +448,20 @@ test('bulk download waits for both imports and refuses changed Sales ID',async()
  assert.equal((await e.svc.runQueued('st1',A,SID)).state,'imported');
  assert.deepEqual(e.imports.map(i=>i.kind),['data','summary']);
 });
+
+test('refresh stages only after a complete pair and reports a skipped stage separately', async()=>{
+  for (const mode of ['success','holds','locked','summary','data']) {
+    const e=env({importFail: mode==='data'||mode==='summary'?mode:undefined});
+    await ready(e);
+    let called=0;
+    await e.svc.startStore('st1',A,{salesId:SID,stage:async id=>{
+      called++; assert.equal(id,SID); assert.deepEqual(e.imports.map(i=>i.kind),['data','summary']);
+      if(mode==='locked') throw new Error('locked');
+      return mode==='holds'?1:0;
+    }});
+    await e.svc.idle();
+    const [done]=await e.svc.storeRuns('st1');
+    if(mode==='summary'||mode==='data') {assert.equal(called,0);assert.equal(done.state,'failed');}
+    else {assert.equal(called,1);assert.equal(done.state,'imported');assert.equal(done.restage,mode==='success'?'staged':mode==='holds'?'held':'skipped');}
+  }
+});
