@@ -108,7 +108,12 @@ export function BulkFetch({
   useEffect(() => setConfirm(null), [signature]);
   if (!b.admin) return null;
   return (
-    <section className="rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-3 text-sm text-slate-300">
+    <section
+      id="chipply-bulk-fetch"
+      tabIndex={-1}
+      aria-label="Bulk fetch"
+      className="scroll-mt-24 rounded-xl border border-slate-700 bg-slate-900 p-4 space-y-3 text-sm text-slate-300 focus:outline-emerald-500"
+    >
       <div className="flex flex-wrap gap-3 items-center">
         <h2 className="font-semibold text-white">Bulk fetch</h2>
         <button
@@ -130,84 +135,86 @@ export function BulkFetch({
           batch.
         </p>
       )}
-      {!!b.picked.length && (
-        <>
-          <fieldset
-            disabled={busy || !!confirm}
-            className="flex gap-x-5 gap-y-2 flex-wrap"
-          >
-            {fields.map((k) => (
-              <label key={k} className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  className="accent-emerald-600"
-                  disabled={k === "payees" && !b.live}
-                  checked={options[k]}
-                  onChange={() => setOptions({ ...options, [k]: !options[k] })}
-                />
-                {labels[k]}
-              </label>
-            ))}
-            <select
-              aria-label="Fetch mode"
-              className="bg-slate-950 rounded border border-slate-700 px-2 py-1"
-              value={refresh ? "all" : "missing"}
-              onChange={(e) => setRefresh(e.target.value === "all")}
-            >
-              <option value="missing">Fetch missing only</option>
-              <option value="all">Refresh all selected</option>
-            </select>
-          </fieldset>
-          <p className="text-xs text-slate-400">
-            Reports include Data Export and Account Summary. Missing only skips
-            existing report pairs, recorded close emails and previous lookups.
-            Payee searches run last for eligible stores and never approve
-            checks.
-            {!b.live
-              ? " Real store payee search is available only in the published Hub."
-              : ""}
-          </p>
-          {confirm ? (
-            <div className="flex flex-wrap gap-3 items-center">
-              <span>
-                {refresh ? "Refresh" : "Fetch missing"} for {b.picked.length}{" "}
-                stores:{" "}
-                {fields
-                  .filter((k) => options[k])
-                  .map((k) => labels[k])
-                  .join(" · ")}
-                . {options.reports ? "Uses included browser time." : ""}
-              </span>
-              <Button
-                disabled={busy || b.error}
-                onClick={() => {
-                  b.submit.mutate(confirm);
-                  setConfirm(null);
-                }}
-              >
-                Confirm queue
-              </Button>
-              <button onClick={() => setConfirm(null)}>Cancel</button>
-            </div>
-          ) : (
-            <Button
-              size="sm"
-              disabled={
-                busy ||
-                b.error ||
-                !fields.some((k) => options[k]) ||
-                b.picked.length > 500
-              }
-              onClick={() =>
-                setConfirm({ ...options, refresh, storeIds: b.picked })
-              }
-            >
-              Review queue
-            </Button>
-          )}
-          {b.picked.length > 500 && <p>Select up to 500 stores.</p>}
-        </>
+      {!b.picked.length && (
+        <p className="text-sm text-slate-300">
+          Select stores using the checkboxes in the Imported list below, then
+          review the queue.
+        </p>
       )}
+      <fieldset
+        disabled={busy || !!confirm}
+        className="flex gap-x-5 gap-y-2 flex-wrap"
+      >
+        {fields.map((k) => (
+          <label key={k} className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              className="accent-emerald-600"
+              disabled={k === "payees" && !b.live}
+              checked={options[k]}
+              onChange={() => setOptions({ ...options, [k]: !options[k] })}
+            />
+            {labels[k]}
+          </label>
+        ))}
+        <select
+          aria-label="Fetch mode"
+          className="bg-slate-950 rounded border border-slate-700 px-2 py-1"
+          value={refresh ? "all" : "missing"}
+          onChange={(e) => setRefresh(e.target.value === "all")}
+        >
+          <option value="missing">Fetch missing only</option>
+          <option value="all">Refresh all selected</option>
+        </select>
+      </fieldset>
+      <p className="text-xs text-slate-400">
+        Reports include Data Export and Account Summary. Missing only skips
+        existing report pairs, recorded close emails and previous lookups. Payee
+        searches run last for eligible stores and never approve checks.
+        {!b.live
+          ? " Real store payee search is available only in the published Hub."
+          : ""}
+      </p>
+      {confirm ? (
+        <div className="flex flex-wrap gap-3 items-center">
+          <span>
+            {refresh ? "Refresh" : "Fetch missing"} for {b.picked.length}{" "}
+            stores:{" "}
+            {fields
+              .filter((k) => options[k])
+              .map((k) => labels[k])
+              .join(" · ")}
+            . {options.reports ? "Uses included browser time." : ""}
+          </span>
+          <Button
+            disabled={busy || b.error}
+            onClick={() => {
+              b.submit.mutate(confirm);
+              setConfirm(null);
+            }}
+          >
+            Confirm queue
+          </Button>
+          <button onClick={() => setConfirm(null)}>Cancel</button>
+        </div>
+      ) : (
+        <Button
+          size="sm"
+          disabled={
+            busy ||
+            b.error ||
+            !b.picked.length ||
+            !fields.some((k) => options[k]) ||
+            b.picked.length > 500
+          }
+          onClick={() =>
+            setConfirm({ ...options, refresh, storeIds: b.picked })
+          }
+        >
+          Review queue
+        </Button>
+      )}
+      {b.picked.length > 500 && <p>Select up to 500 stores.</p>}
       {b.submit.isError && (
         <p role="alert" className="text-amber-300">
           Could not confirm the queue. Check the latest progress before

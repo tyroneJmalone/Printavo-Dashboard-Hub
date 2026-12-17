@@ -875,6 +875,22 @@ export default function ChipplyStores() {
             </p>
           </div>
           <div className="flex gap-2 flex-wrap">
+          {bulk.admin && (
+            <Button
+              variant="outline"
+              className="border-emerald-600 text-emerald-300 hover:bg-emerald-950"
+              onClick={() => {
+                setTab("stores");
+                requestAnimationFrame(() => {
+                  const panel = document.getElementById("chipply-bulk-fetch");
+                  panel?.focus({ preventScroll: true });
+                  panel?.scrollIntoView({ block: "start" });
+                });
+              }}
+            >
+              Bulk fetch reports &amp; Missive emails
+            </Button>
+          )}
           <Button
             data-testid="button-guided-setup"
             variant="outline"
