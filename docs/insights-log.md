@@ -6,6 +6,9 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 18 — Recovering from a disconnected Chipply login
+The automatic downloads panel advertised 15 minutes, but its Browserbase session lasts 10 minutes and its window link lasts five. A disconnected tab is not proof that Chipply rejected a password. If only the link expired, request another link. If the browser ended, cancel the unfinished sign-in and start again. The Hub now checks for a closed browser before saving and keeps the download switch on during cancellation. Tested with simulated sessions only.
+
 ### Dec 17 — Check-only addresses for prior QuickBooks vendors
 For an existing payee with an incomplete address, staff can verify a one-check destination and record their evidence. This is separate from approval. The Hub keeps the original QuickBooks vendor ID and checks the company, instructions and vendor again before submission. A changed address on the returned check needs review, not another send. Future stores cannot inherit this address. Prepared and tested with simulated records only.
 

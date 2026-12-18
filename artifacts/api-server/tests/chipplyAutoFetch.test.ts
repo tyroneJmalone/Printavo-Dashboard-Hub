@@ -172,7 +172,7 @@ function env(o: { dl?: Partial<ReportDownloadResult>; used?: number; summary?: a
     importSummary: async (storeId, _b, _n, actor) => { if (o.importFail === "summary") throw new Error("db down"); imports.push({ kind: "summary", storeId, actor }); },
     lock: async (fn) => fn(),
   });
-  return { svc, calls, imports, t, saved: () => saved };
+  return { svc, calls, imports, t, provider, saved: () => saved };
 }
 async function ready(e: ReturnType<typeof env>) {
   await e.svc.setEnabled(A, true);
@@ -464,4 +464,26 @@ test('refresh stages only after a complete pair and reports a skipped stage sepa
     if(mode==='summary'||mode==='data') {assert.equal(called,0);assert.equal(done.state,'failed');}
     else {assert.equal(called,1);assert.equal(done.state,'imported');assert.equal(done.restage,mode==='success'?'staged':mode==='holds'?'held':'skipped');}
   }
+});
+
+test('automatic sign-in: lost socket cannot be saved, safely cancel and retry', async () => {
+  const e = env(); await e.svc.setEnabled(A,true);
+  const first = await e.svc.startSignIn(A);
+  const expiry = first.status.signIn.openExpiresAt;
+  assert.equal(expiry, '2026-12-16T12:10:00.000Z');
+  assert.equal(first.takeover.expiresAt,'2026-12-16T12:05:00.000Z');
+  e.provider.isSignInOpen = () => false;
+  assert.ok((await e.svc.status(A)).signIn.disconnected);
+  await assert.rejects(e.svc.reissueLink(A),/disconnected/);
+  await assert.rejects(e.svc.finishSignIn(A),/disconnected/);
+  await assert.rejects(e.svc.cancelSignIn('other',expiry),/Only the admin/);
+  const state=await e.svc.cancelSignIn(A,expiry);
+  assert.ok(state.enabled && !state.signIn.open && !state.signIn.saved);
+  e.provider.isSignInOpen = () => true;
+  e.t.now = new Date('2026-12-16T12:01:00Z');
+  await e.svc.startSignIn(A);
+  await assert.rejects(e.svc.cancelSignIn(A,expiry),/changed/);
+  await e.svc.finishSignIn(A);
+  await assert.rejects(e.svc.cancelSignIn(A,expiry),/changed/);
+  assert.ok((await e.svc.status(A)).signIn.saved);
 });

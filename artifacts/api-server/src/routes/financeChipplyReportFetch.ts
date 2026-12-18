@@ -36,6 +36,9 @@ export function createChipplyReportFetchRouter(svc: () => Svc = () => chipplyAut
   router.post(`${base}/signin/link`, requireAdmin, async (req, res) => {
     try { res.json({ takeover: await svc().reissueLink(adminId(req)) }); } catch (e) { fail(res, e, "signin_link"); }
   });
+  router.post(`${base}/signin/cancel`, requireAdmin, async (req, res) => {
+    try { res.json(await svc().cancelSignIn(adminId(req), body(req).expiresAt)); } catch (e) { fail(res, e, "signin_cancel"); }
+  });
   router.post(`${base}/signin/finish`, requireAdmin, async (req, res) => {
     try { res.json(await svc().finishSignIn(adminId(req))); } catch (e) { fail(res, e, "signin_finish"); }
   });

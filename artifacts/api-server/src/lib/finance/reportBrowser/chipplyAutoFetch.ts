@@ -1,6 +1,6 @@
 import { ReportBrowserError } from "./browserbase";
 import { DOWNLOAD_SESSION_SECONDS, type PilotProvider, type ReportDownloader, type ReportDownloadResult } from "./chipplyReportProvider";
-import { SIGNIN_SESSION_SECONDS } from "./chipplySignIn";
+import { SIGNIN_SESSION_SECONDS } from "./chipplyReportProvider";
 import { TAKEOVER_LINK_SECONDS } from "./chipplyReportPilot";
 import type { AccountSummary } from "../../chipply/accountSummary";
 import type { ParsedData } from "../../chipply/dataImport";
@@ -155,6 +155,13 @@ export function createChipplyAutoFetch(deps: AutoFetchDeps) {
   const prov = () => { if (!deps.provider) throw err("not_configured", "Browserbase is not configured (BROWSERBASE_API_KEY is missing)", 503); return deps.provider; };
   const signedIn = (r: AutoFetchRecord) => !!r.context?.signedInAt && new Date(r.context.expiresAt) > now();
 
+  function disconnected(r: AutoFetchRecord) {
+    return !!r.signIn && (Date.parse(r.signIn.expiresAt) <= now().getTime() || !deps.provider?.isSignInOpen(r.signIn.sessionId));
+  }
+  function requireWindow(r: AutoFetchRecord) {
+    if (disconnected(r)) throw err("not_active", "This browser disconnected or expired. Cancel this sign-in and start a new one.", 409);
+  }
+
   function view(r: AutoFetchRecord, adminId: string) {
     return {
       configured: !!deps.provider,
@@ -162,7 +169,7 @@ export function createChipplyAutoFetch(deps: AutoFetchDeps) {
       signIn: {
         saved: signedIn(r), signedInAt: r.context?.signedInAt ?? null, signedInBy: r.context?.signedInBy ?? null,
         expiresAt: r.context?.signedInAt ? r.context.expiresAt : null,
-        open: !!r.signIn, openStartedByYou: r.signIn?.startedBy === adminId, openExpiresAt: r.signIn?.expiresAt ?? null,
+        disconnected: disconnected(r), open: !!r.signIn, openStartedByYou: r.signIn?.startedBy === adminId, openExpiresAt: r.signIn?.expiresAt ?? null,
       },
       running: r.runs.find(x => x.state === "running") ?? null,
       weekly: r.weekly,
@@ -229,6 +236,7 @@ export function createChipplyAutoFetch(deps: AutoFetchDeps) {
   }
 
   async function link(r: AutoFetchRecord) {
+    requireWindow(r);
     const url = await prov().takeoverLink(r.signIn!.sessionId, TAKEOVER_LINK_SECONDS);
     if (!url) throw err("no_link", "Browserbase did not return a sign-in link", 502);
     return { url, expiresAt: new Date(Math.min(now().getTime() + TAKEOVER_LINK_SECONDS * 1000, new Date(r.signIn!.expiresAt).getTime())).toISOString() };
@@ -249,6 +257,7 @@ export function createChipplyAutoFetch(deps: AutoFetchDeps) {
       const r = await load();
       if (!r.signIn || !r.context) throw err("not_active", "No sign-in window is open", 404);
       if (r.signIn.startedBy !== adminId) throw err("forbidden", "Only the admin who opened this sign-in can finish it", 403);
+      requireWindow(r);
       const { ended } = await prov().closeSignIn(r.signIn.sessionId);
       r.signIn = null;
       const t = now();
@@ -256,6 +265,19 @@ export function createChipplyAutoFetch(deps: AutoFetchDeps) {
       r.context.expiresAt = new Date(t.getTime() + SAVED_SIGNIN_DAYS * 86_400_000).toISOString();
       log(r, adminId, ended ? "Chipply sign-in saved" : "Chipply sign-in window closed; the first download will confirm the sign-in was saved");
       await deps.store.save(r); emit("signin_finished");
+      return view(r, adminId);
+    });
+  }
+
+  async function cancelSignIn(adminId: string, expiresAt: unknown) {
+    return serial(async () => {
+      const r = await load();
+      if (!r.signIn || r.signIn.expiresAt !== expiresAt || r.context?.signedInAt || active)
+        throw err("not_active", "Sign-in changed. Refresh before trying again.", 409);
+      if (r.signIn.startedBy !== adminId && Date.parse(r.signIn.expiresAt) > now().getTime())
+        throw err("forbidden", "Only the admin who started this sign-in can cancel it before expiry.", 403);
+      await dropContext(r, adminId, "Cancelled unfinished Chipply sign-in");
+      await deps.store.save(r);
       return view(r, adminId);
     });
   }
@@ -456,5 +478,5 @@ export function createChipplyAutoFetch(deps: AutoFetchDeps) {
     return save({ ...base(), skippedReason });
   }
 
-  return { runQueued, status, setEnabled, startSignIn, reissueLink, finishSignIn, disconnect, startStore, storeRuns, runWeekly, runWatch, /** test hook */ idle: () => active ?? Promise.resolve() };
+  return { runQueued, status, setEnabled, startSignIn, reissueLink, finishSignIn, cancelSignIn, disconnect, startStore, storeRuns, runWeekly, runWatch, /** test hook */ idle: () => active ?? Promise.resolve() };
 }

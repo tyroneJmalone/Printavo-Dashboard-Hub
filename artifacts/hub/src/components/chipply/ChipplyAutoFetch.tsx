@@ -22,7 +22,7 @@ type Run = {
 };
 type Status = {
   configured: boolean; enabled: boolean; enabledBy: string | null; enabledAt: string | null;
-  signIn: { saved: boolean; signedInAt: string | null; signedInBy: string | null; expiresAt: string | null; open: boolean; openStartedByYou: boolean; openExpiresAt: string | null };
+  signIn: { saved: boolean; signedInAt: string | null; signedInBy: string | null; expiresAt: string | null; open: boolean; disconnected?: boolean; openStartedByYou: boolean; openExpiresAt: string | null };
   running: Run | null;
   weekly: { slot: string; at: string; picked: number; imported: number; stopped: number; skippedReason: string | null } | null;
   watch: { checkedAt: string | null; skippedReason: string | null; startedToday: number;
@@ -39,7 +39,7 @@ export function ChipplyAutoFetchPanel() {
   const cache = useQueryClient();
   const { toast } = useToast();
   const [takeover, setTakeover] = useState<Takeover | null>(null);
-  const q = useQuery({ queryKey: KEY, queryFn: () => apiFetch<Status>(BASE), refetchInterval: (x) => (x.state.data?.running ? 5000 : false) });
+  const q = useQuery({ queryKey: KEY, queryFn: () => apiFetch<Status>(BASE), refetchInterval: (x) => (x.state.data?.running || x.state.data?.signIn.open ? 5000 : false) });
   const onErr = (e: unknown) => toast({ title: "Not done", description: (e as Error).message, variant: "destructive" });
   const set = (s: Status) => cache.setQueryData(KEY, s);
   const enable = useMutation({ mutationFn: (enabled: boolean) => post<Status>("/enable", { enabled }), onSuccess: (s) => { set(s); setTakeover(null); }, onError: onErr });
@@ -48,8 +48,18 @@ export function ChipplyAutoFetchPanel() {
   const finish = useMutation({ mutationFn: () => post<Status>("/signin/finish"), onSuccess: (s) => { set(s); setTakeover(null); toast({ title: "Chipply sign-in saved" }); }, onError: onErr });
   const disconnect = useMutation({ mutationFn: () => post<Status>("/disconnect"), onSuccess: (s) => { set(s); setTakeover(null); }, onError: onErr });
 
+  const cancel = useMutation({ mutationFn: (expiresAt: string | null) => post<Status>("/signin/cancel", { expiresAt }), onSuccess: (status) => {
+    set(status); setTakeover(null); toast({ title: "Sign-in cancelled", description: "Select Sign in to Chipply to open a new window." });
+  }, onError: onErr });
   const s = q.data;
-  const busy = enable.isPending || start.isPending || finish.isPending || disconnect.isPending;
+  const expired = !!s?.signIn.openExpiresAt && Date.parse(s.signIn.openExpiresAt) <= Date.now();
+  const lost = expired || s?.signIn.disconnected;
+  useEffect(() => {
+    if (!takeover) return;
+    const timer = setTimeout(() => setTakeover(null), Math.max(0, Date.parse(takeover.expiresAt) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [takeover]);
+  const busy = cancel.isPending || relink.isPending || enable.isPending || start.isPending || finish.isPending || disconnect.isPending;
   const btn = "border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white";
   return (
     <section className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 space-y-3 text-sm" data-testid="panel-chipply-autofetch">
@@ -73,7 +83,7 @@ export function ChipplyAutoFetchPanel() {
         <div className="grid sm:grid-cols-2 gap-x-6 gap-y-1 text-xs" data-testid="autofetch-status">
           <div className="flex justify-between gap-3"><span className="text-slate-400">Switch</span><span className={s.enabled ? "text-emerald-300" : "text-slate-300"}>{s.enabled ? `On · ${s.enabledBy ?? ""}` : "Off"}</span></div>
           <div className="flex justify-between gap-3"><span className="text-slate-400">Chipply sign-in</span>
-            <span className={s.signIn.saved ? "text-emerald-300" : "text-slate-300"}>{s.signIn.saved ? `Saved until ${when(s.signIn.expiresAt)}` : s.signIn.open ? "Sign-in window open" : "Not signed in"}</span></div>
+            <span className={s.signIn.saved ? "text-emerald-300" : "text-slate-300"}>{s.signIn.saved ? `Saved until ${when(s.signIn.expiresAt)}` : s.signIn.open && lost ? "Sign-in disconnected" : s.signIn.open ? "Sign-in window open" : "Not signed in"}</span></div>
           <div className="flex justify-between gap-3"><span className="text-slate-400">Running now</span><span className="text-slate-200">{s.running ? `${s.running.storeName} (Sales ID ${s.running.salesId})` : "—"}</span></div>
           <div className="flex justify-between gap-3"><span className="text-slate-400">Last weekly run</span>
             <span className="text-slate-200">{s.weekly ? `${s.weekly.slot}: ${s.weekly.skippedReason ?? `${s.weekly.imported} imported, ${s.weekly.stopped} stopped`}` : "—"}</span></div>
@@ -111,20 +121,17 @@ export function ChipplyAutoFetchPanel() {
           )}
           {s.signIn.open && (
             <div className="rounded-md border border-slate-700 bg-slate-950 px-3 py-2 space-y-2 text-xs" data-testid="autofetch-signin-open">
-              <p className="text-slate-300">1. Open the Chipply window and sign in (complete any verification code). 2. When you see your Chipply dashboard, close that tab and click Finish here.</p>
+              {lost ? <p role="alert" className="text-amber-300">The browser disconnected or expired. Cancel this unfinished sign-in, then sign in again.</p>
+                : <p className="text-slate-300">Open the window, sign in and complete any verification. Once the Chipply dashboard appears, close that tab and finish here. If the tab disconnects, close it and get a new window link.</p>}
               <div className="flex items-center gap-2 flex-wrap">
-                {takeover ? (
-                  <a href={takeover.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-emerald-300 underline" data-testid="link-autofetch-takeover">
+                {!lost && s.signIn.openStartedByYou && <>
+                  {takeover && <a href={takeover.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-emerald-300 underline" data-testid="link-autofetch-takeover">
                     <ExternalLink size={12} /> Open Chipply sign-in window
-                  </a>
-                ) : s.signIn.openStartedByYou ? (
-                  <Button size="sm" variant="outline" className={btn} disabled={relink.isPending} onClick={() => relink.mutate()}>Get a new window link</Button>
-                ) : <span className="text-slate-400">Another admin opened this sign-in.</span>}
-                {s.signIn.openStartedByYou && (
-                  <Button size="sm" className="bg-[#059669] hover:bg-[#047857] text-white" disabled={busy} onClick={() => finish.mutate()} data-testid="button-autofetch-finish">
-                    Finish sign-in
-                  </Button>
-                )}
+                  </a>}
+                  <Button size="sm" variant="outline" className={btn} disabled={busy} onClick={() => relink.mutate()}>Get a new window link</Button>
+                  <Button size="sm" className="bg-[#059669] hover:bg-[#047857] text-white" disabled={busy} onClick={() => finish.mutate()} data-testid="button-autofetch-finish">Finish sign-in</Button>
+                </>}
+                {s.signIn.openStartedByYou || expired ? <Button size="sm" variant="outline" className={btn} disabled={busy} onClick={() => cancel.mutate(s.signIn.openExpiresAt)}>Cancel unfinished sign-in</Button> : <span>Another admin opened this sign-in.</span>}
                 <span className="text-slate-500">Window closes at {when(s.signIn.openExpiresAt)}.</span>
               </div>
             </div>
