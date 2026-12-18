@@ -1,3 +1,4 @@
+import { readFundraising } from "./registerReads";
 import { QuickBooksSandboxError, type SandboxService } from "../../quickbooks/sandbox";
 import { toCents, fromCents } from "./engine";
 import {
@@ -154,6 +155,7 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
   return {
     mode: t.mode,
     companyKey: t.companyKey,
+    fundraising: (account,since,until)=>readFundraising(queryAll,account,since,until),
     companyName: () => t.companyName(),
     async findVendorsByDisplayName(name) {
       return (rows(await query(`select * from Vendor where DisplayName = '${q(name)}'`), "Vendor")).map(vendorFrom);
@@ -259,7 +261,7 @@ export function createQuickBooksChecksProvider(t: ChecksTransport): ChecksProvid
       if (res.status !== 200) throw t.readError(res.status);
       const p = (res.body as Json)?.Purchase;
       if (!p) return null;
-      const c: ProviderCheck = { id: String(p.Id), paymentType: p.PaymentType ?? "", printStatus: p.PrintStatus ?? null,
+      const c: ProviderCheck = { date:str(p.TxnDate)??undefined,number:str(p.DocNumber)??undefined,id: String(p.Id), paymentType: p.PaymentType ?? "", printStatus: p.PrintStatus ?? null,
         totalAmt: fromCents(toCents(String(p.TotalAmt ?? "0")) ?? 0), vendorId: str(p.EntityRef?.value), bankAccountId: str(p.AccountRef?.value),
         remitTo: addrFrom(p.RemitToAddr), remitText: addressTextOf(p.RemitToAddr), privateNote: trackingNote(p) };
       return c;

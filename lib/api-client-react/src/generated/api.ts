@@ -204,6 +204,8 @@ import type {
   ExternalVendorImportStatus,
   ExternalVendorOrder,
   FinderOrder,
+  FundraisingLinkRequest,
+  FundraisingRegister,
   GetArtworkReportParams,
   GetBrandBreakdownParams,
   GetCategoryBreakdownParams,
@@ -582,6 +584,205 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getGetFundraisingRegisterUrl = () => {
+
+
+
+
+  return `/api/finance/chipply-checks/register`
+}
+
+export const getFundraisingRegister = async ( options?: RequestInit): Promise<FundraisingRegister> => {
+
+  return customFetch<FundraisingRegister>(getGetFundraisingRegisterUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetFundraisingRegisterQueryKey = () => {
+    return [
+    `/api/finance/chipply-checks/register`
+    ] as const;
+    }
+
+
+export const getGetFundraisingRegisterQueryOptions = <TData = Awaited<ReturnType<typeof getFundraisingRegister>>, TError = ErrorType<void>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getFundraisingRegister>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetFundraisingRegisterQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getFundraisingRegister>>> = ({ signal }) => getFundraisingRegister({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getFundraisingRegister>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetFundraisingRegisterQueryResult = NonNullable<Awaited<ReturnType<typeof getFundraisingRegister>>>
+export type GetFundraisingRegisterQueryError = ErrorType<void>
+
+
+
+export function useGetFundraisingRegister<TData = Awaited<ReturnType<typeof getFundraisingRegister>>, TError = ErrorType<void>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getFundraisingRegister>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetFundraisingRegisterQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getRefreshFundraisingRegisterUrl = () => {
+
+
+
+
+  return `/api/finance/chipply-checks/register/refresh`
+}
+
+export const refreshFundraisingRegister = async ( options?: RequestInit): Promise<FundraisingRegister> => {
+
+  return customFetch<FundraisingRegister>(getRefreshFundraisingRegisterUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+export const getRefreshFundraisingRegisterMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refreshFundraisingRegister>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof refreshFundraisingRegister>>, TError,void, TContext> => {
+
+const mutationKey = ['refreshFundraisingRegister'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof refreshFundraisingRegister>>, void> = () => {
+
+
+          return  refreshFundraisingRegister(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RefreshFundraisingRegisterMutationResult = NonNullable<Awaited<ReturnType<typeof refreshFundraisingRegister>>>
+
+    export type RefreshFundraisingRegisterMutationError = ErrorType<void>
+
+    export const useRefreshFundraisingRegister = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof refreshFundraisingRegister>>, TError,void, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof refreshFundraisingRegister>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getRefreshFundraisingRegisterMutationOptions(options));
+    }
+
+export const getLinkFundraisingCheckUrl = () => {
+
+
+
+
+  return `/api/finance/chipply-checks/register/link`
+}
+
+export const linkFundraisingCheck = async (fundraisingLinkRequest: FundraisingLinkRequest, options?: RequestInit): Promise<FundraisingRegister> => {
+
+  return customFetch<FundraisingRegister>(getLinkFundraisingCheckUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(fundraisingLinkRequest)
+  }
+);}
+
+
+
+
+export const getLinkFundraisingCheckMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof linkFundraisingCheck>>, TError,{data: BodyType<FundraisingLinkRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof linkFundraisingCheck>>, TError,{data: BodyType<FundraisingLinkRequest>}, TContext> => {
+
+const mutationKey = ['linkFundraisingCheck'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof linkFundraisingCheck>>, {data: BodyType<FundraisingLinkRequest>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  linkFundraisingCheck(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type LinkFundraisingCheckMutationResult = NonNullable<Awaited<ReturnType<typeof linkFundraisingCheck>>>
+    export type LinkFundraisingCheckMutationBody = BodyType<FundraisingLinkRequest>
+    export type LinkFundraisingCheckMutationError = ErrorType<void>
+
+    export const useLinkFundraisingCheck = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof linkFundraisingCheck>>, TError,{data: BodyType<FundraisingLinkRequest>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof linkFundraisingCheck>>,
+        TError,
+        {data: BodyType<FundraisingLinkRequest>},
+        TContext
+      > => {
+      return useMutation(getLinkFundraisingCheckMutationOptions(options));
+    }
 
 export const getGetChipplyBulkFetchUrl = () => {
 

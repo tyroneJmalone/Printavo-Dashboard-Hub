@@ -1,3 +1,4 @@
+import {useRegister,paymentSort,PaymentBadge} from "@/components/chipply/FundraisingPayment";
 import { BulkFetch, fetchTime, useBulkFetch } from "@/components/chipply/BulkFetch";
 import { useListSort } from "@/components/chipply/useListSort";
 import { ReportDatePresets } from "@/components/ReportDatePresets";
@@ -824,6 +825,8 @@ export default function ChipplyStores() {
     [storesQuery.data, filters],
   );
   const bulk = useBulkFetch(filteredStores.map(r => r.store.id), JSON.stringify(filters));
+  const payments=useRegister(bulk.admin);
+  const checks=new Map(payments.data?.entries.filter(e=>e.storeId).map(e=>[e.storeId,e]));
   const list = useListSort(filteredStores, [
     { label: "Store", value: r => r.store.storeName },
     { label: "Closed date", value: r => r.store.closedAt?.slice(0, 10) },
@@ -833,6 +836,7 @@ export default function ChipplyStores() {
     { label: "Customer", value: r => r.store.pvCustomerCompany },
     { label: "Invoices", value: r => r.linkedInvoiceCount, right: true },
     ...(bulk.admin ? [
+      { label:"Check written",value:(r:typeof filteredStores[number])=>paymentSort(checks.get(r.store.id)) },
       { label: "Reports fetched", value: (r: typeof filteredStores[number]) => bulk.times.get(r.store.id)?.reports },
       { label: "Close email fetched", value: (r: typeof filteredStores[number]) => bulk.times.get(r.store.id)?.email },
     ] : []),
@@ -1120,6 +1124,7 @@ export default function ChipplyStores() {
                           </span>
                         </td>
                         {bulk.admin && <>
+                          <td className="px-3 py-2 text-xs whitespace-nowrap">{payments.isError?"Unavailable":payments.isLoading?"Loading…":<PaymentBadge entry={checks.get(store.id)}/>}</td>
                           <td className="px-3 py-2 text-xs text-slate-300">{fetchTime(bulk.times.get(store.id)?.reports)}</td>
                           <td className="px-3 py-2 text-xs text-slate-300">{fetchTime(bulk.times.get(store.id)?.email)}</td>
                         </>}

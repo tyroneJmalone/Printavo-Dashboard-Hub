@@ -1,3 +1,5 @@
+import { register } from "../lib/finance/chipplyChecks/register";
+import {GetFundraisingRegisterResponse, LinkFundraisingCheckBody} from "@workspace/api-zod";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { logger } from "../lib/logger";
 import { createSandboxService, readSandboxConfig, QuickBooksSandboxError } from "../lib/quickbooks/sandbox";
@@ -188,6 +190,17 @@ export function createFinanceChipplyChecksRouter(
   router.use(base, (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
 
   const review = requireCheckPermission("review");
+  const handleRegister = (action:"view"|"refresh"|"link") => async (req:Request,res:Response) => {
+    try {
+      const parsed = LinkFundraisingCheckBody.safeParse(req.body);
+      if(action==="link"&&!parsed.success) throw new ChecksError(400,"invalid_link","Select a check and store, and provide a reason.");
+      const provider = process.env.REPLIT_DEPLOYMENT === "1" ? createQuickBooksProductionProvider(defaultProductionService(),{writesEnabled:false}) : null;
+      res.json(GetFundraisingRegisterResponse.parse(await register(provider,action,by(req),parsed.data)));
+    } catch(e) {fail(res,e);}
+  };
+  router.get(`${base}/register`,review,handleRegister("view"));
+  router.post(`${base}/register/refresh`,review,handleRegister("refresh"));
+  router.post(`${base}/register/link`,requireCheckPermission("approval"),handleRegister("link"));
   router.get(base, review, async (_req, res) => {
     try { res.json(await (await makeService()).overview()); } catch (e) { fail(res, e); }
   });

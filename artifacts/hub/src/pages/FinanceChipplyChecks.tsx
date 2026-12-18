@@ -1,3 +1,4 @@
+import {FundraisingRegister} from "./finance/FundraisingRegister";
 import { PayeeReviewList } from "./finance/PayeeReviewList";
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -78,6 +79,7 @@ function ChecksBody() {
   const lastConfirmation = useRef<Confirmation | null>(null);
   if (confirmation) lastConfirmation.current = confirmation;
   const shownConfirmation = confirmation ?? lastConfirmation.current;
+  const [registerOpen,setRegisterOpen]=useState(false);
   const [adminOpen, setAdminOpen] = useState(readAdminOpen);
   const overview = useQuery({ queryKey: KEY, queryFn: () => customFetch<Overview>(base), refetchOnMount: "always" });
   const weekly = useWeeklyOverview();
@@ -93,7 +95,7 @@ function ChecksBody() {
   const review: Review | null = row?.candidate?.review ?? null;
 
   const setAdmin = (open: boolean) => { setAdminOpen(open); try { localStorage.setItem(ADMIN_OPEN_KEY, open ? "1" : "0"); } catch { /* storage unavailable */ } };
-  const openSetup = () => { setAdmin(true); setTimeout(() => document.getElementById("admin-setup")?.scrollIntoView({ behavior: "smooth" }), 50); };
+  const openSetup = () => { setRegisterOpen(false); setAdmin(true); setTimeout(() => document.getElementById("admin-setup")?.scrollIntoView({ behavior: "smooth" }), 50); };
 
   const onError = (e: unknown) => {
     const body = (e as { data?: { error?: string } })?.data;
@@ -158,6 +160,8 @@ function ChecksBody() {
         </Button>
       </div>
 
+      <nav className="flex gap-5 border-b border-slate-800 text-sm font-medium">{["This Week","Check Register"].map((title,i)=><button key={title} aria-pressed={registerOpen===!!i} className={registerOpen===!!i?"border-b-2 border-emerald-400 text-emerald-300 pb-2":"text-slate-400 hover:text-white pb-2"} onClick={()=>setRegisterOpen(!!i)}>{title}</button>)}</nav>
+      {registerOpen?<FundraisingRegister candidates={data?.candidates??[]}/>:<>
       {linkedStore && data && !overview.isFetching && !row && (
         <p role="status" className="text-sm text-amber-200">This store is not in the current check list. No other store was selected.</p>
       )}
@@ -168,6 +172,7 @@ function ChecksBody() {
       <NeedsAttention rows={rows} onOpen={(r) => setSelected(r.key)} />
       <RecentlyQueued candidates={data?.candidates ?? []} batches={batches.data?.batches ?? []} isProd={isProd} onOpen={(id) => setSelected(id)} />
 
+      </>}
       <details id="admin-setup" open={adminOpen} onToggle={(e) => { const o = (e.currentTarget as HTMLDetailsElement).open; if (o !== adminOpen) setAdmin(o); }}
         className="bg-slate-900/40 border border-slate-800 rounded-xl group" data-testid="panel-admin-setup">
         <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-white flex items-center gap-2 list-none">

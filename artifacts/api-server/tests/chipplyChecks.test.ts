@@ -1425,3 +1425,52 @@ test("payee lookup and choice need approval permission", () => {
   assert.equal(CHECK_ACTION_PERMISSION.payee_lookup, "approval");
   assert.equal(CHECK_ACTION_PERMISSION.payee_choice, "approval");
 });
+
+import { composeRegister, recordExternal, windowDates } from '../src/lib/finance/chipplyChecks/register';
+import { readFundraising } from '../src/lib/finance/chipplyChecks/registerReads';
+const expense=(value:string,Amount:number)=>({Amount,AccountBasedExpenseLineDetail:{AccountRef:{value}}});
+const sampleCheck={Id:'78',TxnDate:'2026-09-10',EntityRef:{name:'School PTO'},PaymentType:'Check',TotalAmt:80,Line:[expense('5',12.15),expense('5',27.85),expense('4',40)]};
+const sampleRegister=async()=>({...await readFundraising(async t=>t==='Purchase'?[sampleCheck,{...sampleCheck,Id:'79',PaymentType:'Cash'},{...sampleCheck,Id:'80',Line:[expense('4',80)]}]:[], '5','2026-06-01','2026-12-01'),since:'2026-06-01',refreshedAt:'2026-12-01T00:00:00Z'});
+test('register only counts matching allocations and uses Eastern calendar months',async()=>{
+ const {rows}=await sampleRegister();assert.equal(rows.length,1);assert.equal(rows[0].amount,'40.00');assert.equal(rows[0].total,'80.00');
+ assert.deepEqual(windowDates(new Date('2026-09-01T01:00:00Z')),{since:'2026-02-28',until:'2026-08-31'});
+});
+test('bill checks verify the underlying bill and flag partial split payments',async()=>{
+ const pay={Id:'22',TxnDate:'2026-09-10',PayType:'Check',TotalAmt:80,Line:[{Amount:80,LinkedTxn:[{TxnType:'Bill',TxnId:'78'}]}]};
+ const {rows}=await readFundraising(async t=>t==='Bill'?[sampleCheck]:t==='BillPayment'?[pay,{...pay,Id:'23',TotalAmt:50,Line:[{...pay.Line[0],Amount:50}]}]:[],'5','2026-06-01','2026-12-01');
+ assert.equal(rows[0].key,'bill:22');assert.equal(rows[0].amount,'40.00');assert.ok(rows[1].warning);assert.equal(rows[1].amount,'');
+});
+test('reconciliation locks paid stores, does not write, and separates original date from confirmation',async()=>{
+ const {store,svc,provider}=setup(); const snap=await sampleRegister();const [row]=snap.rows;
+ const input={...composeRegister(snap,[],'company','5')[0],storeId:'syn-1001',eventId:'22222',reason:'Verified receipt'};
+ const save=(id:string)=>recordExternal(store,row,{...input,storeId:id},'company','5','Fall','admin');
+ await assert.rejects(recordExternal(store,{...row,revision:'changed'},input,'company','5','Fall','admin'),/changed/);
+ await assert.rejects(recordExternal(store,{...row,warning:'void'},input,'company','5','Fall','admin'),/incomplete/);
+ await save(input.storeId); await assert.rejects(save('syn-1002'),/already linked/);await assert.rejects(save(input.storeId),/already has/);
+ await assert.rejects(svc.stage(input.storeId,'admin'),/paid outside/);
+ const entries=composeRegister(snap,await store.listReviews(),'company','5');assert.equal(entries.length,1);assert.equal(entries[0].date,'2026-09-10');assert.equal(entries[0].writtenAt,'');assert.ok(entries[0].linkedAt);assert.equal(entries[0].reason,input.reason);
+ assert.equal((await svc.cycleCandidates()).find(c=>c.storeId===input.storeId)?.checkId,'78');assert.equal(provider.purchases.length,0);
+});
+test('register rejects unresolved activity and unverified changes',async()=>{
+ const {store,svc}=setup();const snap=await sampleRegister();const input={...composeRegister(snap,[],'company','5')[0],storeId:'syn-1001',eventId:'22222',reason:'Verified receipt'};
+ const r=await svc.stage(input.storeId,'admin');r.state='uncertain';await store.saveReview(r);
+ await assert.rejects(recordExternal(store,snap.rows[0],input,'company','5','Fall','admin'),/unresolved/);
+});
+
+test('confirmed batch checks populate the register without another import',async()=>{
+ const {svc,store}=setup({candidates:twoStoreCandidates()});
+ const items=[];
+ for(const storeId of ['syn-1001','syn-2001'])items.push({storeId,approvedHash:await approveWithVendor(svc,storeId)});
+ await svc.submitBatch({requestId:RID(443),items},'admin');
+ const snapshot={rows:[],since:'',refreshedAt:'',unresolved:0};
+ const entries=composeRegister(snapshot,await store.listReviews(),'company','60');
+ assert.equal(entries.length,2);assert.ok(entries.every(e=>e.source==='Hub'&&e.amount==='1175.00'&&e.writtenAt&&!e.linkedAt));
+});
+test('a reconciled store cannot generate a batch check with a stale draft',async()=>{
+ const {store,svc,provider}=setup();const snap=await sampleRegister();const input={...composeRegister(snap,[],'company','5')[0],storeId:'syn-1001',eventId:'22222',reason:'Verified receipt'};
+ const draft=await svc.stage(input.storeId,'admin');
+ await recordExternal(store,snap.rows[0],input,'company','5','Fall','admin');
+ await assert.rejects(svc.approve(input.storeId,draft.draftHash!,'admin'),/paid outside/);
+ const result=await svc.submitBatch({requestId:RID(445),items:[{storeId:input.storeId,approvedHash:draft.draftHash!}]},'admin');
+ assert.equal(result.items[0].status,'held');assert.equal(provider.creates.check,0);
+});

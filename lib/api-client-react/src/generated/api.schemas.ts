@@ -5,6 +5,42 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+export interface FundraisingLinkRequest {
+  key: string;
+  revision: string;
+  storeId: string;
+  eventId: string;
+  reason: string;
+}
+
+export interface FundraisingEntry {
+  key: string;
+  date: string;
+  number: string;
+  payee: string;
+  memo: string;
+  total: string;
+  amount: string;
+  source: string;
+  storeId: string;
+  storeName: string;
+  eventId: string;
+  writtenAt: string;
+  linkedAt: string;
+  by: string;
+  reason: string;
+  warning: string;
+  revision: string;
+}
+
+export interface FundraisingRegister {
+  account: string;
+  refreshedAt: string;
+  since: string;
+  notice: string;
+  entries: FundraisingEntry[];
+}
+
 export interface ChipplyFetchRequest {
   retryId?: string;
   /**

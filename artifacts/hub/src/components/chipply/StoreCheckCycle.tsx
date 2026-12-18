@@ -1,3 +1,4 @@
+import { useRegister } from "./FundraisingPayment";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { customFetch } from "@workspace/api-client-react";
 import { useStaff } from "@/components/auth/StaffGate";
@@ -30,6 +31,7 @@ export function StoreCheckCycle({ storeId, invalidateKey }: { storeId: string; i
 
 function Body({ storeId, invalidateKey }: { storeId: string; invalidateKey: readonly unknown[] }) {
   const cache = useQueryClient();
+  const payment = useRegister().data?.entries.find(e=>e.storeId===storeId);
   const { toast } = useToast();
   const url = `${import.meta.env.BASE_URL}api/chipply/stores/${storeId}`;
   const key = ["chipply-store-check-cycle", storeId];
@@ -53,7 +55,7 @@ function Body({ storeId, invalidateKey }: { storeId: string; invalidateKey: read
         <h2 className="text-sm font-semibold text-white">Chipply check cycle</h2>
         {d.reopened && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-amber-300" data-testid="badge-reopened">Reopened</span>}
       </div>
-      {d.cycle ? (
+      {payment ? <p className="text-xs text-slate-300">Check recorded · no further payout will be queued.</p> : d.cycle ? (
         <div className="text-xs text-slate-300 space-y-1">
           <p><span className="font-semibold text-slate-100">{STATE[d.cycle.state] ?? d.cycle.state}</span>
             {d.cycle.state === "pending" && d.cycle.intakeCycle && <> · pause started {day(d.cycle.intakeCycle)}</>}

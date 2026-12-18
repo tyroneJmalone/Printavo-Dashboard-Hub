@@ -1,5 +1,21 @@
 [
   {
+    "id": "chipply-fundraising-register",
+    "title": "Fundraising check register and store reconciliation",
+    "status": "prepared",
+    "date": null,
+    "notes": [
+      {
+        "category": "Improvements",
+        "text": "Admins can import the last six months of QuickBooks Fundraising checks under Finance → Chipply Checks → Check Register. Search, sort, filter and refresh outside checks. Confirmed Hub checks appear automatically."
+      },
+      {
+        "category": "Improvements",
+        "text": "Link an outside check to a closed store with a verification note to remove it from This Week and prevent another Hub payout. Chipply Stores now shows a sortable Check written column and distinguishes the QuickBooks date, Hub write time and reconciliation time. A check record does not prove mailing or clearance."
+      }
+    ]
+  },
+  {
     "id": "chipply-checks-simplified",
     "title": "Simpler Chipply Checks page",
     "status": "prepared",

@@ -8,6 +8,95 @@
 import * as zod from 'zod';
 
 
+export const GetFundraisingRegisterResponse = zod.object({
+  "account": zod.string(),
+  "refreshedAt": zod.string(),
+  "since": zod.string(),
+  "notice": zod.string(),
+  "entries": zod.array(zod.object({
+  "key": zod.string(),
+  "date": zod.string(),
+  "number": zod.string(),
+  "payee": zod.string(),
+  "memo": zod.string(),
+  "total": zod.string(),
+  "amount": zod.string(),
+  "source": zod.string(),
+  "storeId": zod.string(),
+  "storeName": zod.string(),
+  "eventId": zod.string(),
+  "writtenAt": zod.string(),
+  "linkedAt": zod.string(),
+  "by": zod.string(),
+  "reason": zod.string(),
+  "warning": zod.string(),
+  "revision": zod.string()
+}))
+})
+
+
+export const RefreshFundraisingRegisterResponse = zod.object({
+  "account": zod.string(),
+  "refreshedAt": zod.string(),
+  "since": zod.string(),
+  "notice": zod.string(),
+  "entries": zod.array(zod.object({
+  "key": zod.string(),
+  "date": zod.string(),
+  "number": zod.string(),
+  "payee": zod.string(),
+  "memo": zod.string(),
+  "total": zod.string(),
+  "amount": zod.string(),
+  "source": zod.string(),
+  "storeId": zod.string(),
+  "storeName": zod.string(),
+  "eventId": zod.string(),
+  "writtenAt": zod.string(),
+  "linkedAt": zod.string(),
+  "by": zod.string(),
+  "reason": zod.string(),
+  "warning": zod.string(),
+  "revision": zod.string()
+}))
+})
+
+
+export const LinkFundraisingCheckBody = zod.object({
+  "key": zod.string(),
+  "revision": zod.string(),
+  "storeId": zod.string(),
+  "eventId": zod.string(),
+  "reason": zod.string()
+})
+
+export const LinkFundraisingCheckResponse = zod.object({
+  "account": zod.string(),
+  "refreshedAt": zod.string(),
+  "since": zod.string(),
+  "notice": zod.string(),
+  "entries": zod.array(zod.object({
+  "key": zod.string(),
+  "date": zod.string(),
+  "number": zod.string(),
+  "payee": zod.string(),
+  "memo": zod.string(),
+  "total": zod.string(),
+  "amount": zod.string(),
+  "source": zod.string(),
+  "storeId": zod.string(),
+  "storeName": zod.string(),
+  "eventId": zod.string(),
+  "writtenAt": zod.string(),
+  "linkedAt": zod.string(),
+  "by": zod.string(),
+  "reason": zod.string(),
+  "warning": zod.string(),
+  "revision": zod.string()
+}))
+})
+
+
 export const GetChipplyBulkFetchResponse = zod.object({
   "live": zod.boolean(),
   "job": zod.object({

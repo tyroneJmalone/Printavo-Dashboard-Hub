@@ -1,3 +1,4 @@
+import {FundraisingPayment} from "@/components/chipply/FundraisingPayment";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "wouter";
 import { AppShell } from "@/components/layout/AppShell";
@@ -456,6 +457,7 @@ export default function ChipplyStoreDetail() {
         </div>
 
         <StoreReportUploads storeId={id} marginCount={marginStyles.length} onUploadMargin={() => marginFileRef.current?.click()} />
+        <FundraisingPayment storeId={id}/>
         <StoreCheckCycle storeId={id} invalidateKey={getGetChipplyStoreQueryKey(id)} />
         <SummaryPanel storeId={id} readOnly compact />
         <DetailedStoreData storeId={id} />

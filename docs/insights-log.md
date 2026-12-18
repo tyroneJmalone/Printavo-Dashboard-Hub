@@ -6,6 +6,9 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 18 — Fundraising register and reconciliation approved and prepared
+The register uses a manual six-month QuickBooks import plus confirmed Hub writes. Admins can associate an outside check with one closed store after confirming the entire payout and recording why. This updates the Hub only, removes the store from This Week and blocks another payout. Check dates are calendar dates; Hub write and manual reconciliation times appear separately in Eastern time. Changed or missing linked checks require investigation, not automatic repayment. Ambiguous bill splits and item-based allocations can make coverage incomplete. A blank store date does not mean unpaid.
+
 ### Dec 18 — Fundraising check register for payout spot checks (proposed)
 Tyler asked whether Chipply Checks could show six months of QuickBooks checks charged to Fundraising COGS, including checks written outside the Hub. Yes. The existing payee search groups checks by vendor and skips some records, so use the underlying individual checks instead. Match the configured expense account on each line, not the bank account. Show split allocations separately from check totals. Verify bill-payment checks against their underlying bills before claiming full coverage.
 

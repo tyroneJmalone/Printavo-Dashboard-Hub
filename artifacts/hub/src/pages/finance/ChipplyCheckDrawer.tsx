@@ -44,6 +44,11 @@ function DrawerBody({ row, isProd, canWrite, canRead, staging, onStage, onAction
   const canEdit = !!review?.draft && !["check_created", "uncertain"].includes(review.state) && !review.check;
   const revert = useDraftEdit(review?.storeId ?? "", review?.editRevision ?? 0, CHECKS_KEY);
   const qbLabel = isProd ? "QuickBooks" : "sandbox";
+  if (review?.external) return <div className="space-y-4 text-sm text-slate-300">
+    <SheetHeader><SheetTitle>{row.storeName}</SheetTitle><SheetDescription>Previously paid outside Hub</SheetDescription></SheetHeader>
+    <p>Reconciled {when(review.external.at)} by {review.external.by}</p><p>{review.external.reason}</p>
+    <Link className="text-emerald-300" href={`/chipply/${review.storeId}`}>View fundraising check on store page</Link>
+  </div>;
 
   return (
     <div className="space-y-4">

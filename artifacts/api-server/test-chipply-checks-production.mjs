@@ -11,6 +11,7 @@ try {
   await build({ entryPoints: ["tests/chipplyChecksProduction.test.ts"], absWorkingDir: import.meta.dirname,
     outfile: `${dir}/test.mjs`, bundle: true, platform: "node", format: "esm", packages: "external",
     plugins: [{ name: "no-live-side-effects", setup(build) {
+      build.onResolve({ filter: /^@workspace\/api-zod$/ }, () => ({ path: path.resolve(import.meta.dirname, "../../lib/api-zod/src/index.ts") }));
       build.onResolve({ filter: /^(@workspace\/db|\.\.\/middlewares\/requireStaff|\.\.\/lib\/logger)$/ }, args => ({ path: args.path, namespace: "blocked" }));
       build.onLoad({ filter: /.*/, namespace: "blocked" }, () => ({
         contents: `const blocked=()=>{throw new Error("LIVE SIDE EFFECT BLOCKED IN TEST")};

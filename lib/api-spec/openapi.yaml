@@ -43,6 +43,44 @@ tags:
   - name: knowledge
     description: Staff knowledge base and grounded customer-message playground
 paths:
+  /finance/chipply-checks/register:
+    get:
+      operationId: getFundraisingRegister
+      responses:
+        '200':
+          description: Admin register
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FundraisingRegister' }
+        default:
+          description: Request failed
+  /finance/chipply-checks/register/refresh:
+    post:
+      operationId: refreshFundraisingRegister
+      responses:
+        '200':
+          description: Admin register
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FundraisingRegister' }
+        default:
+          description: Request failed
+  /finance/chipply-checks/register/link:
+    post:
+      operationId: linkFundraisingCheck
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FundraisingLinkRequest' }
+      responses:
+        '200':
+          description: Admin register
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FundraisingRegister' }
+        default:
+          description: Request failed
   /finance/chipply-checks/bulk-fetch:
     get:
       operationId: getChipplyBulkFetch
@@ -9241,6 +9279,45 @@ components:
       description: Current invoice/quote owner email
       schema: { type: string }
   schemas:
+    FundraisingLinkRequest:
+      type: object
+      required: [key, revision, storeId, eventId, reason]
+      properties:
+        key: { type: string }
+        revision: { type: string }
+        storeId: { type: string }
+        eventId: { type: string }
+        reason: { type: string }
+    FundraisingEntry:
+      type: object
+      required: [key, date, number, payee, memo, total, amount, source, storeId, storeName, eventId, writtenAt, linkedAt, by, reason, warning, revision]
+      properties:
+        key: { type: string }
+        date: { type: string }
+        number: { type: string }
+        payee: { type: string }
+        memo: { type: string }
+        total: { type: string }
+        amount: { type: string }
+        source: { type: string }
+        storeId: { type: string }
+        storeName: { type: string }
+        eventId: { type: string }
+        writtenAt: { type: string }
+        linkedAt: { type: string }
+        by: { type: string }
+        reason: { type: string }
+        warning: { type: string }
+        revision: { type: string }
+    FundraisingRegister:
+      type: object
+      required: [account, refreshedAt, since, notice, entries]
+      properties:
+        account: { type: string }
+        refreshedAt: { type: string }
+        since: { type: string }
+        notice: { type: string }
+        entries: { type: array, items: { $ref: '#/components/schemas/FundraisingEntry' } }
     ChipplyFetchRequest:
       type: object
       properties:

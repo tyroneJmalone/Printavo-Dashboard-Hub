@@ -98,6 +98,7 @@ export function buildWeekRows(candidates: Candidate[], latest: Result | null): W
     for (const [bucket, list] of [["final", latest.final], ["pending", latest.pending], ["held", latest.held], ["notMoved", latest.notMoved]] as const) {
       for (const e of list) {
         const c = match(e.storeId);
+        if(c?.review?.external)continue;
         if (c) { if (used.has(c.storeId)) continue; used.add(c.storeId); }
         add(c, e, bucket);
       }
@@ -107,7 +108,7 @@ export function buildWeekRows(candidates: Candidate[], latest: Result | null): W
   // Checks written since the latest run (or the last 7 days) stay visible here as "Queued to print".
   const since = latest ? new Date(`${latest.cycleDate.slice(0, 10)}T00:00:00Z`).getTime() : Date.now() - 7 * 24 * 60 * 60 * 1000;
   for (const c of candidates) {
-    if (used.has(c.storeId)) continue;
+    if (c.review?.external || used.has(c.storeId)) continue;
     const written = checkWrittenAt(c.review);
     const active = c.review ? (!c.review.check && c.review.state !== "check_created") || (!!written && new Date(written).getTime() >= since) : c.eligible;
     if (active) add(c, null, null);
@@ -349,7 +350,7 @@ export function RecentlyQueued({ candidates, batches, isProd, onOpen }: { candid
     const out = new Map<string, Queued>();
     for (const c of candidates) {
       const r = c.review;
-      if (!r?.check) continue;
+      if (!r?.check || r.external) continue;
       out.set(r.check.id, { key: c.storeId, storeName: r.draft?.storeName ?? c.storeName, payee: r.draft?.payeeName ?? c.payeeName, amount: r.check.amount, checkId: r.check.id, at: checkWrittenAt(r) });
     }
     for (const b of batches) for (const i of b.items) {

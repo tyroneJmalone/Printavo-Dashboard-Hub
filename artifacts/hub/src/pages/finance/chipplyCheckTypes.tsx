@@ -19,6 +19,7 @@ export type Draft = {
 };
 export type VendorPlan = { kind: "reuse"; vendorId: string; displayName: string; printsAs?: string } | { kind: "create" } | { kind: "unavailable"; reason: string };
 export type Review = {
+  external?: { at:string; by:string; reason:string };
   storeId: string; state: "draft" | "held" | "approved" | "vendor_created" | "check_created" | "stopped_changed" | "uncertain";
   draft: Draft | null; draftHash: string | null; holds: Hold[]; vendorPlan: VendorPlan;
   stagedAt: string; stagedBy: string; approvedAt: string | null; approvedBy: string | null; approvedHash: string | null;

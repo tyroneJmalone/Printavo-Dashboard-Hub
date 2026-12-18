@@ -257,6 +257,7 @@ export type VendorDecision =
 export interface ProviderAccount { id: string; name: string; accountType: string; active: boolean }
 export interface ProviderPayment { id: string; kind: "check" | "bill_payment" | "other_purchase"; amount: string; txnDate: string; privateNote: string | null }
 export interface ProviderCheck {
+  date?: string; number?: string;
   id: string;
   paymentType: string;
   printStatus: string | null;
@@ -291,6 +292,7 @@ export interface CreateResult { id: string; intuitTid?: string | null }
  * "production" = the connected live company (published Hub only, own switch).
  */
 export interface ChecksProvider {
+  fundraising?: (account:string,since:string,until:string)=>ReturnType<typeof import("./registerReads").readFundraising>;
   readonly mode: ChecksEnvironment;
   /** Throws unless a sandbox company is connected; returns its name for display. */
   companyKey?(): Promise<string>;
@@ -317,6 +319,7 @@ export type ReviewState =
 export interface ReviewEvent { at: string; by: string; action: string; detail?: string }
 
 export interface Review {
+  external?: { row: import("./registerReads").RegisterCheck; company:string; account:string; storeName:string; eventId:string; by:string; at:string; reason:string };
   storeId: string;
   state: ReviewState;
   draft: PayoutDraft | null;
@@ -329,7 +332,7 @@ export interface Review {
   approvedBy: string | null;
   approvedHash: string | null;
   vendor: { id: string; displayName: string; createdByHub: boolean; verifiedAt: string; intuitTid?: string | null; confirmedBy?: string | null } | null;
-  check: { id: string; amount: string; printStatus: string; verifiedAt: string; intuitTid?: string | null; confirmedBy?: string | null } | null;
+  check: { date?:string; number?:string; account?:string; company?:string; id: string; amount: string; printStatus: string; verifiedAt: string; intuitTid?: string | null; confirmedBy?: string | null } | null;
   sandboxCompany: string | null;
   attempts: { vendor: number; check: number };
   /**

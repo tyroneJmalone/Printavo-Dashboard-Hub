@@ -290,6 +290,7 @@ export function createChecksService(deps: ChecksDeps) {
    * until a read-only reconcile resolves it. A review that does not show it yet is marked now.
    */
   async function assertNoPendingWrite(review: Review | null, storeId: string, by: string) {
+    if (review?.external) throw new ChecksError(409,"posted","Already paid outside Hub. See the Check Register.");
     if (review?.state === "uncertain") {
       throw new ChecksError(409, "uncertain", `An earlier ${environment === "production" ? "QuickBooks" : "sandbox"} write has no confirmed result. Reconcile it before doing anything else; nothing was changed.`);
     }
@@ -1091,7 +1092,7 @@ export function createChecksService(deps: ChecksDeps) {
             await deps.store.saveReview(review);
             return review;
           }
-          review.check = { id: chk.id, amount: chk.totalAmt, printStatus: chk.printStatus!, verifiedAt: ts() };
+          review.check = { date:chk.date,number:chk.number,company:await provider.companyKey?.(), id: chk.id, amount: chk.totalAmt, printStatus: chk.printStatus!, verifiedAt: ts() };
           review.state = "check_created";
         }
         if (intent) { intent.state = "succeeded"; intent.resultId = review.uncertain.stage === "vendor" ? review.vendor!.id : review.check!.id; intent.updatedAt = ts(); await deps.store.saveIntent(intent); }
@@ -1234,6 +1235,7 @@ export function createChecksService(deps: ChecksDeps) {
       const d = ev.draft as PayoutDraft;
       const { bankAccountId, expenseAccountId } = ev.findings!;
       if (!bankAccountId || !expenseAccountId) throw new ChecksError(409, "accounts_missing", `${environment === "production" ? "QuickBooks" : "Sandbox"} accounts were not resolved`);
+      const checkCompany = await provider.companyKey?.();
       await assertNoMarkedCheck(review, provider, d, by);
       review.sandboxCompany = ev.findings!.companyName;
       await consumeConfirmation(review, "check", expectedHash, auth, d, ev.findings!.companyName, ev.findings!.vendorPlan);
@@ -1255,7 +1257,7 @@ export function createChecksService(deps: ChecksDeps) {
         }
         intent.state = "succeeded"; intent.resultId = id; intent.updatedAt = ts();
         await deps.store.saveIntent(intent);
-        review.check = { id, amount: chk!.totalAmt, printStatus: chk!.printStatus!, verifiedAt: ts(), intuitTid: tid, confirmedBy: by };
+        review.check = { date:chk!.date,number:chk!.number,company:checkCompany,account:expenseAccountId,id, amount: chk!.totalAmt, printStatus: chk!.printStatus!, verifiedAt: ts(), intuitTid: tid, confirmedBy: by };
         review.vendor ??= { id: plan.vendorId, displayName: plan.displayName, createdByHub: false, verifiedAt: ts() };
         review.state = "check_created"; review.uncertain = null;
         logWrite(review, "check", "created", id, tid, by);
