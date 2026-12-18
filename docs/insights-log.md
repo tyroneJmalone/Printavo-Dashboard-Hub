@@ -6,6 +6,11 @@ A curated, dated log of explanations, insights, and decisions from our build cha
 
 ## December 2026
 
+### Dec 18 — Fundraising check register for payout spot checks (proposed)
+Tyler asked whether Chipply Checks could show six months of QuickBooks checks charged to Fundraising COGS, including checks written outside the Hub. Yes. The existing payee search groups checks by vendor and skips some records, so use the underlying individual checks instead. Match the configured expense account on each line, not the bank account. Show split allocations separately from check totals. Verify bill-payment checks against their underlying bills before claiming full coverage.
+
+Start with a six-month import, add confirmed Hub checks after single and batch writes, and offer a dated manual refresh of the full window for outside checks, edits, voids and backdated entries. Keep the last successful snapshot clearly marked if a refresh fails. Use QuickBooks transaction IDs to avoid duplicates. Show exact Hub store links and allow documented manual matches for other checks. A recurring payee, a similar amount or a missing result cannot prove a store was paid or unpaid. A recorded check does not establish mailing or clearance. This is a read-only admin view proposal, not approval for scheduled reads or payout changes.
+
 ### Dec 18 — Recovering from a disconnected Chipply login
 The automatic downloads panel advertised 15 minutes, but its Browserbase session lasts 10 minutes and its window link lasts five. A disconnected tab is not proof that Chipply rejected a password. If only the link expired, request another link. If the browser ended, cancel the unfinished sign-in and start again. The Hub now checks for a closed browser before saving and keeps the download switch on during cancellation. Tested with simulated sessions only.
 
