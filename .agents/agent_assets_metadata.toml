@@ -529,3 +529,17 @@ mtime_ms = 1796883260513
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:a090a2b7-f09c-43de-96c8-04df19d90af9/17c68df8-d511-42e4-b88d-0f1e38376a81/c60c0a5a-4935-4961-9162-4a1c8b145f58"
 storage_version_token = "1796883268524063"
 content_type = "application/pdf"
+
+[[outputs]]
+id = "-9dAh_k5ERreZF8kyTyZz"
+uri = "file://generated-artifacts/Mint-Hub-Architecture-and-AI-Readiness.pdf"
+type = "pdf"
+title = "Mint Hub — Technical Architecture & AI Readiness Inventory"
+description = "Full 115-page PDF with all 30 sections, a clickable table of contents, a 37-entry module index, diagrams, tables and technical references."
+logical_id = "2289039c-f623-4420-831a-e1b4f47f5c10"
+content_hash = "sha256:247e8ad1ac76d70600cacb88010648262df311ad3b759bfbc09d89623b7a0455"
+size = 2414001
+mtime_ms = 1797748239075
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:a090a2b7-f09c-43de-96c8-04df19d90af9/2289039c-f623-4420-831a-e1b4f47f5c10/1c1bcc75-6c37-4e1c-a30b-d70c987ab0cb"
+storage_version_token = "1797748272159071"
+content_type = "application/pdf"
