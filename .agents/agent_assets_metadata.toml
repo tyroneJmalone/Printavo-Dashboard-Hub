@@ -543,3 +543,17 @@ mtime_ms = 1797748239075
 storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:a090a2b7-f09c-43de-96c8-04df19d90af9/2289039c-f623-4420-831a-e1b4f47f5c10/1c1bcc75-6c37-4e1c-a30b-d70c987ab0cb"
 storage_version_token = "1797748272159071"
 content_type = "application/pdf"
+
+[[outputs]]
+id = "CGDZ95FtRfNnHLS3nXWZQ"
+uri = "file://generated-artifacts/Mint-Hub-Maturation-and-Quality-Audit.pdf"
+type = "pdf"
+title = "Mint Hub Maturation & Quality Audit"
+description = "Reconstructed edition • 111 pages • December 20, 2026. Includes linked contents, readiness matrices, Lab plan and AI pilot recommendations. Not a verified transcript."
+logical_id = "247adea0-7d3f-41f7-ae31-914f237d78d0"
+content_hash = "sha256:d4a2c0cb2e4d26e5b1e8239cb06f191a13d485ff565de114a0eb4f0db3221cd4"
+size = 1592606
+mtime_ms = 1797908638004
+storage_uri = "gcs://replit-rams-assets-janeway/rams/assets/repl:a090a2b7-f09c-43de-96c8-04df19d90af9/247adea0-7d3f-41f7-ae31-914f237d78d0/7fef73d7-2e58-4b11-af87-77b684d7c575"
+storage_version_token = "1797908645626488"
+content_type = "application/pdf"
